@@ -20,7 +20,7 @@
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`），macOS 下 `swift test` 直接运行 |
-| `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1） |
+| `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
 | `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `005-voice-photo`，索引见 `specs/README.md`） |
 | `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`issues/`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
@@ -33,7 +33,9 @@
 - **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`）
 - **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；内置 `AvatarDebugPanel` 实时观察、事件注入与 10 分钟 SC-006 稳定性压测导出）
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
-- **3D 资产构建管线**：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
+- **3D 资产构建管线**：
+  - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
+  - GLB A/B（`mini-mate-avatar-lite.glb`）：`glb_ab_common.py` → `build_glb_route{1,2}.py` → `export_glb_ab.py` → `validate_glb_ab.py`（报告 `reports/validation-glb-ab.md`）→ `render_glb_ab.py`（对比页 `renders/glb-ab/review.html`）
 - **常用校验命令**：
   - macOS 纯逻辑单测：`cd Packages/MiniMateKit && swift test`
   - iOS 单模块条件编译：`cd Packages/MiniMateKit && xcodebuild -scheme <Module> -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`

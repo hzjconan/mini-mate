@@ -108,3 +108,30 @@ open renders/phase1/review.html
 - `Face` 网格拓扑不可修改；新增部件全部为独立网格。
 - 任何阶段构建失败即停止；先看对应阶段的 `reports/validation-phaseN.md`。
 - 生成物（`work/`、`textures/`、`renders/`、`out/`）默认不入库。
+
+## GLB A/B 候选对比管线（方案 1 vs 方案 2）
+
+基于轻量化高还原 Q 版模型 `mini-mate-avatar-lite.glb`，并行构建并导出两套通过 M1 硬门禁的候选 USDZ：
+- **方案 1（整模保留）**：`out/minimate_glb_route1.usdz` + `out/minimate_glb_route1.actions.json`（无损拆分前脸 `Face` 承 52 程序化 ARKit 键，完整保留原装包子脸与 ω 嘴）
+- **方案 2（保脸换件）**：`out/minimate_glb_route2.usdz` + `out/minimate_glb_route2.actions.json`（GLB 头发/猫耳/连帽衫/大头鞋 + 全 125 形态键一致变形的 VRoid `Face`，原生完整 52 ARKit 眼口驱动）
+- **硬门禁报告**：`reports/validation-glb-ab.md`
+- **A/B 可视化对比审核页**：`renders/glb-ab/review.html`
+
+```bash
+cd Assets/avatar/auto-build
+
+# 1. 共用模块冒烟自检
+blender --background --factory-startup --python scripts/glb_ab_common.py -- --self-test
+
+# 2. 构建两套候选 .blend
+blender --background --factory-startup --python scripts/build_glb_route1.py
+blender --background --factory-startup --python scripts/build_glb_route2.py
+
+# 3. 导出 USDZ + actions.json，并运行全量硬门禁校验
+blender --background --factory-startup --python scripts/export_glb_ab.py -- --route all
+blender --background --factory-startup --python scripts/validate_glb_ab.py -- --route all
+
+# 4. Cycles CPU 全套 A/B 对比渲染并打开审核页
+blender --background --factory-startup --python scripts/render_glb_ab.py -- --route all
+open renders/glb-ab/review.html
+```
