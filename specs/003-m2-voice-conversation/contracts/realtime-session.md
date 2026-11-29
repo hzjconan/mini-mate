@@ -57,25 +57,19 @@ public enum RealtimeError: Error {
 
 ## 厂商附录
 
-M2a 期间按各家最新文档填写；选定后删除未选中厂商的附录与适配器代码。
+M2a 已选定阿里百炼 realtime；未选中的厂商附录与适配器代码不再保留。
 
-### 阿里百炼 Qwen-Omni realtime
+### 阿里百炼 Qwen-Omni realtime（M2a 实测）
 
 | 项 | 值 |
 |---|---|
-| Endpoint | 待填 |
-| 鉴权 | 待填 |
-| 模型名 | 待填 |
-| 只输出文字的配置 | 待填 |
-| 输入音频格式 | 待填 |
-| VAD 配置 | 待填 |
-| 取消回答的消息 | 待填 |
-| 用户转写事件 | 待填 |
-
-### 火山引擎 豆包实时语音
-
-（同上表）
-
-### OpenAI Realtime（可选）
-
-（同上表）
+| Endpoint | 用户在 Profile 中配置业务空间服务基址，形如 `wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com`；适配器拼接 `/api-ws/v1/realtime` 并以 query 传递百分号编码后的 `model` |
+| 鉴权 | WebSocket 握手请求头 `Authorization: Bearer <API Key>`；Key 只来自环境变量 / Keychain，不进入日志或夹具 |
+| 模型名 | 实测 `qwen3.8-omni-flash-realtime` |
+| 只输出文字的配置 | `session.update` 中 `session.modalities = ["text"]`；M2a 两轮实测意外音频事件均为 0 |
+| 输入音频格式 | PCM `s16le`、16 kHz、mono；适配器将输入重采样/转换为该格式，并按最多 100 ms（1600 samples）分包发送 `input_audio_buffer.append` |
+| VAD 配置 | `session.turn_detection.type = "server_vad"` |
+| 取消回答的消息 | `response.cancel` |
+| 清空输入缓冲 | `input_audio_buffer.clear` |
+| 用户转写事件 | `conversation.item.input_audio_transcription.delta/text/completed`；实测 9/9 条样本有正确转写 |
+| 其他观察 | 转写完成事件可能带粗粒度 `emotion` 字段；当前实现只把它作为厂商私有信息忽略，不作为 `<user:…>` 的唯一事实源 |

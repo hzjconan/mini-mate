@@ -1,0 +1,30 @@
+{
+  "driverID": "doubao-tts",
+  "map": {
+    "happy": {
+      "inlineTag": "happy"
+    },
+    "gentle": {
+      "inlineTag": "whispering"
+    },
+    "sad": {
+      "inlineTag": "sad"
+    },
+    "surprised": {
+      "inlineTag": "gasps"
+    },
+    "shy": {
+      "inlinePrefix": "[trembling] [stammering]",
+      "pauseStyle": "hesitantEllipses"
+    },
+    "playful": {
+      "inlineTag": "excited"
+    },
+    "concerned": {
+      "inlineTag": "tired"
+    },
+    "neutral": {
+      "instructions": "情绪表达鲜明自然，语气有感染力"
+    }
+  }
+}

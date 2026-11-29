@@ -16,7 +16,7 @@
 | `Packages/MiniMateKit/Sources/MMEmotion/` | 情绪与注意力状态机：`EmotionStateMachine`、`RuleBasedEmotionStateMachine`、`AvatarState`/`AvatarPose`、`ReactionRules`、`ExpressionPreset`（+ `Resources/expression-presets.json`）、`MirrorCorrelationEvaluator`、`TrackLatencyTracker`、`ReflexLatencyTracker`、`FeedbackLatencyTracker` |
 | `Packages/MiniMateKit/Sources/MMAvatar/` | 形象渲染层：`AvatarRenderer` 协议、`RealityKitAvatarRenderer`（`#if os(iOS)` 骨骼/形态键/动作驱动）、`RecordingAvatarRenderer`、`ActionClipManifest`、`AnimationNameMatcher`、`BlendShapeIndex`、`HeartEffect`、`IdleMotionLayer` |
 | `Packages/MiniMateKit/Sources/MMAudio/` | 音频数据与编解码层：`AudioFormatDescription`、`AudioTimeMark`、`AudioChunk`、`PCMConverter`（`AVAudioConverter` 流式/一次性 16-bit 单声道重采样）、`WAVCodec`/`PCMByteAligner` |
-| `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输与驱动注册表：`TagParser`、`SentenceSplitter`、`Persona`（+ `Resources/persona.md`）、`RealtimeTextSession`/`FakeRealtimeTextSession`、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
+| `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2a 主力云端适配器：`TagParser`、`SentenceSplitter`、`Persona`（+ `Resources/persona.md`）、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`），macOS 下 `swift test` 直接运行 |
@@ -55,9 +55,9 @@
 | 动作时间线唯一事实源 | `Assets/avatar/auto-build/scripts/avatar_common.py` | `make_actions` 与 `build_animation_timeline` 定义全部 8 个动作与 `.actions.json` |
 | 流式标签解析与分句 | `Packages/MiniMateKit/Sources/MMConversation/{TagParser,SentenceSplitter}.swift` | 统一流式解析 `<user>`/`<emo>`/`<act>`/`<cmd>`（T-1–T-10）与分句（S-1–S-7） |
 | 人格设定与指令拼装 | `Packages/MiniMateKit/Sources/MMConversation/Persona.swift` + `Resources/persona.md` | 从 `Bundle.module` 根目录加载小瓜人格并拼装标签协议 instructions（1–6 条） |
-| TTS 情绪映射与测试假实现 | `Packages/MiniMateKit/Sources/MMConversation/TTS/{EmotionMapping,FakeTTSProvider}.swift` | 统一按 `driverID` 加载 JSON 情绪映射（缺失回退 `.neutral`）与线程安全 `FakeTTSProvider` |
+| TTS 情绪映射与测试假实现 | `Packages/MiniMateKit/Sources/MMConversation/TTS/{EmotionMapping,FakeTTSProvider,DoubaoTTSProvider}.swift` + `Resources/tts-emotion-doubao-tts.json` | 统一按 `driverID` 加载 JSON 情绪映射（缺失回退 `.neutral`）；`voiceID` 只来自 `ProviderProfile.voiceID`；doubao 长会话使用 inline 控制、`hesitantEllipses` 与 alignment barrier |
 | PCM 重采样与 WAV 编解码 | `Packages/MiniMateKit/Sources/MMAudio/{PCMConverter,WAVCodec}.swift` | 统一流式/一次性 16-bit 单声道重采样、WAV 编解码与跨帧奇数字节对齐器 `PCMByteAligner` |
-| 驱动注册表与通用传输/脱敏层 | `Packages/MiniMateKit/Sources/MMConversation/{Registry,Transport}/` | `ProviderRegistry`（单点注册实时/TTS 驱动）、`SecretRedactor`、`WebSocketTransport`/`HTTPStreamingTransport`、`RecordingWebSocketTransport`（自动脱敏与过滤上行音频）、`GzipCodec`（系统 `zlib`） |
+| 驱动注册表与通用传输/脱敏层 | `Packages/MiniMateKit/Sources/MMConversation/{Registry,Transport}/` | `ProviderRegistry`（单点注册 `mock-realtime`/`bailian-realtime`/`mock-tts`/`doubao-tts`）、`SecretRedactor`、`WebSocketTransport`/`HTTPStreamingTransport`、`RecordingWebSocketTransport`（自动脱敏与过滤上行音频）、`GzipCodec`（系统 `zlib`） |
 | 多供应商配置与 Keychain 凭证 | `Packages/MiniMateKit/Sources/MMSecurity/{ProviderRole,ProviderProfile,ProviderProfileStore,CredentialStore}.swift` | 双用途非敏感元数据原子持久化与按 `profileID: UUID` 键控的 Keychain 主/副凭证存储 |
 
 ## 4. 依赖方向与禁改边界
@@ -78,7 +78,7 @@
   - **感知在本地**：摄像头帧、blendShapes、手势、视线严禁送入 LLM。
   - **可替换边界**：感知（`PerceptionSource`）、对话（`ConversationEngine`）、渲染（`AvatarRenderer`）以协议隔离；云端鉴权与厂商细节收敛在 Provider 内部。
 - **只读 / 禁改 / 隐私边界**：
-  - `Assets/voice-samples/*.wav`：含个人声音样本，**严禁提交或读取上传**。
+  - `Assets/voice-samples/` 全目录及子目录：含个人声音样本与合成诊断样本，**严禁提交或读取上传**。
   - `Assets/avatar/VRoid_V110_Female_v1.1.3.vrm`、`Assets/avatar/reference/`：只读原始参考素材，禁止覆盖修改。
   - API Key 仅存 iOS Keychain（App）或环境变量（CLI），**严禁写入仓库、日志或测试夹具**。
   - `debug/`：真机导出的临时录制与指标原始数据，仅作分析参考，不作为代码依赖。

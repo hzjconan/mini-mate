@@ -81,26 +81,23 @@ public struct EmotionParameterSet: Sendable, Equatable, Codable {
 public enum TTSEmotionMappingError: Error, Sendable, Equatable {
     case resourceNotFound(String)
     case emptyDriverID
-    case emptyVoice
     case unknownEmotionKey(String)
     case missingNeutralMapping
 }
 
-/// Voice and per-emotion parameter mapping table for a TTS driver (contracts/tts-provider.md).
+/// Per-emotion parameter mapping table for a TTS driver (contracts/tts-provider.md).
+/// Runtime voice selection is owned exclusively by `ProviderProfile.voiceID`, not by this resource.
 public struct TTSEmotionMapping: Sendable, Equatable, Codable {
     public let driverID: String
-    public let voice: String
     public let map: [EmotionTag: EmotionParameterSet]
 
     private enum CodingKeys: String, CodingKey {
         case driverID
-        case voice
         case map
     }
 
-    public init(driverID: String, voice: String, map: [EmotionTag: EmotionParameterSet]) {
+    public init(driverID: String, map: [EmotionTag: EmotionParameterSet]) {
         self.driverID = driverID
-        self.voice = voice
         self.map = map
     }
 
@@ -109,15 +106,12 @@ public struct TTSEmotionMapping: Sendable, Equatable, Codable {
         map[emotion] ?? map[.neutral] ?? .empty
     }
 
-    /// Decodes JSON and validates non-empty `driverID`, non-empty `voice` (TTS-1),
-    /// valid `EmotionTag` keys, and required `.neutral` entry.
+    /// Decodes JSON and validates non-empty `driverID`, valid `EmotionTag` keys,
+    /// and required `.neutral` entry.
     public static func load(from data: Data) throws -> TTSEmotionMapping {
         let mapping = try JSONDecoder().decode(TTSEmotionMapping.self, from: data)
         guard !mapping.driverID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TTSEmotionMappingError.emptyDriverID
-        }
-        guard !mapping.voice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw TTSEmotionMappingError.emptyVoice
         }
         guard mapping.map[.neutral] != nil else {
             throw TTSEmotionMappingError.missingNeutralMapping
@@ -147,7 +141,6 @@ public struct TTSEmotionMapping: Sendable, Equatable, Codable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.driverID = try container.decode(String.self, forKey: .driverID)
-        self.voice = try container.decode(String.self, forKey: .voice)
 
         // Decode via [String: EmotionParameterSet] so JSON objects are used instead of alternating arrays.
         let rawMap = try container.decode([String: EmotionParameterSet].self, forKey: .map)
@@ -165,7 +158,6 @@ public struct TTSEmotionMapping: Sendable, Equatable, Codable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(driverID, forKey: .driverID)
-        try container.encode(voice, forKey: .voice)
 
         var rawMap: [String: EmotionParameterSet] = [:]
         rawMap.reserveCapacity(map.count)

@@ -80,7 +80,9 @@ public extension ProviderRegistry {
     static func makeDefault() -> ProviderRegistry {
         let registry = ProviderRegistry()
         try? registry.register(MockRealtimeDriver())
+        try? registry.register(BailianRealtimeDriver())
         try? registry.register(MockTTSDriver())
+        try? registry.register(DoubaoTTSDriver())
         return registry
     }
 }

@@ -105,8 +105,10 @@ struct ProviderInfrastructureTests {
     @Test func registryDefaultDescriptorsCustomRegistrationAndErrorGuards() throws {
         let registry = ProviderRegistry.makeDefault()
 
-        #expect(registry.descriptors(for: .realtimeBrain).map(\.id) == ["mock-realtime"])
-        #expect(registry.descriptors(for: .emotionalTTS).map(\.id) == ["mock-tts"])
+        #expect(registry.descriptors(for: .realtimeBrain).map(\.id).contains("mock-realtime"))
+        #expect(registry.descriptors(for: .realtimeBrain).map(\.id).contains("bailian-realtime"))
+        #expect(registry.descriptors(for: .emotionalTTS).map(\.id).contains("mock-tts"))
+        #expect(registry.descriptors(for: .emotionalTTS).map(\.id).contains("doubao-tts"))
 
         // Duplicate registration throws duplicateDriverID.
         #expect(throws: ProviderRegistryError.duplicateDriverID("mock-realtime")) {
@@ -115,7 +117,7 @@ struct ProviderInfrastructureTests {
 
         // Register custom secret-requiring driver.
         try registry.register(SecretRequiringRealtimeDriver())
-        #expect(registry.descriptors(for: .realtimeBrain).map(\.id) == ["mock-realtime", "custom-secret-realtime"])
+        #expect(registry.descriptors(for: .realtimeBrain).map(\.id).last == "custom-secret-realtime")
 
         // Missing required primary secret throws missingPrimarySecret.
         let secretProfile = ProviderProfile(

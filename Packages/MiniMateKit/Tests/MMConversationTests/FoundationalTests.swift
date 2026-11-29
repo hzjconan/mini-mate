@@ -140,7 +140,7 @@ struct FoundationalTests {
 
         let full = persona.makeInstructions(extraInstructions: "用户偏好简短回答。")
         #expect(full.contains("小瓜"))
-        #expect(full.contains("以语气为准"))
+        #expect(full.contains("以声音语气为准"))
         #expect(full.contains("用户偏好简短回答。"))
 
         for u in UserEmotion.allCases {
@@ -159,7 +159,7 @@ struct FoundationalTests {
         // includeCommandInstructions == false 时不包含 <cmd:
         let withoutCmd = persona.makeInstructions(extraInstructions: "   \n  ", includeCommandInstructions: false)
         #expect(!withoutCmd.contains("<cmd:"))
-        #expect(withoutCmd.contains("以语气为准"))
+        #expect(withoutCmd.contains("以声音语气为准"))
     }
 
     // MARK: - TTSEmotionMapping
@@ -169,7 +169,6 @@ struct FoundationalTests {
         let json = """
         {
           "driverID": "mock-tts",
-          "voice": "demo-voice",
           "map": {
             "neutral": { "style": "neutral", "rate": 1.0, "warm": false },
             "happy": { "style": "cheerful", "rate": 1.15, "warm": true }
@@ -178,7 +177,6 @@ struct FoundationalTests {
         """
         let mapping = try TTSEmotionMapping.load(from: Data(json.utf8))
         #expect(mapping.driverID == "mock-tts")
-        #expect(mapping.voice == "demo-voice")
 
         let happy = mapping.params(for: .happy)
         #expect(happy.string("style") == "cheerful")
@@ -197,24 +195,19 @@ struct FoundationalTests {
         #expect(decoded == mapping)
     }
 
-    @Test("TTSEmotionMapping 拒绝空 driverID、空 voice、未知情绪键、缺 neutral 与缺失内置文件")
+    @Test("TTSEmotionMapping 拒绝空 driverID、未知情绪键、缺 neutral 与缺失内置文件")
     func emotionMappingValidationErrors() {
-        let emptyDriver = #"{"driverID":"   ","voice":"demo-voice","map":{"neutral":{}}}"#
+        let emptyDriver = #"{"driverID":"   ","map":{"neutral":{}}}"#
         #expect(throws: TTSEmotionMappingError.emptyDriverID) {
             _ = try TTSEmotionMapping.load(from: Data(emptyDriver.utf8))
         }
 
-        let emptyVoice = #"{"driverID":"mock-tts","voice":"   ","map":{"neutral":{}}}"#
-        #expect(throws: TTSEmotionMappingError.emptyVoice) {
-            _ = try TTSEmotionMapping.load(from: Data(emptyVoice.utf8))
-        }
-
-        let unknownKey = #"{"driverID":"mock-tts","voice":"v1","map":{"neutral":{},"excited":{"rate":1.2}}}"#
+        let unknownKey = #"{"driverID":"mock-tts","map":{"neutral":{},"excited":{"rate":1.2}}}"#
         #expect(throws: TTSEmotionMappingError.unknownEmotionKey("excited")) {
             _ = try TTSEmotionMapping.load(from: Data(unknownKey.utf8))
         }
 
-        let missingNeutral = #"{"driverID":"mock-tts","voice":"v1","map":{"happy":{"rate":1.1}}}"#
+        let missingNeutral = #"{"driverID":"mock-tts","map":{"happy":{"rate":1.1}}}"#
         #expect(throws: TTSEmotionMappingError.missingNeutralMapping) {
             _ = try TTSEmotionMapping.load(from: Data(missingNeutral.utf8))
         }

@@ -22,4 +22,4 @@ Assets/avatar/reference/
 debug/
 
 # Personal voice samples for M2a tone verification (never commit)
-Assets/voice-samples/*.wav
+Assets/voice-samples/

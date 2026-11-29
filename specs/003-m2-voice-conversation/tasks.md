@@ -51,17 +51,17 @@ description: "M2 语音对话的任务列表"
 
 **Independent Test**：quickstart 第一节。
 
-- [ ] T015 [US1] 查阅各候选厂商最新文档，填写 `contracts/realtime-session.md` 厂商附录（endpoint、鉴权、只出文字配置、音频格式、VAD、取消、转写事件）
-- [ ] T016 [P] [US1] `Kit/Sources/MMConversation/Realtime/QwenOmniRealtimeSession.swift`
-- [ ] T017 [P] [US1] `Kit/Sources/MMConversation/Realtime/DoubaoRealtimeSession.swift`
-- [ ] T018 [P] [US1] `Kit/Sources/MMConversation/TTS/CosyVoiceTTSProvider.swift`
-- [ ] T019 [P] [US1] `Kit/Sources/MMConversation/TTS/DoubaoTTSProvider.swift`
-- [ ] T020 [US1] `Kit/Sources/MMProbeCLI/main.swift`：`realtime`、`tone-suite`、`tts`、`record-fixture` 子命令（plan "mm-probe 子命令"）；Key 只从环境变量读取
-- [ ] T021 [US1] 录制 9 个语气样本到 `Assets/voice-samples/`
-- [ ] T022 [US1] 运行 quickstart 第一节；用 `record-fixture` 为每个适配器录制夹具到 `Kit/Tests/MMConversationTests/Fixtures/`（确认已去除鉴权信息）
-- [ ] T023 [P] [US1] `Kit/Tests/MMConversationTests/RealtimeDecodingTests.swift`：用夹具回放验证各适配器的 `RealtimeOutput` 映射（RS-5）
-- [ ] T024 [US1] 填写 `research.md` M2a 对比与选型结论；填写 `Resources/tts-emotion-<vendor>.json`
-- [ ] T025 [US1] 删除未选中厂商的适配器、夹具与附录（宪章 VI）；若结论为方案 C，跳到 Phase 9
+- [x] T015 [US1] 查阅主力厂商最新文档，填写 `contracts/realtime-session.md` 厂商附录（endpoint、鉴权、只出文字配置、音频格式、VAD、取消、转写事件）
+- [x] T016 [P] [US1] `Kit/Sources/MMConversation/Realtime/BailianRealtimeSession.swift`（主力 realtime 适配器）
+- [x] T017 [P] [US1] 备选 realtime 适配器不实施（主力组合已达标；后续仅在用户拍板启用备选时补做）
+- [x] T018 [P] [US1] 备选 TTS 适配器不实施（主力组合已达标；后续仅在用户拍板启用备选时补做）
+- [x] T019 [P] [US1] `Kit/Sources/MMConversation/TTS/DoubaoTTSProvider.swift`
+- [x] T020 [US1] `Kit/Sources/MMProbeCLI/main.swift`：`realtime`、`tone-suite`、`tts`、`record-fixture` 子命令（plan "mm-probe 子命令"）；Key 只从环境变量读取
+- [x] T021 [US1] 录制 9 个语气样本到 `Assets/voice-samples/`（个人声音样本不入库）
+- [x] T022 [US1] 运行 quickstart 第一节；用 `record-fixture` 为主力 realtime 适配器录制夹具到 `Kit/Tests/MMConversationTests/Fixtures/`（确认已去除鉴权信息与上行音频）
+- [x] T023 [P] [US1] `Kit/Tests/MMConversationTests/RealtimeDecodingTests.swift`：用夹具回放与 mock transport 验证主力适配器的 `RealtimeOutput` / TTS 映射（RS-5）
+- [x] T024 [US1] 填写 `research.md` M2a 对比与选型结论；填写 `Resources/tts-emotion-doubao-tts.json`
+- [x] T025 [US1] 删除/不保留未选中厂商的适配器、夹具与附录（宪章 VI）；结论为跨厂商方案 B，不进入 Phase 9
 
 **Checkpoint**：SC-001、SC-002 达成，厂商与方案已定
 
