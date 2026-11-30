@@ -8,7 +8,7 @@
 - `[002-m1-avatar]` `Assets/avatar/auto-build/scripts/validate_phase1.py` 动作防穿模目前仅校验第 15 帧（独立全帧 `1..35` 实测无穿模），后续修改动作轨道时可按需扩至多帧抽检。
 - `[002-m1-polish]` 极轻优化备忘：`AvatarDebugPanel` 表情预设导出 JSON 可按需增加缓存；`AvatarScreen.swift:491` 非热态中断回传可用 `min(currentThermal, .fair)` 替代 `.nominal` 避免 `.fair` 态多出 1 对瞬态跳变。
 - `[003-m2-phase3b]` Bailian realtime 握手阶段尚无内部超时（依赖外部取消/close）；connect 失败后 output stream 已 finish 但 session 未显式 closed；fixture prompt 略旧但不影响解码回放；doubao watchdog 竞态回归测试的 150ms 超时在极端 CI 调度下有低概率假阳性窗口。
-- `[002-m1-avatar-glb-ab]` `render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim；方案 1 嘴部为原装 ω 贴图形变，各表情下 ω 轮廓偏明显，待真机检验后按需增强嘴型变化。
+- `[006-avatar-glb-upgrade / issue-002]` `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚且上方自带浅褐色折痕（高清 62 MB 源无此瑕疵），已归档至 `docs/issues/002-glb-lite-right-eye-baking-artifact.md`，待后续择机基于高清源减面修复；`render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim。
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
@@ -30,7 +30,8 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
-- `[002-m1-avatar-glb-ab]` 基于 `mini-mate-avatar-lite.glb` 并行落地 GLB A/B 对比管线（`glb_ab_common.py` / `build_glb_route{1,2}.py` / `export_glb_ab.py` / `validate_glb_ab.py` / `render_glb_ab.py`），产出 `route1`（49,888 面 / 52 键 / 4.81 MB）与 `route2`（46,780 面 / 124 键 / 10.57 MB）及 61 图对比页 `renders/glb-ab/review.html`，37 项硬门禁全过，用户复审后拍板采纳 **方案 1**。
+- `[006-avatar-glb-upgrade]` 完成方案 1 形象精修与 SDD 归档（`specs/006-avatar-glb-upgrade/` 全部任务 Done）：修正 `wave` 掌心朝前与小臂上抬；实现 2D 卡通嘴部挂件（BaseColor+Normal 逐三角面 UV 修复 + `omega_ribbon`/`open_mouth_disc`，`happy` 无残余黑线、`mouthPucker` 极小抿嘴、保留开口说话）；移除纯色眼睑贴片改用原生上眼皮下拉 + 眼下肌上提 + 窄幅 `EyelidLash` 封边，达成 `playful`/`eyeBlinkLeft`/`eyeBlinkBoth` 自然闭合；37 项门禁全过（49,614 面 / 5.51 MB / `flipped={}` / `max_hem_arm_w=0.0000`）。
+- `[002-m1-avatar-glb-ab]` 基于 `mini-mate-avatar-lite.glb` 并行落地 GLB A/B 对比管线（`glb_ab_common.py` / `build_glb_route{1,2}.py` / `export_glb_ab.py` / `validate_glb_ab.py` / `render_glb_ab.py`），产出 `route1` 与 `route2` 及 61 图对比页 `renders/glb-ab/review.html`，37 项硬门禁全过，用户复审后拍板采纳 **方案 1**。
 - `[003-m2-phase3b]` M2a 主力云端组合验收：方案 B 跨厂商组合成立（阿里百炼 `qwen3.8-omni-flash-realtime` text-only realtime + 火山豆包 `doubao-seed-tts-3.0`）；`voiceID` 唯一事实源为 `ProviderProfile.voiceID`，emotion mapping 不含 voice；最终 doubao mapping 为 gentle=`whispering`、surprised=`gasps`、shy=`[trembling] [stammering]`+`hesitantEllipses`、concerned=`tired`；真人样本两轮 V5/SC-002 3/3、V7 9/9，TTS 8/8 情绪 marks 17/17，TTFB p50 439.3ms；`Assets/voice-samples/` 全目录及子目录严禁提交。
 - `[003-m2-phase3a]` 厂商无关多供应商架构与插件化 `mm-probe` 底座：彻底删除 `MMSecurity/VendorID.swift`（代码库实现零厂商残留）；新增 `ProviderRole`（`realtimeBrain` / `emotionalTTS`）、`ProviderProfile`、`JSONFileProviderProfileStore` 与按 `profileID: UUID` 键控的 Keychain `CredentialStore` v2（主+副凭证）；重构 `SettingsView` + `ProviderProfileEditorSheet`（双用途 1..N 动态增删 + Active 切换）；泛化 `TTSEmotionMapping`（`driverID: String` + `EmotionParameterSet`）；落地 `WAVCodec`/`PCMByteAligner`、`SecretRedactor`、`WebSocketTransport`/`HTTPStreamingTransport`/`RecordingWebSocketTransport`、`GzipCodec`、`FakeRealtimeTextSession`、`ProviderRegistry`（内置 `mock-realtime`/`mock-tts`）与 `MMProbeCore`/`MMProbeCLI` 5 子命令；`AGENTS.md` 写入开发/Debug 隐私红线；全量单测基线 **190/190（31 suites）**。
 - `[003-m2-phase1-2]` M2 工程基座与纯逻辑底座（`T001`–`T014`）：新增 `MMAudio`、`MMConversation`、`MMProbeCLI`（`mm-probe` 占位）及 `MMAudioTests`/`MMConversationTests`；`MMCore` 新增 `ConnectionState`/`GateState`/`GateThreshold` 及 `ConversationEvent` 扩展；落地 `TagParser`（T-1–T-10）、`SentenceSplitter`（S-1–S-7）、`Persona`（`persona.md` + 1–6 条 instructions）、`RealtimeTextSession`/`TTSProvider`/`TTSEmotionMapping`/`FakeTTSProvider`/`PCMConverter`；App `project.pbxproj` 补麦克风权限；全量单测基线 **180/180（28 suites）**。

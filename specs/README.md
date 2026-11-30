@@ -12,6 +12,7 @@
 | [004-m3-memory-offline](./004-m3-memory-offline/spec.md) | M3 | 跨会话记忆、离线模式、预合成短句与垫场、记忆管理 | Draft | 003 |
 | — | M4 | 端侧小脑（条件启动：M_answer p50 > 1.5 s 或离线成为痛点） | 未立项 | 003、004 的实测数据 |
 | [005-voice-photo](./005-voice-photo/spec.md) | — | 语音拍照：说一句话，小瓜倒数后给你拍前置自拍，另存合影版到相册 | Draft | US1 依赖 002 US1–US4；US2 起依赖 002 US5 与 003；004 US3 可选 |
+| [006-avatar-glb-upgrade](./006-avatar-glb-upgrade/spec.md) | M1 形象升级 | 基于 Q 版 GLB 素体的方案 1 形象升级：原装脸 + 2D 卡通嘴部/闭眼形变 + 25 骨 8 动作，零改动 Swift 契约 | Done | 002 |
 
 002 与 003 可并行（003 的 US1–US5 不依赖形象）。005 的 US1（技术验证）只依赖 002，可与 003 并行。
 

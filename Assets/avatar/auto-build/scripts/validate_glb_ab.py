@@ -263,11 +263,20 @@ def validate_route(
 
     # Route-specific blend checks
     if route == "route1" and has_face:
-        rec("方案 1 精确总面数 == 49,888", total_tris == 49888, f"total_tris={total_tris}")
+        rec("方案 1 总面数预算 [48000, 50000)", 48000 <= total_tris < 50000, f"total_tris={total_tris}")
         bm = bmesh.new()
         bm.from_mesh(face.data)
         bm.verts.ensure_lookup_table()
-        b_idx = [v.index for v in bm.verts if any(len(e.link_faces) == 1 for e in v.link_edges)]
+        # Only check split boundary vertices on the skin shell (exclude interior 2D mouth/eyelid overlay mats)
+        overlay_slots = {
+            i for i, m in enumerate(face.data.materials) if m and m.name.startswith(("Mouth", "Eyelid"))
+        }
+        b_idx = [
+            v.index
+            for v in bm.verts
+            if any(len(e.link_faces) == 1 for e in v.link_edges)
+            and any(f.material_index not in overlay_slots for f in v.link_faces)
+        ]
         tris_idx = np.array([[v.index for v in f.verts] for f in bm.faces if len(f.verts) == 3], dtype=np.int32)
         bm.free()
 
@@ -298,7 +307,11 @@ def validate_route(
             if flips > 0:
                 flipped_keys[name] = flips
 
-        rec("方案 1 拆分边界 52 键零位移 (<1e-5 m)", max_b_disp < 1e-5, f"max_boundary_disp={max_b_disp:.2e}m")
+        rec(
+            "方案 1 拆分边界 52 键零位移 (<1e-5 m)",
+            len(b_idx) > 0 and max_b_disp < 1e-5,
+            f"boundary_verts={len(b_idx)}, max_boundary_disp={max_b_disp:.2e}m",
+        )
         rec("方案 1 52 键零三角面翻转自交", len(flipped_keys) == 0, f"flipped={flipped_keys}")
         core_ok = (
             len(dead_keys) == 0

@@ -28,7 +28,17 @@ if str(SCRIPT_DIR) not in sys.path:
 import avatar_common as ac  # noqa: E402
 import glb_ab_common as gc  # noqa: E402
 
-OPAQUE_MAT_TOKENS = ("Material_0", "Face_00_SKIN", "MouthInner", "FaceMouth")
+OPAQUE_MAT_TOKENS = (
+    "Material_0",
+    "FaceMaterial_R1",
+    "MouthLine",
+    "MouthCavity",
+    "MouthTongue",
+    "EyelidLash",
+    "Face_00_SKIN",
+    "MouthInner",
+    "FaceMouth",
+)
 
 
 def _find_armature() -> bpy.types.Object:
