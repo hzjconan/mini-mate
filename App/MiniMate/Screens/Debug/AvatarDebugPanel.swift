@@ -683,6 +683,7 @@ struct AvatarDebugPanel: View {
         case .leanBack: "后仰"
         case .lookAround: "张望"
         case .notice: "注意到你"
+        case .thinking: "思考"
         }
     }
 

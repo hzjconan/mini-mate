@@ -47,11 +47,11 @@ def find_bone(armature, predicate):
     return None
 
 
-def _remove_generated_actions(armature) -> None:
+def _remove_generated_actions(armature, action_names: tuple[str, ...] = ACTION_NAMES) -> None:
     """允许在已有 .blend 上重跑动作生成，否则会新建 `nod.001`，导出时仍取旧 `nod`。"""
     if armature.animation_data:
         armature.animation_data.action = None
-    for tag in ACTION_NAMES:
+    for tag in action_names:
         action = bpy.data.actions.get(tag)
         if action is not None:
             bpy.data.actions.remove(action)
@@ -560,7 +560,13 @@ def _read_track(stage, tag: str) -> dict:
     }
 
 
-def _merge_attr_frames(tracks: dict, layout: dict, name: str, gap_frames: int):
+def _merge_attr_frames(
+    tracks: dict,
+    layout: dict,
+    name: str,
+    gap_frames: int,
+    action_names: tuple[str, ...] = ACTION_NAMES,
+):
     """把每个动作的某个数组属性拼成逐帧稠密的时间线；整条时间线都没有采样时返回 None。"""
     attrs = [track["extras"][name] for track in tracks.values() if track["extras"][name] is not None]
     if not any(data["times"] for data in attrs):
@@ -569,7 +575,7 @@ def _merge_attr_frames(tracks: dict, layout: dict, name: str, gap_frames: int):
 
     merged = {}
     previous = None
-    for tag in ACTION_NAMES:
+    for tag in action_names:
         track = tracks[tag]
         data = track["extras"][name]
         start, end = layout[tag]
@@ -580,7 +586,7 @@ def _merge_attr_frames(tracks: dict, layout: dict, name: str, gap_frames: int):
         for offset, value in enumerate(values):
             merged[start + offset] = value
             previous = value
-        if tag != ACTION_NAMES[-1]:
+        if tag != action_names[-1]:
             for gap in range(1, gap_frames + 1):
                 merged[end + gap] = previous
     return merged
@@ -616,8 +622,13 @@ def _verify_timeline(path: str, layout: dict, total_frames: int) -> None:
             raise SystemExit(f"{tag} 片段采样与 joints 数量不一致")
 
 
-def build_animation_timeline(exports: dict[str, str], output_path: str, gap_frames: int = ANIMATION_GAP_FRAMES) -> None:
-    """把 8 个动作拼成一条 SkelAnimation 时间线，并输出 tag → 帧区间清单。
+def build_animation_timeline(
+    exports: dict[str, str],
+    output_path: str,
+    gap_frames: int = ANIMATION_GAP_FRAMES,
+    action_names: tuple[str, ...] = ACTION_NAMES,
+) -> None:
+    """把动作集合拼成一条 SkelAnimation 时间线，并输出 tag → 帧区间清单。
 
     RealityKit 只导入被 `skel:animationSource` 绑定的那一条 SkelAnimation，
     因此所有动作必须共享一条时间线；运行时按清单裁剪出独立片段。
@@ -627,30 +638,30 @@ def build_animation_timeline(exports: dict[str, str], output_path: str, gap_fram
     manifest_path = Path(output_path).with_name(Path(output_path).stem + ".actions.json")
     manifest_path.unlink(missing_ok=True)
 
-    base_stage = Usd.Stage.Open(exports[ACTION_NAMES[0]])
+    base_stage = Usd.Stage.Open(exports[action_names[0]])
     base_layer = base_stage.GetRootLayer()
     skeleton = _single_prim(base_stage, "Skeleton")
     base_animation = _single_prim(base_stage, "SkelAnimation")
     parent = base_animation.GetPath().GetParentPath()
 
-    tracks = {tag: _read_track(Usd.Stage.Open(exports[tag]), tag) for tag in ACTION_NAMES}
-    joints = tracks[ACTION_NAMES[0]]["joints"]
+    tracks = {tag: _read_track(Usd.Stage.Open(exports[tag]), tag) for tag in action_names}
+    joints = tracks[action_names[0]]["joints"]
     for tag, track in tracks.items():
         if track["joints"] != joints:
-            raise SystemExit(f"{tag} 的 joints 顺序与 {ACTION_NAMES[0]} 不一致")
+            raise SystemExit(f"{tag} 的 joints 顺序与 {action_names[0]} 不一致")
 
     layout: dict[str, tuple[int, int]] = {}
     cursor = 1
-    for tag in ACTION_NAMES:
+    for tag in action_names:
         count = len(tracks[tag]["times"])
         layout[tag] = (cursor, cursor + count - 1)
         cursor += count + gap_frames
-    total_frames = layout[ACTION_NAMES[-1]][1]
+    total_frames = layout[action_names[-1]][1]
 
     # 逐帧拼接旋转；逐关节做符号连续化，抵消导出按 w≥0 归一化造成的半球翻转。
     merged_rotations = {}
     previous = None
-    for tag in ACTION_NAMES:
+    for tag in action_names:
         start, end = layout[tag]
         for offset, frame in enumerate(tracks[tag]["rotations"]):
             values = list(frame)
@@ -661,7 +672,7 @@ def build_animation_timeline(exports: dict[str, str], output_path: str, gap_fram
                 ]
             merged_rotations[start + offset] = Vt.QuatfArray(values)
             previous = merged_rotations[start + offset]
-        if tag != ACTION_NAMES[-1]:
+        if tag != action_names[-1]:
             hold = merged_rotations[end]
             for gap in range(1, gap_frames + 1):
                 merged_rotations[end + gap] = Vt.QuatfArray(list(hold))
@@ -688,7 +699,7 @@ def build_animation_timeline(exports: dict[str, str], output_path: str, gap_fram
         rotations.Set(merged_rotations[frame], time=frame)
 
     for name in ("translations", "scales"):
-        merged = _merge_attr_frames(tracks, layout, name, gap_frames)
+        merged = _merge_attr_frames(tracks, layout, name, gap_frames, action_names=action_names)
         if merged is None:
             continue
         attr = timeline.GetAttribute(name)
@@ -716,7 +727,7 @@ def build_animation_timeline(exports: dict[str, str], output_path: str, gap_fram
         "totalFrames": total_frames,
         "clips": {
             tag: {"startFrame": layout[tag][0], "endFrame": layout[tag][1]}
-            for tag in ACTION_NAMES
+            for tag in action_names
         },
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

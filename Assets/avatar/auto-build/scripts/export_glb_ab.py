@@ -158,7 +158,7 @@ def export_route(route: str) -> tuple[Path, Path]:
             bpy.data.objects.remove(obj, do_unlink=True)
 
     armature = _find_armature()
-    missing_actions = [tag for tag in ac.ACTION_NAMES if bpy.data.actions.get(tag) is None]
+    missing_actions = [tag for tag in gc.GLB_ACTION_NAMES if bpy.data.actions.get(tag) is None]
     if missing_actions:
         raise SystemExit(f"{blend_path.name} 缺少动作：{missing_actions}")
 
@@ -172,7 +172,7 @@ def export_route(route: str) -> tuple[Path, Path]:
         exports: dict[str, str] = {}
         search_roots: list[Path] = [stage_dir, actions_dir, gc.TEXTURE_DIR]
 
-        for tag in ac.ACTION_NAMES:
+        for tag in gc.GLB_ACTION_NAMES:
             action = bpy.data.actions[tag]
             _reset_pose_and_shapekeys(armature)
             armature.animation_data_create()
@@ -192,7 +192,7 @@ def export_route(route: str) -> tuple[Path, Path]:
 
         stem = f"minimate_glb_{route}"
         merged_usdc = stage_dir / f"{stem}.usdc"
-        ac.build_animation_timeline(exports, str(merged_usdc))
+        ac.build_animation_timeline(exports, str(merged_usdc), action_names=gc.GLB_ACTION_NAMES)
 
         tex_files = _collect_and_relativize_textures(merged_usdc, search_roots)
         if not tex_files:

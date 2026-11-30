@@ -2,7 +2,7 @@
   "version": 1,
   "fps": 30,
   "animation": "actions",
-  "totalFrames": 326,
+  "totalFrames": 388,
   "clips": {
     "nod": {
       "startFrame": 1,
@@ -35,6 +35,10 @@
     "notice": {
       "startFrame": 303,
       "endFrame": 326
+    },
+    "thinking": {
+      "startFrame": 329,
+      "endFrame": 388
     }
   }
 }

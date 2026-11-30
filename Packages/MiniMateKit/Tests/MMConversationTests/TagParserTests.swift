@@ -207,6 +207,14 @@ struct TagParserTests {
         ])
     }
 
+    @Test("<act:thinking> 精确解析为 .action(.thinking) 且零 warning")
+    func parsesThinkingActionTag() {
+        var parser = TagParser()
+        let out = parser.feed("让我想想<act:thinking>嗯…") + parser.finish()
+        #expect(out == [.text("让我想想"), .action(.thinking), .text("嗯…")])
+        #expect(parser.warnings.isEmpty)
+    }
+
     @Test("reset 清空状态、标记位与 warnings 供复用")
     func resetClearsAllState() {
         var parser = TagParser()

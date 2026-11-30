@@ -70,7 +70,7 @@ public protocol EmotionStateMachine: Sendable {
 ## 姿态合成顺序（`pose(at:)`）
 
 1. 底色：`baseEmotion` 预设 × 0.3
-2. 状态层：当前状态对应预设（Thinking → `gentle` 微表情 + 视线略上移；Speaking(e) → 预设 e × 1.0；Reacting → 反应预设 × 1.0）
+2. 状态层：当前状态对应预设（Thinking → `gentle` / `baseEmotion` 上半脸微表情 + 视线略上移 + 微歪头 + 触发 `thinking` 动作，且强制清零全部嘴/颌/舌形态键以保持静息 `ω` 嘴形 [007]；Speaking(e) → 预设 e × 1.0；Reacting → 反应预设 × 1.0）
 3. 过渡：按预设的 blendIn / blendOut 做时间插值
 4. 口型层：`assistantAudioLevel` → `jawOpen`、`mouthFunnel`（覆盖嘴部系数）
 5. 待机层：呼吸（头部微动）、眨眼（覆盖 `eyeBlinkLeft/Right`），始终叠加

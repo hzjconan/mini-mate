@@ -4,9 +4,9 @@ Provides:
   - GLB path resolution and welded manifold loading (with unpacked PNG textures)
   - Dynamic parsing of the 52 ARKit names and 8 App expression presets
   - UV-based per-vertex sRGB sampling
-  - 25-bone chibi armature matching GLB anatomy (vertical center bones, roll=0)
+  - 28-bone chibi armature matching GLB anatomy (vertical center bones, roll=0; +3 right-hand finger bones)
   - Anatomical capsule + Laplacian-smoothed Top-4 skin weighting
-  - 8 chibi-adapted procedural actions matching ActionTag.rawValue
+  - 9 chibi-adapted procedural actions matching ActionTag.rawValue
   - Cycles CPU studio lighting and pure-NumPy PNG/image grid helpers
 
 Run self-test:
@@ -250,9 +250,16 @@ def is_hair_rgb(rgb: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 25-bone chibi armature (strictly vertical center bones with roll = 0.0)
+# 28-bone chibi armature (strictly vertical center bones with roll = 0.0)
 # ---------------------------------------------------------------------------
 
+GLB_ACTION_NAMES: tuple[str, ...] = (*ac.ACTION_NAMES, "thinking")
+RIGHT_HAND_BONES: tuple[str, ...] = (
+    "J_Bip_R_Hand",
+    "J_Bip_R_Thumb",
+    "J_Bip_R_Index",
+    "J_Bip_R_Fingers",
+)
 
 BONE_SPECS: list[tuple[str, str | None, tuple[float, float, float], tuple[float, float, float], bool]] = [
     # Center chain (vertical +Z, roll = 0.0 for RealityKit gaze alignment)
@@ -271,11 +278,14 @@ BONE_SPECS: list[tuple[str, str | None, tuple[float, float, float], tuple[float,
     ("J_Bip_L_UpperArm", "J_Bip_L_Shoulder", (0.130, 0.008, 0.515), (0.195, 0.009, 0.420), True),
     ("J_Bip_L_LowerArm", "J_Bip_L_UpperArm", (0.195, 0.009, 0.420), (0.245, 0.008, 0.345), True),
     ("J_Bip_L_Hand", "J_Bip_L_LowerArm", (0.245, 0.008, 0.345), (0.292, 0.008, 0.265), True),
-    # Right arm (-X)
+    # Right arm (-X) + 3 right-hand finger deform bones for thinking pose
     ("J_Bip_R_Shoulder", "J_Bip_C_UpperChest", (-0.030, 0.005, 0.525), (-0.130, 0.008, 0.515), True),
     ("J_Bip_R_UpperArm", "J_Bip_R_Shoulder", (-0.130, 0.008, 0.515), (-0.195, 0.009, 0.420), True),
     ("J_Bip_R_LowerArm", "J_Bip_R_UpperArm", (-0.195, 0.009, 0.420), (-0.245, 0.008, 0.345), True),
     ("J_Bip_R_Hand", "J_Bip_R_LowerArm", (-0.245, 0.008, 0.345), (-0.292, 0.008, 0.265), True),
+    ("J_Bip_R_Thumb", "J_Bip_R_Hand", (-0.263, -0.016, 0.314), (-0.244, -0.036, 0.273), True),
+    ("J_Bip_R_Index", "J_Bip_R_Hand", (-0.278, -0.013, 0.282), (-0.285, -0.016, 0.257), True),
+    ("J_Bip_R_Fingers", "J_Bip_R_Hand", (-0.277, 0.015, 0.283), (-0.290, 0.018, 0.253), True),
     # Left leg (+X)
     ("J_Bip_L_UpperLeg", "J_Bip_C_Hips", (0.073, -0.006, 0.255), (0.073, -0.006, 0.175), True),
     ("J_Bip_L_LowerLeg", "J_Bip_L_UpperLeg", (0.073, -0.006, 0.175), (0.073, -0.006, 0.095), True),
@@ -290,7 +300,7 @@ BONE_SPECS: list[tuple[str, str | None, tuple[float, float, float], tuple[float,
 
 
 def build_glb_armature(name: str = "Armature") -> bpy.types.Object:
-    """Create the 25-bone chibi armature aligned to mini-mate-avatar-lite.glb."""
+    """Create the 28-bone chibi armature aligned to mini-mate-avatar-lite.glb."""
     arm_data = bpy.data.armatures.new(name)
     arm_obj = bpy.data.objects.new(name, arm_data)
     bpy.context.scene.collection.objects.link(arm_obj)
@@ -396,6 +406,10 @@ def assign_glb_skin_weights(
         bone_idx[f"J_Bip_{side}_{part}"]
         for side in ("L", "R")
         for part in ("Shoulder", "UpperArm", "LowerArm", "Hand")
+    ] + [
+        bone_idx[bname]
+        for bname in ("J_Bip_R_Thumb", "J_Bip_R_Index", "J_Bip_R_Fingers")
+        if bname in bone_idx
     ]
 
     torso_arm = (~head_rigid) & (~neck_band) & (z >= 0.240)
@@ -541,6 +555,46 @@ def assign_glb_skin_weights(
             W_next[r_mask, bi] = 0.0
         W = W_next
 
+    # 5.5 Right-hand finger weight partition (before Step 6 Top-4 truncation so max_inf <= 4 holds)
+    if all(b in bone_idx for b in ("J_Bip_R_Hand", "J_Bip_R_Thumb", "J_Bip_R_Index", "J_Bip_R_Fingers")):
+        r_hand_i = bone_idx["J_Bip_R_Hand"]
+        r_thumb_i = bone_idx["J_Bip_R_Thumb"]
+        r_index_i = bone_idx["J_Bip_R_Index"]
+        r_fingers_i = bone_idx["J_Bip_R_Fingers"]
+        r_hand_a, r_hand_b = bone_segs["J_Bip_R_Hand"]
+        e_along = r_hand_b - r_hand_a
+        e_along = e_along / np.linalg.norm(e_along)
+        e_front = np.array([0.0, -1.0, 0.0], dtype=np.float64)
+
+        r_distal = (x < -0.225) & (z < 0.345) & (W[:, r_hand_i] > 1e-6)
+        if np.any(r_distal):
+            dpts = coords[r_distal] - r_hand_a
+            ru = dpts @ e_along
+            rv = dpts @ e_front
+            w_index = (
+                _smoothstep((ru - 0.062) / 0.012)
+                * _smoothstep((rv - 0.0095) / 0.004)
+                * (1.0 - _smoothstep((rv - 0.030) / 0.006))
+            )
+            w_fingers = _smoothstep((ru - 0.058) / 0.014) * _smoothstep((0.0130 - rv) / 0.004)
+            w_thumb = (
+                _smoothstep((rv - 0.022) / 0.008)
+                * _smoothstep((ru - 0.025) / 0.012)
+                * (1.0 - _smoothstep((ru - 0.068) / 0.008))
+            )
+            tot = w_index + w_fingers + w_thumb
+            scale = np.where(tot > 1.0, 1.0 / np.maximum(tot, 1e-8), 1.0)
+            w_index *= scale
+            w_fingers *= scale
+            w_thumb *= scale
+            tot = w_index + w_fingers + w_thumb
+
+            base_hand = W[r_distal, r_hand_i].copy()
+            W[r_distal, r_hand_i] = base_hand * np.maximum(0.0, 1.0 - tot)
+            W[r_distal, r_index_i] = base_hand * w_index
+            W[r_distal, r_fingers_i] = base_hand * w_fingers
+            W[r_distal, r_thumb_i] = base_hand * w_thumb
+
     # 6. Top-4 truncation & normalization
     if max_influences < n_bones:
         part_idx = np.argpartition(W, -max_influences, axis=1)[:, :-max_influences]
@@ -585,13 +639,13 @@ def assign_glb_skin_weights(
 
 
 # ---------------------------------------------------------------------------
-# 8 chibi-adapted procedural actions matching ActionTag.rawValue
+# 9 chibi-adapted procedural actions matching ActionTag.rawValue
 # ---------------------------------------------------------------------------
 
 
 def make_glb_actions(armature: bpy.types.Object, fps: int = 30) -> dict[str, int]:
-    """Create the 8 required actions tuned for the 1.17m chibi GLB proportions."""
-    ac._remove_generated_actions(armature)
+    """Create the 9 required actions tuned for the 1.17m chibi GLB proportions."""
+    ac._remove_generated_actions(armature, GLB_ACTION_NAMES)
     armature.animation_data_create()
 
     root = "Root"
@@ -612,6 +666,11 @@ def make_glb_actions(armature: bpy.types.Object, fps: int = 30) -> dict[str, int
         "J_Bip_R_UpperArm",
         "J_Bip_R_LowerArm",
         "J_Bip_R_Hand",
+    )
+    r_thumb, r_index, r_fingers = (
+        "J_Bip_R_Thumb",
+        "J_Bip_R_Index",
+        "J_Bip_R_Fingers",
     )
 
     def reset_pose() -> None:
@@ -771,6 +830,29 @@ def make_glb_actions(armature: bpy.types.Object, fps: int = 30) -> dict[str, int
     build_action("notice", 24, write_notice)
     durations["notice"] = 24
 
+    # 9. thinking (2.0 s = 60 frames) — right index finger lightly touching lower-right chin + head tilt
+    def write_thinking() -> None:
+        frames_spec = (
+            (1, 0.0, 0.0),
+            (12, 1.0, 0.0),
+            (30, 1.0, 1.0),
+            (45, 1.0, 0.0),
+            (60, 0.0, 0.0),
+        )
+        for f, k, b in frames_spec:
+            key(r_sh, f, (0.0, 0.26 * k, 0.22 * k))
+            key(r_ua, f, (-0.95 * k, 0.48 * k, 0.40 * k))
+            key(r_la, f, (-1.25 * k, 0.32 * k, 0.40 * k))
+            key(r_ha, f, ((-0.15 + 0.015 * b) * k, 0.15 * k, 0.10 * k))
+            key(r_fingers, f, (0.0, -1.75 * k, 0.0))
+            key(r_thumb, f, (-0.25 * k, -0.65 * k, 0.15 * k))
+            key(r_index, f, (0.0, 0.12 * k, 0.0))
+            key(neck, f, (-0.02 * k, (-0.04 - 0.005 * b) * k, 0.02 * k))
+            key(head, f, ((-0.05 - 0.012 * b) * k, (-0.14 - 0.015 * b) * k, 0.04 * k))
+
+    build_action("thinking", 60, write_thinking)
+    durations["thinking"] = 60
+
     reset_pose()
     armature.animation_data.action = None
     bpy.context.scene.render.fps = fps
@@ -927,14 +1009,14 @@ def _run_self_test(glb_cli: str | None) -> None:
     assert len(arkit) == 52 and len(presets) == 8
 
     armature = build_glb_armature()
-    assert len(armature.data.bones) == 25
+    assert len(armature.data.bones) == len(BONE_SPECS)
     stats = assign_glb_skin_weights(obj, armature)
     assert stats["unweighted"] == 0
     assert stats["max_influences"] <= 4
     assert stats["head_below_059"] == 0
 
     durations = make_glb_actions(armature, fps=30)
-    assert set(durations.keys()) == set(ac.ACTION_NAMES)
+    assert set(durations.keys()) == set(GLB_ACTION_NAMES)
     print(
         f"SELF_TEST_OK verts={verts} tris={tris} bones={len(armature.data.bones)} "
         f"textures={len(textures)} actions={len(durations)} arkit={len(arkit)} presets={len(presets)}"

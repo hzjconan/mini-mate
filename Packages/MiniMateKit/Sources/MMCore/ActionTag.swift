@@ -8,4 +8,5 @@ public enum ActionTag: String, CaseIterable, Codable, Sendable {
     case leanBack
     case lookAround
     case notice
+    case thinking
 }

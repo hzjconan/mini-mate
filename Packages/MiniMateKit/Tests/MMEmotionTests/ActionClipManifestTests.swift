@@ -51,6 +51,36 @@ struct ActionClipManifestTests {
         #expect(clips.map(\.tag) == [.nod, .notice])
     }
 
+    @Test func decodesNineActionsIncludingThinkingInActionTagOrder() throws {
+        let clips = try decode(
+            """
+            {
+              "version": 1,
+              "fps": 30,
+              "animation": "actions",
+              "totalFrames": 388,
+              "clips": {
+                "thinking": {"startFrame": 329, "endFrame": 388},
+                "notice": {"startFrame": 297, "endFrame": 326},
+                "lookAround": {"startFrame": 235, "endFrame": 294},
+                "leanBack": {"startFrame": 203, "endFrame": 232},
+                "shyCover": {"startFrame": 156, "endFrame": 200},
+                "heart": {"startFrame": 111, "endFrame": 153},
+                "spin": {"startFrame": 79, "endFrame": 108},
+                "wave": {"startFrame": 34, "endFrame": 76},
+                "nod": {"startFrame": 1, "endFrame": 31}
+              }
+            }
+            """
+        )
+
+        #expect(clips.count == 9)
+        #expect(clips.last?.tag == .thinking)
+        let thinking = try #require(clips.last)
+        #expect(abs(thinking.start - 328.0 / 30.0) < 1e-9)
+        #expect(abs(thinking.duration - 59.0 / 30.0) < 1e-9)
+    }
+
     @Test func ignoresUnknownTags() throws {
         let clips = try decode(
             """

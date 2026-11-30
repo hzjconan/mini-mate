@@ -201,11 +201,11 @@ def render_route(route: str, quick: bool, use_usdrecord: bool) -> None:
             smoke_imgs.append(gc.read_image_rgb_u8(p))
         gc.write_rgb_png(out_dir / "arkit_smoke_grid.png", gc.compose_grid(smoke_imgs, cols=3))
 
-        # 5. 8 Actions Contact Sheet (start / peak / return = 3 frames per action)
+        # 5. 9 Actions Contact Sheet (start / peak / return = 3 frames per action)
         act_imgs = []
         if armature is not None:
             armature.animation_data_create()
-            for tag in ac.ACTION_NAMES:
+            for tag in gc.GLB_ACTION_NAMES:
                 action = bpy.data.actions.get(tag)
                 if action is None:
                     continue
@@ -218,6 +218,17 @@ def render_route(route: str, quick: bool, use_usdrecord: bool) -> None:
                     p = out_dir / "actions" / f"{tag}_{idx}.png"
                     _render_ortho(cam, (0.0, 0.0, 0.585), (0.35, -3.0, 0.15), 1.36, 320, 384, p)
                     act_imgs.append(gc.read_image_rgb_u8(p))
+
+            # Dedicated high-res thinking closeups (resting ω mouth, peak frame 30)
+            think_act = bpy.data.actions.get("thinking")
+            if think_act is not None:
+                _reset_face_and_pose(armature, face)
+                armature.animation_data.action = think_act
+                f0, f1 = int(round(think_act.frame_range[0])), int(round(think_act.frame_range[1]))
+                peak_fr = min(max(30, f0), f1)
+                scene.frame_set(peak_fr)
+                _render_ortho(cam, (0.0, -0.04, 0.68), (0.0, -2.6, 0.0), 0.68, 640, 640, out_dir / "thinking_closeup_front.png")
+                _render_ortho(cam, (-0.02, -0.04, 0.68), (-1.2, -2.2, 0.12), 0.68, 640, 640, out_dir / "thinking_closeup_34.png")
         if act_imgs:
             gc.write_rgb_png(out_dir / "actions_contact_sheet.png", gc.compose_grid(act_imgs, cols=3))
 
@@ -300,10 +311,14 @@ def generate_review_html(quick: bool) -> Path:
     if not quick:
         actions_section = """
 <section>
-<h2>6. 8 动作抽帧对比（起 / 峰 / 回）</h2>
+<h2>6. 9 动作抽帧对比（起 / 峰 / 回）与 thinking 特写</h2>
+<div class="grid-2" style="margin-bottom:12px">
+  <figure><img src="route1/thinking_closeup_front.png" alt="r1 thinking front"><figcaption>方案 1：thinking 正面特写（静息 ω 嘴形 + 食指点下巴）</figcaption></figure>
+  <figure><img src="route1/thinking_closeup_34.png" alt="r1 thinking 3/4"><figcaption>方案 1：thinking 3/4 侧特写（指尖间隙与握拳手型）</figcaption></figure>
+</div>
 <div class="grid-2">
-  <figure><img src="route1/actions_contact_sheet.png" alt="r1 actions"><figcaption>方案 1：8 动作抽帧总览</figcaption></figure>
-  <figure><img src="route2/actions_contact_sheet.png" alt="r2 actions"><figcaption>方案 2：8 动作抽帧总览</figcaption></figure>
+  <figure><img src="route1/actions_contact_sheet.png" alt="r1 actions"><figcaption>方案 1：9 动作抽帧总览</figcaption></figure>
+  <figure><img src="route2/actions_contact_sheet.png" alt="r2 actions"><figcaption>方案 2：8 动作抽帧总览（006 基线）</figcaption></figure>
 </div>
 </section>"""
 

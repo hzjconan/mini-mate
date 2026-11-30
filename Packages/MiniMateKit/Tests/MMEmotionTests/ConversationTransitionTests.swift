@@ -170,7 +170,21 @@ struct ConversationTransitionTests {
         }
     }
 
-    @Test("Thinking 姿态：neutral 叠 gentle×0.35，非中性 baseEmotion 以 0.65 主导不叠 gentle，且确定性微仰视")
+    private static let mouthJawTongueKeys: [String] = [
+        "jawForward", "jawLeft", "jawOpen", "jawRight",
+        "mouthClose", "mouthDimpleLeft", "mouthDimpleRight",
+        "mouthFrownLeft", "mouthFrownRight", "mouthFunnel",
+        "mouthLeft", "mouthLowerDownLeft", "mouthLowerDownRight",
+        "mouthPressLeft", "mouthPressRight", "mouthPucker",
+        "mouthRight", "mouthRollLower", "mouthRollUpper",
+        "mouthShrugLower", "mouthShrugUpper",
+        "mouthSmileLeft", "mouthSmileRight",
+        "mouthStretchLeft", "mouthStretchRight",
+        "mouthUpperUpLeft", "mouthUpperUpRight",
+        "tongueOut",
+    ]
+
+    @Test("Thinking 姿态：首帧触发 .play(.thinking)、保持静息 ω 嘴形、保留上半脸共情并确定性微仰歪头")
     func thinkingPoseExpressionAndUpwardGaze() async {
         let clock = ManualClock(seconds: 100.0)
         let idleConfig = IdleMotionLayer.Config(breathAmplitude: 0)
@@ -181,23 +195,109 @@ struct ConversationTransitionTests {
         await sm.handle(ConversationEvent.userSpeechEnded)
 
         let neutralPose = await sm.pose(at: 101.0)
-        let gentleSmile = ExpressionPreset.bundledDefaults[.gentle]?.weights["mouthSmileLeft"] ?? 0
-        #expect(abs((neutralPose.expressionWeights["mouthSmileLeft"] ?? 0) - gentleSmile * 0.35) < 1e-4)
-        // 确定性微仰视：抬头 headRotation.x < 0，eyeTarget.y > 0，eyeLookUpLeft/Right > 0
+        #expect(neutralPose.action == .play(.thinking))
+        let secondPose = await sm.pose(at: 101.05)
+        #expect(secondPose.action == nil)
+
+        for key in Self.mouthJawTongueKeys {
+            #expect((neutralPose.expressionWeights[key] ?? 0) == 0, "neutral thinking 应保持静息 ω 嘴形，\(key) 必须为 0")
+        }
+        let gentleEyeSquint = ExpressionPreset.bundledDefaults[.gentle]?.weights["eyeSquintLeft"] ?? 0
+        #expect(abs((neutralPose.expressionWeights["eyeSquintLeft"] ?? 0) - gentleEyeSquint * 0.35) < 1e-4)
+        // 确定性微仰视 + 微歪头
+        #expect(abs(neutralPose.headRotation.x - RuleBasedEmotionStateMachine.thinkingHeadPitchRadians) < 1e-4)
+        #expect(abs(neutralPose.headRotation.z - RuleBasedEmotionStateMachine.thinkingHeadRollRadians) < 1e-4)
         #expect(neutralPose.headRotation.x < 0)
-        #expect(neutralPose.eyeTarget.y > 0)
+        #expect(neutralPose.eyeTarget == RuleBasedEmotionStateMachine.thinkingEyeTarget)
         #expect((neutralPose.expressionWeights["eyeLookUpLeft"] ?? 0) > 0)
         #expect((neutralPose.expressionWeights["eyeLookUpRight"] ?? 0) > 0)
 
-        // 注入 <user:sad> → baseEmotion == .concerned
+        // 注入 <user:sad> → baseEmotion == .concerned：上半脸保留共情，全部嘴/颌/舌键仍为 0
         clock.set(101.2)
         await sm.handle(ConversationEvent.userEmotion(.sad))
         let sadPose = await sm.pose(at: 101.2)
-        let concernedFrown = ExpressionPreset.bundledDefaults[.concerned]?.weights["mouthFrownLeft"] ?? 0
-        #expect((sadPose.expressionWeights["mouthFrownLeft"] ?? 0) >= concernedFrown * 0.65 - 1e-4)
-        #expect((sadPose.expressionWeights["mouthSmileLeft"] ?? 0) == 0)
-        #expect(sadPose.headRotation.x < 0)
-        #expect(sadPose.eyeTarget.y > 0)
+        for key in Self.mouthJawTongueKeys {
+            #expect((sadPose.expressionWeights[key] ?? 0) == 0, "sad thinking 应保持静息 ω 嘴形，\(key) 必须为 0")
+        }
+        let concernedBrow = ExpressionPreset.bundledDefaults[.concerned]?.weights["browInnerUp"] ?? 0
+        #expect((sadPose.expressionWeights["browInnerUp"] ?? 0) >= concernedBrow * 0.65 - 1e-4)
+        #expect(abs(sadPose.headRotation.x - RuleBasedEmotionStateMachine.thinkingHeadPitchRadians) < 1e-4)
+        #expect(abs(sadPose.headRotation.z - RuleBasedEmotionStateMachine.thinkingHeadRollRadians) < 1e-4)
+        #expect(sadPose.eyeTarget == RuleBasedEmotionStateMachine.thinkingEyeTarget)
+
+        // 注入 <user:happy> → baseEmotion == .happy：上半脸保留笑眼，全部嘴/颌/舌键仍为 0
+        clock.set(101.4)
+        await sm.handle(ConversationEvent.userEmotion(.happy))
+        let happyPose = await sm.pose(at: 101.4)
+        for key in Self.mouthJawTongueKeys {
+            #expect((happyPose.expressionWeights[key] ?? 0) == 0, "happy thinking 应保持静息 ω 嘴形，\(key) 必须为 0")
+        }
+        #expect((happyPose.expressionWeights["cheekSquintLeft"] ?? 0) > 0)
+    }
+
+    @Test("Thinking 期间滤除 fadingLayers 嘴部淡出残影与残留音频口型电平")
+    func thinkingStripsFadingMouthLayersAndAudioLevel() async {
+        let clock = ManualClock(seconds: 100.0)
+        let idleConfig = IdleMotionLayer.Config(breathAmplitude: 0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 }, idleConfig: idleConfig)
+
+        await enterAttending(sm, clock: clock, at: 100.0)
+        // 触发 .reacting(.happy) 产生高权重 mouthSmile 与 jawOpen
+        clock.set(101.0)
+        await sm.handle(ConversationEvent.assistantCue(AvatarCue(emotion: .happy, hold: true)))
+        _ = await sm.pose(at: 101.2)
+
+        // 打断进入 Listening（fadingLayers 留存 happy 嘴部权重）并塞入残留音频电平
+        clock.set(101.25)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        await sm.handle(ConversationEvent.assistantAudioLevel(0.8))
+
+        // 立即进入 Thinking
+        clock.set(101.3)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        let pose = await sm.pose(at: 101.3)
+        #expect(pose.action == .play(.thinking))
+        for key in Self.mouthJawTongueKeys {
+            #expect((pose.expressionWeights[key] ?? 0) == 0, "fadingLayers 与音频电平不得泄漏到 thinking \(key)")
+        }
+    }
+
+    @Test("未消费的 .play(.thinking) 在离开 Thinking 时自动清理，但显式 assistantAction 不被覆盖或误清")
+    func unconsumedThinkingActionClearedOnExitWithoutAffectingAssistantActions() async {
+        // 1. Thinking → assistantSpeechStarted（未调用 pose 消费）
+        let clock1 = ManualClock(seconds: 100.0)
+        let sm1 = RuleBasedEmotionStateMachine(clock: clock1, random: { 0.5 })
+        await sm1.handle(ConversationEvent.userSpeechStarted)
+        clock1.set(101.0)
+        await sm1.handle(ConversationEvent.userSpeechEnded)
+        clock1.set(101.1)
+        await sm1.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm1.pose(at: 101.1).action == nil)
+
+        // 2. Thinking → userSpeechStarted（未调用 pose 消费）
+        let clock2 = ManualClock(seconds: 200.0)
+        let sm2 = RuleBasedEmotionStateMachine(clock: clock2, random: { 0.5 })
+        await sm2.handle(ConversationEvent.userSpeechStarted)
+        clock2.set(201.0)
+        await sm2.handle(ConversationEvent.userSpeechEnded)
+        clock2.set(201.1)
+        await sm2.handle(ConversationEvent.userSpeechStarted)
+        #expect(await sm2.pose(at: 201.1).action == nil)
+
+        // 3. Thinking 同帧显式 assistantAction(.wave) 覆盖 .thinking；显式 assistantAction(.thinking) 切状态后不被误清
+        let clock3 = ManualClock(seconds: 300.0)
+        let sm3 = RuleBasedEmotionStateMachine(clock: clock3, random: { 0.5 })
+        await sm3.handle(ConversationEvent.userSpeechStarted)
+        clock3.set(301.0)
+        await sm3.handle(ConversationEvent.userSpeechEnded)
+        await sm3.handle(ConversationEvent.assistantAction(.wave))
+        #expect(await sm3.pose(at: 301.0).action == .play(.wave))
+
+        clock3.set(302.0)
+        await sm3.handle(ConversationEvent.assistantAction(.thinking))
+        clock3.set(302.1)
+        await sm3.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm3.pose(at: 302.1).action == .play(.thinking))
     }
 
     // MARK: - 边界转换

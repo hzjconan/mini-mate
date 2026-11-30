@@ -77,20 +77,20 @@ def _evaluate_action_clearances(armature: bpy.types.Object) -> dict[str, float]:
         finally:
             ev.to_mesh_clear()
 
-    def hand_mask(obj: bpy.types.Object, bone_name: str) -> np.ndarray:
-        vg = obj.vertex_groups.get(bone_name)
-        if vg is None:
+    def hand_mask(obj: bpy.types.Object, bone_names: str | tuple[str, ...]) -> np.ndarray:
+        names = (bone_names,) if isinstance(bone_names, str) else tuple(bone_names)
+        idxs = {obj.vertex_groups[n].index for n in names if n in obj.vertex_groups}
+        if not idxs:
             return np.zeros(len(obj.data.vertices), dtype=bool)
-        idx = vg.index
         mask = np.zeros(len(obj.data.vertices), dtype=bool)
         for v in obj.data.vertices:
-            for g in v.groups:
-                if g.group == idx and g.weight >= 0.45:
-                    mask[v.index] = True
-                    break
+            w_sum = sum(g.weight for g in v.groups if g.group in idxs)
+            if w_sum >= 0.45:
+                mask[v.index] = True
         return mask
 
-    r_hand_m = hand_mask(body, "J_Bip_R_Hand")
+    r_hand_m = hand_mask(body, gc.RIGHT_HAND_BONES)
+    r_index_m = hand_mask(body, "J_Bip_R_Index")
     l_hand_m = hand_mask(body, "J_Bip_L_Hand")
 
     def min_dist(a: np.ndarray, b: np.ndarray) -> float:
@@ -118,7 +118,7 @@ def _evaluate_action_clearances(armature: bpy.types.Object) -> dict[str, float]:
     )
 
     results: dict[str, float] = {}
-    for tag in ("shyCover", "heart", "wave"):
+    for tag in ("shyCover", "heart", "wave", "thinking"):
         action = bpy.data.actions.get(tag)
         if action is None:
             results[tag] = -1.0
@@ -126,7 +126,9 @@ def _evaluate_action_clearances(armature: bpy.types.Object) -> dict[str, float]:
         armature.animation_data_create()
         armature.animation_data.action = action
         f0, f1 = int(round(action.frame_range[0])), int(round(action.frame_range[1]))
-        frames = [int(round(f0 + (f1 - f0) * p)) for p in (0.25, 0.50, 0.75)]
+        fracs = (0.25, 0.40, 0.50, 0.60, 0.75) if tag == "thinking" else (0.25, 0.50, 0.75)
+        frames = [int(round(f0 + (f1 - f0) * p)) for p in fracs]
+        peak_fr = int(round(f0 + (f1 - f0) * 0.50))
         worst = 999.0
         max_hem_lift = 0.0
         for fr in frames:
@@ -142,12 +144,34 @@ def _evaluate_action_clearances(armature: bpy.types.Object) -> dict[str, float]:
                 if np.any(right_hem_mask):
                     lift = float(np.max(b_pts[right_hem_mask, 2] - base_body[right_hem_mask, 2]))
                     max_hem_lift = max(max_hem_lift, lift)
+            elif tag == "thinking":
+                d = min_dist(b_pts[r_hand_m], f_pts)
+                if np.any(right_hem_mask):
+                    lift = float(np.max(b_pts[right_hem_mask, 2] - base_body[right_hem_mask, 2]))
+                    max_hem_lift = max(max_hem_lift, lift)
+                if fr == peak_fr:
+                    chin_pts = f_pts[f_pts[:, 2] < 0.70]
+                    results["thinking_chin_reach"] = min_dist(b_pts[r_index_m], chin_pts) if len(chin_pts) > 0 else -1.0
+                    pb_f = armature.pose.bones.get("J_Bip_R_Fingers")
+                    pb_i = armature.pose.bones.get("J_Bip_R_Index")
+                    results["thinking_fingers_deg"] = (
+                        math.degrees(2.0 * math.acos(min(1.0, abs(float(pb_f.rotation_quaternion.w)))))
+                        if pb_f is not None
+                        else -1.0
+                    )
+                    results["thinking_index_deg"] = (
+                        math.degrees(2.0 * math.acos(min(1.0, abs(float(pb_i.rotation_quaternion.w)))))
+                        if pb_i is not None
+                        else 999.0
+                    )
             else:
                 d = min_dist(b_pts[r_hand_m], f_pts)
             worst = min(worst, d)
         results[tag] = worst
         if tag == "wave":
             results["wave_hem_lift"] = max_hem_lift
+        elif tag == "thinking":
+            results["thinking_hem_lift"] = max_hem_lift
 
     # Reset pose
     armature.animation_data.action = None
@@ -202,8 +226,8 @@ def validate_route(
     rec("G-1 Blend ARKit 52 名称", has_face and len(missing_arkit) == 0, f"missing={len(missing_arkit)}, total_targets={max(0, len(kb_names)-1)}")
 
     action_names = set(bpy.data.actions.keys())
-    missing_actions = [a for a in ac.ACTION_NAMES if a not in action_names]
-    rec("G-2 Blend 8 动作齐全", len(missing_actions) == 0, f"missing={missing_actions}")
+    missing_actions = [a for a in gc.GLB_ACTION_NAMES if a not in action_names]
+    rec("G-2 Blend 9 动作齐全", len(missing_actions) == 0, f"missing={missing_actions}")
 
     arm = armatures[0] if armatures else None
     bone_names = [b.name for b in arm.data.bones] if arm else []
@@ -256,7 +280,10 @@ def validate_route(
                 arm_w = sum(
                     g.weight
                     for g in v.groups
-                    if any(tok in g_map.get(g.group, "") for tok in ("Shoulder", "UpperArm", "LowerArm", "Hand"))
+                    if any(
+                        tok in g_map.get(g.group, "")
+                        for tok in ("Shoulder", "UpperArm", "LowerArm", "Hand", "Thumb", "Index", "Fingers")
+                    )
                 )
                 hem_max_arm_w = max(hem_max_arm_w, arm_w)
     rec("卫衣下摆零手臂权重泄漏 (<=0.05)", body is not None and hem_max_arm_w <= 0.05, f"max_hem_arm_w={hem_max_arm_w:.4f}")
@@ -404,7 +431,7 @@ def validate_route(
 
     # Action multi-frame clearance + hoodie hem pull-up regression check
     if arm is None:
-        rec("8 动作多帧防穿模与下摆稳定", False, "missing Armature")
+        rec("9 动作多帧防穿模与下摆稳定", False, "missing Armature")
     else:
         clearances = _evaluate_action_clearances(arm)
         c_shy = clearances.get("shyCover", -1.0)
@@ -413,9 +440,24 @@ def validate_route(
         hem_lift = clearances.get("wave_hem_lift", 999.0)
         clear_ok = c_shy >= 0.002 and c_heart >= 0.015 and c_wave >= 0.005 and hem_lift < 0.025
         rec(
-            "8 动作多帧防穿模与下摆稳定",
+            "9 动作多帧防穿模与下摆稳定",
             clear_ok,
             f"shyCover={c_shy*1000:.1f}mm(>=2), heart={c_heart*1000:.1f}mm(>=15), wave={c_wave*1000:.1f}mm(>=5), hemLift={hem_lift*1000:.1f}mm(<25)",
+        )
+        c_think = clearances.get("thinking", -1.0)
+        c_chin = clearances.get("thinking_chin_reach", -1.0)
+        f_deg = clearances.get("thinking_fingers_deg", -1.0)
+        i_deg = clearances.get("thinking_index_deg", 999.0)
+        t_hem = clearances.get("thinking_hem_lift", 999.0)
+        rec(
+            "thinking 多帧防穿模与下摆稳定",
+            c_think >= 0.002 and t_hem < 0.025,
+            f"hand_face={c_think*1000:.1f}mm(>=2), hemLift={t_hem*1000:.1f}mm(<25)",
+        )
+        rec(
+            "thinking 食指轻点下巴距离与手型辨识度",
+            0.0 <= c_chin <= 0.018 and f_deg >= 75.0 and i_deg <= 30.0,
+            f"index_chin={c_chin*1000:.1f}mm(<=18), fingers={f_deg:.1f}deg(>=75), index={i_deg:.1f}deg(<=30)",
         )
 
     # --- USDZ + manifest checks ---
@@ -442,7 +484,7 @@ def validate_route(
         times = [int(round(t)) for t in (rots.GetTimeSamples() if rots else [])]
         bw = anims[0].GetAttribute("blendShapeWeights")
         has_bw = bw is not None and bool(bw.GetTimeSamples())
-        clips_ok = set(manifest.get("clips", {}).keys()) == set(ac.ACTION_NAMES)
+        clips_ok = set(manifest.get("clips", {}).keys()) == set(gc.GLB_ACTION_NAMES)
         anim_ok = (
             targets == [anims[0].GetPath()]
             and times == list(range(1, total_frames + 1))
@@ -506,7 +548,53 @@ def validate_route(
     return {"route": route, "passed": passed, "checks": checks, "metrics": metrics}
 
 
+def _parse_existing_report(path: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Parse existing route summary rows and per-route detail sections so single-route runs preserve history."""
+    if not path.is_file():
+        return {}, {}
+    text = path.read_text(encoding="utf-8")
+    summary_rows: dict[str, str] = {}
+    detail_sections: dict[str, list[str]] = {}
+    current_route: str | None = None
+    for line in text.splitlines():
+        if line.startswith("| `") and " |" in line:
+            route_name = line.split("`", 2)[1]
+            summary_rows[route_name] = line
+            continue
+        if line.startswith("## ") and line.endswith(" 逐项检查"):
+            current_route = line[len("## ") : -len(" 逐项检查")].strip()
+            detail_sections[current_route] = [line]
+            continue
+        if current_route is not None:
+            if line.startswith("## "):
+                current_route = None
+            else:
+                detail_sections[current_route].append(line)
+    for k in list(detail_sections.keys()):
+        while detail_sections[k] and detail_sections[k][-1] == "":
+            detail_sections[k].pop()
+    return summary_rows, detail_sections
+
+
 def _write_report(results: list[dict]) -> None:
+    prev_summary, prev_details = _parse_existing_report(gc.REPORT_PATH)
+    for r in results:
+        m = r["metrics"]
+        badge = "✅ PASS" if r["passed"] else "❌ FAIL"
+        prev_summary[r["route"]] = (
+            f"| `{r['route']}` | {m.get('total_tris', '-')} | {m.get('shape_keys', '-')} | "
+            f"{m.get('usdz_mb', '-')} MB | {badge} |"
+        )
+        sec = [f"## {r['route']} 逐项检查", "", "| 检查项 | 结果 | 详情 |", "| :--- | :---: | :--- |"]
+        for name, ok, detail in r["checks"]:
+            sec.append(f"| {name} | {'✅' if ok else '❌'} | `{detail}` |")
+        prev_details[r["route"]] = sec
+
+    ordered_routes = [r for r in ("route1", "route2") if r in prev_summary or r in prev_details]
+    for r in prev_summary:
+        if r not in ordered_routes:
+            ordered_routes.append(r)
+
     lines = [
         "# GLB A/B 候选模型硬门禁验证报告",
         "",
@@ -515,18 +603,14 @@ def _write_report(results: list[dict]) -> None:
         "| 路线 | 总三角面 (<50k) | 形态键目标数 | USDZ 体积 | 门禁结果 |",
         "| :--- | ---: | ---: | ---: | :---: |",
     ]
-    for r in results:
-        m = r["metrics"]
-        badge = "✅ PASS" if r["passed"] else "❌ FAIL"
-        lines.append(
-            f"| `{r['route']}` | {m.get('total_tris', '-')} | {m.get('shape_keys', '-')} | "
-            f"{m.get('usdz_mb', '-')} MB | {badge} |"
-        )
+    for rname in ordered_routes:
+        if rname in prev_summary:
+            lines.append(prev_summary[rname])
 
-    for r in results:
-        lines.extend(["", f"## {r['route']} 逐项检查", "", "| 检查项 | 结果 | 详情 |", "| :--- | :---: | :--- |"])
-        for name, ok, detail in r["checks"]:
-            lines.append(f"| {name} | {'✅' if ok else '❌'} | `{detail}` |")
+    for rname in ordered_routes:
+        if rname in prev_details:
+            lines.append("")
+            lines.extend(prev_details[rname])
 
     gc.REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     gc.REPORT_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -22,7 +22,7 @@
 | `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
-| `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `006-avatar-glb-upgrade`，索引见 `specs/README.md`） |
+| `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `007-avatar-thinking-pose`，索引见 `specs/README.md`） |
 | `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`issues/`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
 
 > 计划中尚未建立的 Package 模块（见 `AGENTS.md` / `specs/004` / `specs/005`）：`MMMemory`、`MMPhoto`。
@@ -35,7 +35,7 @@
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
 - **3D 资产构建管线**：
   - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
-  - GLB A/B（`mini-mate-avatar-lite.glb`）：`glb_ab_common.py` → `build_glb_route{1,2}.py` → `export_glb_ab.py` → `validate_glb_ab.py`（报告 `reports/validation-glb-ab.md`）→ `render_glb_ab.py`（对比页 `renders/glb-ab/review.html`）
+  - GLB Route 1 主力管线（`mini-mate-avatar-lite.glb`，28 骨含右手 3 指骨 / 9 动作 388 帧）：`glb_ab_common.py` → `build_glb_route{1,2}.py` → `export_glb_ab.py` → `validate_glb_ab.py`（报告 `reports/validation-glb-ab.md`）→ `render_glb_ab.py`（对比页 `renders/glb-ab/review.html`）
 - **常用校验命令**：
   - macOS 纯逻辑单测：`cd Packages/MiniMateKit && swift test`
   - iOS 单模块条件编译：`cd Packages/MiniMateKit && xcodebuild -scheme <Module> -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`
@@ -54,7 +54,7 @@
 | 规范 52 形态键索引 | `Packages/MiniMateKit/Sources/MMAvatar/BlendShapeIndex.swift` | `BlendShapeIndex.arkitNames` 为 52 ARKit camelCase 键唯一事实源 |
 | 表情预设默认表 | `Packages/MiniMateKit/Sources/MMEmotion/ExpressionPreset.swift` + `Resources/expression-presets.json` | 进程级惰性缓存 `ExpressionPreset.bundledDefaults`，通过 `Bundle.module` 根目录加载 |
 | 延迟追踪器族 | `Packages/MiniMateKit/Sources/MMEmotion/{Track,Reflex,Feedback}LatencyTracker.swift` | 统一纯逻辑 `Sendable` 状态追踪范式（含超时与非法时间防御） |
-| 动作时间线唯一事实源 | `Assets/avatar/auto-build/scripts/avatar_common.py` | `make_actions` 与 `build_animation_timeline` 定义全部 8 个动作与 `.actions.json` |
+| 动作时间线唯一事实源 | `Assets/avatar/auto-build/scripts/{avatar_common,glb_ab_common}.py` | `avatar_common.py` 保留 Phase 1 8 动作与可选 `action_names` 时间线拼接；`glb_ab_common.py` 定义 Route 1 28 骨（含右手 3 指骨）与 9 动作（含 `thinking`） |
 | 流式标签解析与分句 | `Packages/MiniMateKit/Sources/MMConversation/{TagParser,SentenceSplitter}.swift` | 统一流式解析 `<user>`/`<emo>`/`<act>`/`<cmd>`（T-1–T-10）与分句（S-1–S-7） |
 | 人格设定与指令拼装 | `Packages/MiniMateKit/Sources/MMConversation/Persona.swift` + `Resources/persona.md` | 从 `Bundle.module` 根目录加载小瓜人格并拼装标签协议 instructions（1–6 条） |
 | TTS 情绪映射与测试假实现 | `Packages/MiniMateKit/Sources/MMConversation/TTS/{EmotionMapping,FakeTTSProvider,DoubaoTTSProvider}.swift` + `Resources/tts-emotion-doubao-tts.json` | 统一按 `driverID` 加载 JSON 情绪映射（缺失回退 `.neutral`）；`voiceID` 只来自 `ProviderProfile.voiceID`；doubao 长会话使用 inline 控制、`hesitantEllipses` 与 alignment barrier |

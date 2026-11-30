@@ -25,6 +25,13 @@ struct AnimationNameMatcherTests {
         #expect(AnimationNameMatcher.tag(for: "") == nil)
     }
 
+    @Test func matchesThinkingVariantsAndRejectsSubstring() {
+        #expect(AnimationNameMatcher.tag(for: "thinking") == .thinking)
+        #expect(AnimationNameMatcher.tag(for: "/root/Armature/Armature/thinking[0]") == .thinking)
+        #expect(AnimationNameMatcher.tag(for: "Armature|thinking") == .thinking)
+        #expect(AnimationNameMatcher.tag(for: "thinkingPose") == nil)
+    }
+
     @Test func isCaseSensitive() {
         #expect(AnimationNameMatcher.tag(for: "Nod") == nil)
     }

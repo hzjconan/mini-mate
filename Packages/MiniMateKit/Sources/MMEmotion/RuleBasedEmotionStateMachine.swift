@@ -10,6 +10,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     public static let lipSyncMouthFunnelScale: Float = 0.35
     public static let thinkingHeadPitchRadians: Float = -4 * .pi / 180
     public static let thinkingHeadYawRadians: Float = 2 * .pi / 180
+    public static let thinkingHeadRollRadians: Float = 9 * .pi / 180
     public static let thinkingEyeTarget = SIMD2<Float>(0.15, 0.45)
     private static let shyPitchOffsetRadians: Float = 8 * .pi / 180
 
@@ -193,6 +194,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
         switch event {
         case .userSpeechStarted:
+            clearPendingThinkingActionIfNeeded()
             snapshotCurrentReactingIfNeeded(at: now)
             snapshotCurrentSpeakingIfNeeded(at: now)
             activeReactionKey = nil
@@ -222,6 +224,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             guard canTransition else { return }
             snapshotCurrentReactingIfNeeded(at: now)
             activeReactionKey = nil
+            activeAudioLevel = nil
             currentState = AvatarState(
                 kind: .thinking,
                 enteredAt: now,
@@ -231,6 +234,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 lastFaceSeenAt: currentState.lastFaceSeenAt,
                 heldCue: storedCue?.cue
             )
+            setPerceptionAction(.thinking)
 
         case .userEmotion(let userEmotion):
             guard !isCueActive, Self.underlyingStateKind(of: currentState.kind) == .thinking else {
@@ -258,6 +262,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 canStart = false
             }
             guard canStart else { return }
+            clearPendingThinkingActionIfNeeded()
             snapshotCurrentReactingIfNeeded(at: now)
             activeReactionKey = nil
             cooldownBoost = nil
@@ -288,6 +293,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
         case .assistantSpeechEnded:
             guard case .speaking = currentState.kind else { return }
+            clearPendingThinkingActionIfNeeded()
             snapshotCurrentSpeakingIfNeeded(at: now)
             speakingOverlay = nil
             activeAudioLevel = nil
@@ -639,6 +645,11 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             weights.removeValue(forKey: "mouthClose")
         }
 
+        // .thinking 静息 ω 嘴形强约束：清零全部 28 个嘴/颌/舌形态键，保留上半脸共情与视线
+        if case .thinking = currentState.kind {
+            weights = weights.filter { !Self.isMouthOrJawBlendShape($0.key) }
+        }
+
         // Step 5：待机层（呼吸 + 眨眼）
         let idleMotion = idleLayer.update(at: evalTime)
         weights["eyeBlinkLeft"] = max(weights["eyeBlinkLeft"] ?? 0, idleMotion.eyeBlink)
@@ -647,11 +658,13 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         // Step 6：视线与头部朝向
         var gazePitch: Float
         let gazeYaw: Float
+        var gazeRoll: Float = 0
         let eyeTarget: SIMD2<Float>
 
         if case .thinking = currentState.kind {
             gazePitch = Self.thinkingHeadPitchRadians
             gazeYaw = Self.thinkingHeadYawRadians
+            gazeRoll = Self.thinkingHeadRollRadians
             eyeTarget = Self.thinkingEyeTarget
         } else {
             let isEngaged: Bool = switch currentState.kind {
@@ -701,7 +714,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         let headRotation = SIMD3<Float>(
             Self.clamp(gazePitch + idleMotion.headRotation.x, -maxAngle, maxAngle),
             Self.clamp(gazeYaw + idleMotion.headRotation.y, -maxAngle, maxAngle),
-            Self.clamp(idleMotion.headRotation.z, -maxAngle, maxAngle)
+            Self.clamp(gazeRoll + idleMotion.headRotation.z, -maxAngle, maxAngle)
         )
 
         // 映射 eyeTarget 到 8 个 eyeLook* 形态键（缩放系数 0.85）
@@ -1276,6 +1289,16 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     private func setPerceptionAction(_ action: ActionTag) {
         guard !pendingActionIsAssistant else { return }
         pendingAction = .play(action)
+    }
+
+    private func clearPendingThinkingActionIfNeeded() {
+        if !pendingActionIsAssistant, pendingAction == .play(.thinking) {
+            pendingAction = nil
+        }
+    }
+
+    private static func isMouthOrJawBlendShape(_ name: String) -> Bool {
+        name.hasPrefix("mouth") || name.hasPrefix("jaw") || name == "tongueOut"
     }
 
     private static func isConversationState(_ kind: AvatarStateKind) -> Bool {
