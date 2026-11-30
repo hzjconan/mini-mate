@@ -2,39 +2,39 @@
   "version": 1,
   "fps": 30,
   "animation": "actions",
-  "totalFrames": 295,
+  "totalFrames": 326,
   "clips": {
     "nod": {
       "startFrame": 1,
-      "endFrame": 29
+      "endFrame": 30
     },
     "wave": {
-      "startFrame": 32,
-      "endFrame": 70
+      "startFrame": 33,
+      "endFrame": 74
     },
     "spin": {
-      "startFrame": 73,
-      "endFrame": 117
+      "startFrame": 77,
+      "endFrame": 124
     },
     "heart": {
-      "startFrame": 120,
-      "endFrame": 156
+      "startFrame": 127,
+      "endFrame": 168
     },
     "shyCover": {
-      "startFrame": 159,
-      "endFrame": 193
+      "startFrame": 171,
+      "endFrame": 212
     },
     "leanBack": {
-      "startFrame": 196,
-      "endFrame": 231
+      "startFrame": 215,
+      "endFrame": 254
     },
     "lookAround": {
-      "startFrame": 234,
-      "endFrame": 273
+      "startFrame": 257,
+      "endFrame": 300
     },
     "notice": {
-      "startFrame": 276,
-      "endFrame": 295
+      "startFrame": 303,
+      "endFrame": 326
     }
   }
 }
