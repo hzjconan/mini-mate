@@ -6,9 +6,12 @@ import SwiftUI
 import UIKit
 #endif
 import MMCore
+import MMAudio
 import MMAvatar
+import MMConversation
 import MMEmotion
 import MMPerception
+import MMSecurity
 
 /// 形象场景：持有渲染器、正面相机、感知源与情绪状态机，按帧把姿态合成后交给渲染器。
 @MainActor
@@ -44,6 +47,8 @@ final class AvatarScene {
     private(set) var isSimulatingSpeechMouth: Bool = false
     /// 调试选项（2A）：主界面底部悬浮对话调试条，默认关闭。
     var showConversationOverlay: Bool = false
+    /// 调试选项：主界面底部语音状态胶囊，默认关闭。
+    var showConversationStatusCapsule: Bool = false
     private(set) var isFaceTracked: Bool = false
     private(set) var isLookingAtScreen: Bool = false
     private(set) var latestFacePosition: SIMD3<Float>?
@@ -56,6 +61,21 @@ final class AvatarScene {
     private(set) var recordedFrameCount: Int = 0
     private(set) var lastRecordedJSONLines: String?
     private(set) var latencyRecorder = LatencyRecorder()
+
+    // MARK: - M2 语音对话只读状态
+
+    private(set) var isConversationRunning: Bool = false
+    private(set) var conversationStatusMessage: String?
+    private(set) var conversationDiagnostics: ConversationDiagnosticsSnapshot = .initial
+
+    #if DEBUG
+    // DEBUG 临时 TTS 网络探针状态；根因确认并修复后应移除。
+    private(set) var isRunningTTSNetworkProbe: Bool = false
+    private(set) var ttsNetworkProbeStatusMessage: String?
+    private(set) var ttsNetworkProbeSummaryText: String?
+    private(set) var ttsNetworkProbeJSONL: String?
+    private(set) var ttsNetworkProbeExportFileURL: URL?
+    #endif
 
     private(set) var isRunningMirrorCheck: Bool = false
     private(set) var mirrorCheckElapsed: TimeInterval = 0
@@ -93,7 +113,16 @@ final class AvatarScene {
     @ObservationIgnored private var clock: any MMCore.Clock
     @ObservationIgnored private var perceptionSource: (any PerceptionSource)?
     @ObservationIgnored private var stateMachine: any EmotionStateMachine
+    @ObservationIgnored private var composition: AppComposition?
     @ObservationIgnored private var isConfiguredFromComposition = false
+    @ObservationIgnored private var conversationEngine: (any ConversationEngine & ConversationEngineDiagnostics)?
+    @ObservationIgnored private var conversationStreamTask: Task<Void, Never>?
+    @ObservationIgnored private var conversationDiagnosticsTask: Task<Void, Never>?
+    @ObservationIgnored private var conversationLifecycleGeneration: UInt64 = 0
+    #if DEBUG
+    @ObservationIgnored private var ttsNetworkProbeTask: Task<Void, Never>?
+    #endif
+    @ObservationIgnored private var mergedConversationMetricTurnIDs: Set<UUID> = []
 
     @ObservationIgnored private var subscription: EventSubscription?
     @ObservationIgnored private var perceptionTask: Task<Void, Never>?
@@ -219,6 +248,7 @@ final class AvatarScene {
     func configure(from composition: AppComposition) {
         guard !isConfiguredFromComposition else { return }
         isConfiguredFromComposition = true
+        self.composition = composition
         self.clock = composition.clock
         if self.perceptionSource == nil {
             self.perceptionSource = composition.makePerceptionSource()
@@ -363,6 +393,10 @@ final class AvatarScene {
     func handleBackground() async {
         isSceneActive = false
         setIdleTimerDisabled(false)
+        #if DEBUG
+        cancelTTSNetworkProbe()
+        #endif
+        await stopConversation()
         if isRunningStabilityTest {
             stopStabilityTest()
         }
@@ -407,6 +441,7 @@ final class AvatarScene {
         } else {
             await startPerception()
         }
+        await startConversation()
     }
 
     func setDebugPanelPresented(_ presented: Bool) {
@@ -513,7 +548,13 @@ final class AvatarScene {
 
     func handleScreenDisappear() {
         if !isDebugPanelPresented {
+            #if DEBUG
+            cancelTTSNetworkProbe()
+            #endif
             stopPerception()
+            Task { [weak self] in
+                await self?.stopConversation()
+            }
         }
     }
 
@@ -620,10 +661,268 @@ final class AvatarScene {
 
     func clearMetrics() {
         latencyRecorder = LatencyRecorder()
+        mergedConversationMetricTurnIDs.removeAll()
         trackLatencyTracker.reset()
         reflexLatencyTracker.reset()
         feedbackLatencyTracker.reset()
     }
+
+    // MARK: - M2 语音对话生命周期与调参
+
+    func startConversation() async {
+        #if DEBUG
+        if debugFreezeIdle { return }
+        #endif
+        guard !isConversationRunning, conversationEngine == nil else { return }
+        guard let composition else {
+            conversationStatusMessage = "未配置语音模型，请前往设置添加"
+            return
+        }
+
+        conversationLifecycleGeneration &+= 1
+        let generation = conversationLifecycleGeneration
+
+        let built: (engine: any ConversationEngine & ConversationEngineDiagnostics, context: SessionContext)
+        do {
+            built = try composition.makeConversationEngine(
+                voiceGateKind: conversationDiagnostics.gateKind,
+                voiceGateParams: conversationDiagnostics.voiceGateParams,
+                playbackGain: conversationDiagnostics.playbackGain
+            )
+        } catch {
+            conversationStatusMessage = conversationStatusMessage(for: error)
+            return
+        }
+
+        let engine = built.engine
+        conversationEngine = engine
+        do {
+            try await engine.start(context: built.context)
+        } catch {
+            guard generation == conversationLifecycleGeneration else {
+                await engine.stop()
+                return
+            }
+            conversationEngine = nil
+            isConversationRunning = false
+            conversationStatusMessage = conversationStatusMessage(for: error)
+            return
+        }
+
+        guard generation == conversationLifecycleGeneration, conversationEngine != nil else {
+            await engine.stop()
+            return
+        }
+        isConversationRunning = true
+        conversationStatusMessage = nil
+        conversationDiagnostics = await engine.currentDiagnostics()
+        startConversationStreamTasks(engine: engine)
+    }
+
+    func stopConversation() async {
+        conversationLifecycleGeneration &+= 1
+        if let engine = conversationEngine {
+            conversationEngine = nil
+            await engine.stop()
+        }
+        conversationStreamTask?.cancel()
+        conversationDiagnosticsTask?.cancel()
+        conversationStreamTask = nil
+        conversationDiagnosticsTask = nil
+        isConversationRunning = false
+        conversationStatusMessage = nil
+        mergedConversationMetricTurnIDs.removeAll()
+        resetConversationState()
+    }
+
+    private func startConversationStreamTasks(
+        engine: any ConversationEngine & ConversationEngineDiagnostics
+    ) {
+        conversationStreamTask?.cancel()
+        conversationDiagnosticsTask?.cancel()
+
+        conversationStreamTask = Task { [weak self, engine] in
+            for await event in engine.events {
+                guard let self, !Task.isCancelled else { break }
+                self.enqueueConversationItem(.event(event))
+            }
+        }
+
+        conversationDiagnosticsTask = Task { [weak self, engine] in
+            for await snapshot in engine.diagnostics {
+                guard let self, !Task.isCancelled else { break }
+                self.conversationDiagnostics = snapshot
+                self.mergeCompletedConversationMetrics(from: snapshot)
+            }
+        }
+    }
+
+    private func mergeCompletedConversationMetrics(from snapshot: ConversationDiagnosticsSnapshot) {
+        for turn in snapshot.recentTurns where turn.metrics.playbackStoppedAt != nil {
+            guard !mergedConversationMetricTurnIDs.contains(turn.turnID) else { continue }
+            turn.metrics.record(into: &latencyRecorder, includeFeedback: false)
+            mergedConversationMetricTurnIDs.insert(turn.turnID)
+        }
+    }
+
+    private func conversationStatusMessage(for error: Error) -> String {
+        if let setupError = error as? ConversationSetupError {
+            switch setupError {
+            case .missingActiveProfile, .missingCredentials:
+                return "未配置语音模型，请前往设置添加"
+            case .invalidConfiguration(let message):
+                return "语音模型配置无效：\(message)"
+            case .personaLoadFailed(let message):
+                return "人格配置加载失败：\(message)"
+            }
+        }
+        if let audioError = error as? AudioIOError, audioError == .microphonePermissionDenied {
+            return "未获得麦克风权限，请在系统设置中开启后进行语音对话"
+        }
+        return "语音对话启动失败：\(SecretRedactor.sanitizedErrorMessage(error))"
+    }
+
+    func setVoiceGateKind(_ kind: VoiceGateKind) {
+        conversationDiagnostics.gateKind = kind
+        guard let engine = conversationEngine else { return }
+        Task { await engine.updateVoiceGateKind(kind) }
+    }
+
+    func updateVoiceGateParams(_ params: VoiceGateParams) {
+        conversationDiagnostics.voiceGateParams = params
+        guard let engine = conversationEngine else { return }
+        Task { await engine.updateVoiceGateParams(params) }
+    }
+
+    func setPlaybackGain(_ gain: Float) {
+        let clamped = min(max(gain, 0), 1)
+        conversationDiagnostics.playbackGain = clamped
+        guard let engine = conversationEngine else { return }
+        Task { await engine.updatePlaybackGain(clamped) }
+    }
+
+    func reconnectConversation() {
+        guard let engine = conversationEngine else { return }
+        Task { await engine.reconnectNow() }
+    }
+
+    func resetConversationDiagnostics() {
+        // 引擎 reset 只清空聚合指标/字节数，不清空 recentTurns；保留已合入 turnID 集合，
+        // 否则下一份诊断快照会把历史轮次重复合入 latencyRecorder。
+        guard let engine = conversationEngine else {
+            conversationDiagnostics = .initial
+            return
+        }
+        Task { await engine.resetDiagnostics() }
+    }
+
+    func restartConversation() async {
+        await stopConversation()
+        await startConversation()
+    }
+
+    #if DEBUG
+    // MARK: - DEBUG 临时 TTS 网络探针（根因确认并修复后应移除）
+
+    /// 启动独立 TTS 网络诊断连接；不会停止、复用或干扰当前对话引擎。
+    func runTTSNetworkProbe() {
+        guard !isRunningTTSNetworkProbe else { return }
+        guard composition != nil else {
+            ttsNetworkProbeStatusMessage = "未配置 TTS 模型，请前往设置添加"
+            return
+        }
+
+        isRunningTTSNetworkProbe = true
+        ttsNetworkProbeStatusMessage = "正在运行 TTS 网络探针…"
+        ttsNetworkProbeSummaryText = nil
+        ttsNetworkProbeJSONL = nil
+        if let oldURL = ttsNetworkProbeExportFileURL {
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+        ttsNetworkProbeExportFileURL = nil
+        ttsNetworkProbeTask?.cancel()
+        ttsNetworkProbeTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performTTSNetworkProbe()
+        }
+    }
+
+    private func performTTSNetworkProbe() async {
+        guard let composition else {
+            isRunningTTSNetworkProbe = false
+            ttsNetworkProbeStatusMessage = "未配置 TTS 模型，请前往设置添加"
+            ttsNetworkProbeTask = nil
+            return
+        }
+
+        do {
+            let result = try await composition.runTTSNetworkProbe()
+            guard !Task.isCancelled else { return }
+            ttsNetworkProbeJSONL = result.jsonl
+            ttsNetworkProbeSummaryText = result.summary.compactText
+            ttsNetworkProbeExportFileURL = replaceTTSNetworkProbeExportFile(jsonl: result.jsonl)
+            if let errorMessage = result.errorMessage {
+                ttsNetworkProbeStatusMessage = "探针失败：\(errorMessage)"
+            } else {
+                ttsNetworkProbeStatusMessage = "探针完成"
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            ttsNetworkProbeStatusMessage = makeTTSNetworkProbeStatusMessage(for: error)
+        }
+        isRunningTTSNetworkProbe = false
+        ttsNetworkProbeTask = nil
+    }
+
+    private func replaceTTSNetworkProbeExportFile(jsonl: String) -> URL? {
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minimate-tts-network-probe-\(UUID().uuidString).jsonl")
+        do {
+            try Data(jsonl.utf8).write(to: fileURL, options: .atomic)
+            if let oldURL = ttsNetworkProbeExportFileURL, oldURL != fileURL {
+                try? FileManager.default.removeItem(at: oldURL)
+            }
+            return fileURL
+        } catch {
+            // 文件不可写不是探针失败；面板仍提供纯文本 ShareLink 兜底。
+            return nil
+        }
+    }
+
+    /// 清空探针日志与临时导出文件；运行中禁止清空以避免状态竞争。
+    func clearTTSNetworkProbeLogs() {
+        guard !isRunningTTSNetworkProbe else { return }
+        ttsNetworkProbeStatusMessage = nil
+        ttsNetworkProbeSummaryText = nil
+        ttsNetworkProbeJSONL = nil
+        if let fileURL = ttsNetworkProbeExportFileURL {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        ttsNetworkProbeExportFileURL = nil
+    }
+
+    private func cancelTTSNetworkProbe() {
+        ttsNetworkProbeTask?.cancel()
+        ttsNetworkProbeTask = nil
+        guard isRunningTTSNetworkProbe else { return }
+        isRunningTTSNetworkProbe = false
+        ttsNetworkProbeStatusMessage = "TTS 网络探针已取消"
+    }
+
+    private func makeTTSNetworkProbeStatusMessage(for error: Error) -> String {
+        if let setupError = error as? ConversationSetupError {
+            switch setupError {
+            case .missingActiveProfile, .missingCredentials:
+                return "未配置 TTS 模型或密钥，请前往设置添加"
+            case .invalidConfiguration(let message):
+                return "TTS 网络探针配置无效：\(message)"
+            case .personaLoadFailed(let message):
+                return "TTS 网络探针启动失败：\(message)"
+            }
+        }
+        return "TTS 网络探针启动失败：\(SecretRedactor.sanitizedErrorMessage(error))"
+    }
+    #endif
 
     // MARK: - US5 对话事件注入、口型模拟与 M_feedback
 
@@ -704,6 +1003,10 @@ final class AvatarScene {
            )
         {
             latencyRecorder.record(sample, metric: "M_feedback")
+            if let engine = conversationEngine {
+                let shownAt = clock.now.timeIntervalSince1970
+                Task { await engine.recordThinkingShown(at: shownAt) }
+            }
         }
     }
 
@@ -1119,6 +1422,10 @@ final class AvatarScene {
             }
             if let feedbackSample = feedbackLatencyTracker.observeAppliedState(currentStateKind, at: now) {
                 latencyRecorder.record(feedbackSample, metric: "M_feedback")
+                if let engine = conversationEngine {
+                    let shownAt = clock.now.timeIntervalSince1970
+                    Task { await engine.recordThinkingShown(at: shownAt) }
+                }
             }
         } else {
             reflexLatencyTracker.reset()
@@ -1164,6 +1471,7 @@ struct AvatarScreen: View {
                 scene.configure(from: composition)
             }
             await scene.startPerception()
+            await scene.startConversation()
         }
         .onDisappear {
             scene.handleScreenDisappear()
@@ -1277,6 +1585,14 @@ struct AvatarScreen: View {
             }
         }
         .overlay(alignment: .bottom) {
+            if scene.showConversationStatusCapsule &&
+                (scene.isConversationRunning || scene.conversationStatusMessage != nil)
+            {
+                conversationStatusCapsule
+                    .padding(.bottom, 18)
+            }
+        }
+        .overlay(alignment: .bottom) {
             if scene.showConversationOverlay {
                 ConversationDebugOverlay(scene: scene)
                     .padding(.horizontal, 12)
@@ -1285,6 +1601,55 @@ struct AvatarScreen: View {
         }
         .navigationTitle("小瓜")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var conversationStatusCapsule: some View {
+        HStack(spacing: 7) {
+            Circle()
+                .fill(conversationCapsuleColor)
+                .frame(width: 7, height: 7)
+            Text(conversationCapsuleText)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.thinMaterial, in: Capsule())
+        .accessibilityLabel("语音对话状态：\(conversationCapsuleText)")
+    }
+
+    private var conversationCapsuleText: String {
+        if !scene.isConversationRunning {
+            if scene.conversationStatusMessage?.contains("未配置") == true {
+                return "未配置语音"
+            }
+            if scene.conversationStatusMessage?.contains("麦克风") == true {
+                return "麦克风未授权"
+            }
+            return "语音未启动"
+        }
+        switch scene.conversationDiagnostics.connectionState {
+        case .connecting:
+            return "连接中"
+        case .connected:
+            return scene.conversationDiagnostics.gateState.isUploading ? "正在收音" : "待机监听"
+        case .reconnecting(let attempt):
+            return "重连中(\(attempt)/3)"
+        case .lost:
+            return "网络不太好"
+        }
+    }
+
+    private var conversationCapsuleColor: Color {
+        if !scene.isConversationRunning { return .gray }
+        switch scene.conversationDiagnostics.connectionState {
+        case .connecting, .reconnecting:
+            return .orange
+        case .connected:
+            return scene.conversationDiagnostics.gateState.isUploading ? .green : .blue
+        case .lost:
+            return .red
+        }
     }
 
     private var stabilityCapsuleText: String {

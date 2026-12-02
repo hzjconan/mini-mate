@@ -10,11 +10,12 @@
 - **Rationale**：同时满足"听得出语气""同一音色 + 情绪变化""标签驱动表情""免唤醒"（tech-selection 4.3）。
 - **Alternatives considered**：方案 C（直接出语音：最自然但音色与情绪标签不可控）；方案 A（级联 + ASR 情绪识别：语气理解粗）。
 
-### D2. 端点检测以服务端为准，本地闸门只管"是否上传"
+### D2. 轮次提交以本地闸门 + Manual commit 为准（2026-12 真机修订）
 
-- **Decision**：本地人声闸门决定何时开始/停止推送音频；一句话是否说完由服务端 VAD 判定。
-- **Rationale**：服务端 VAD 与模型配套，对停顿的判断更好；本地只需解决隐私与计费。
-- **风险**：本地闸门过早关闭会截断尾音 → 闸门关闭有 800 ms 拖尾。
+- **Decision**：本地人声闸门决定何时开始/停止推送音频，也以 800 ms 静音拖尾后的本地 close 边作为“用户说完了”的轮次边界； realtime session 使用 Manual 模式，由客户端显式提交输入并创建回答。
+- **Rationale**：阿里文档中 `server_vad` 适用于客户端持续发送音频的场景；本项目 PV-1 隐私闸门在闸门关闭后立即停发，服务端经常拿不到完整静音尾，真机出现过长时间不 commit/不回答。Manual 模式只在本地确认说完后提交，既符合隐私闸门，又能确定性触发回答。
+- **代价与风险**：端点成本包含本地闸门固定拖尾（当前 800 ms）；闸门过早关闭会截断尾音，因此 commit 前必须 flush 重采样尾音。打断、路由变化、重连等丢弃边界必须显式 clear 未提交输入，避免残音污染下一轮。
+- **Supersedes**：取代初版“端点检测以服务端 VAD 为准”的决策。
 
 ### D3. 标签写在文字流里，而不是用 function call / JSON
 
@@ -53,7 +54,7 @@
 | V7 | 实时接口是否提供用户输入转写 | 查文档 + 试接 | 有（004 记忆需要）；无则 004 用端侧转写 |
 | V8 | 外放下 AEC 效果 | quickstart 第三节 | SC-003 |
 | V9 | 视线软闸门过滤电视声 | quickstart 第五节 | SC-007 |
-| V3 | `SpeechDetector` 作为人声闸门的误开率 | 安静 / 噪音 / 电视背景各 1 分钟 | 误开率低于能量阈值方案 |
+| V3 | `SpeechDetector` 作为人声闸门的误开率 | 安静 / 噪音 / 电视背景各 1 分钟 | **实测受限**：macOS/iOS 26–27 `Speech.framework` 不支持纯 `SpeechDetector`-only worker（`prepareToAnalyze` 必现不可捕获 `SIGTRAP` 且 `bestAvailableAudioFormat` 返回 `0 ch, 0 Hz`），须搭配端侧 Transcriber；当前安全阻断并回退 `EnergyVoiceGate` |
 
 ## 语音样本（自录，放在 `Assets/voice-samples/`）
 
@@ -90,6 +91,14 @@
 - **TTS 长会话与 alignment**：doubao 双向流式支持同一条长 WebSocket 上多次 `text + flush`。alignment 经常晚于第一批 `FLUSHED` final；当前实现补空 `flush` 作为 alignment barrier，并等待覆盖完整，最终 8/8 情绪字级 marks 完整。
 - **TTS 情绪映射**：最终采用 inline 控制标签为主；非 neutral 的 per-sentence speed/volume/pitch/instructions 在长会话架构下不可安全随句变化，已从 bundled mapping 中移除。shy 采用用户确认的保守版 `[trembling] [stammering]` + `hesitantEllipses`（只做长度保持的句中标点替换，不额外插入字符）；gentle 最终采用用户拍板的 round2 `[whispering]`。
 - **密钥与隐私**：个人语音样本不提交；协议夹具只记录脱敏后的服务端事件，不包含 outbound append、Bearer 或密钥明文。
+
+### M2b 真机链路修订（2026-12-02 初步真机验证；完整矩阵待补测）
+
+- **Manual realtime 轮次链路**：阿里 realtime 改为 `turn_detection = null`。本地闸门 close 后，适配器先 flush PCM 重采样尾音并 append，再发送 `input_audio_buffer.commit` → `response.create`；空音频不 commit。interrupt/route-change/reconnect 边界显式 clear/reset，输入 append、commit/create、clear 通过 FIFO/epoch 线性化，避免残音、空 commit 与跨断线孤儿 commit。
+- **输入转写修正**：Qwen-Omni partial 使用 `text + stash` 累积快照，final 优先 `transcript` 再回退 `text`；修复了调试面板只保留第一个 partial 字的问题。
+- **Doubao TTS 半死连接**：真机曾出现 `Socket is not connected`。独立 TTS probe 显示网络/首包链路健康后，生产 provider 增加同一 FIFO job 内“未产出任何音频前的一次性安全重试”；已产出音频、fresh timeout、HTTP/server/protocol/cancel/alignment grace 不重试，避免重复播报。
+- **调试 UI**：语音状态胶囊从形象页顶部移至底部，并由调试面板“主界面语音状态胶囊”开关控制；默认关闭、会话内生效、不持久化。DEBUG TTS 网络探针仍是临时诊断功能，根因稳定后应移除。
+- **验收状态**：用户真机反馈对话整体明显改善、回答延迟可接受、最近轮次转写正常，并确认本轮实测通过；但 quickstart 第三节的完整 SC-003/SC-004/SC-008 矩阵、V8/V3 与高峰补测尚未完成，下表仍待填。
 
 ### M2b 真机指标
 

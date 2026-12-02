@@ -26,6 +26,7 @@ public protocol TTSProvider: Sendable {
 | TTS-4 | 合成失败抛错，由引擎跳过该句（spec Edge Cases） |
 | TTS-5 | `cancelAll` 后，已取消请求的后续音频块 MUST NOT 再被产出 |
 | TTS-6 | 若厂商返回字级 / 音素时间戳，通过 `AudioChunk.marks` 透传（用于将来精确口型与动作对齐）；没有则为空 |
+| TTS-7 | 长连接实现可在同一 FIFO job 内做至多一次“一次性安全重试”，但只允许在尚未向用户可见 stream 产出任何音频样本前发生；已产出音频后 MUST NOT 整句重试，避免重复播报 |
 
 ## 情感映射表格式（`Resources/tts-emotion-<driverID>.json`）
 
@@ -91,6 +92,8 @@ M2a 用 `mm-probe tts --all-emotions` 逐一试听后填写；厂商不支持的
 | neutral | init 级 instructions：`情绪表达鲜明自然，语气有感染力` |
 
 doubao 双向流式实测中，alignment 可能晚于第一批 `TTS_STREAM_FINAL_REASON_FLUSHED` 到达。因此驱动会在文本批次后补一个空 `flush` 作为 alignment barrier，等待双 final 且 alignment 文本覆盖完整后再结束当前 stream；保守 grace 超时会废弃当前连接，避免晚到 alignment 被归到下一句。
+
+针对真机出现的半死长连接（如 `Socket is not connected`），当前驱动在同一 FIFO job 内允许一次保守重试：仅当当前尝试尚未产出任何音频样本，且错误为 transport failure / connection closed，或错误为“复用既有 ready connection”时的 response timeout，才废弃旧连接、重新 init 并重发完整 text + double flush。新连接首次 timeout、HTTP 拒绝、服务端明确错误、协议 malformed、cancel、alignment grace，以及任何已产出音频后的错误均不重试。
 
 ## 实现
 

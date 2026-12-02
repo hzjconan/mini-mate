@@ -44,6 +44,30 @@ struct AvatarDebugPanel: View {
                 }
             }
 
+            Section("语音对话（M2）") {
+                LabeledContent("连接状态", value: conversationConnectionLabel)
+                LabeledContent("闸门状态", value: conversationGateLabel)
+                LabeledContent(
+                    "已上传音频",
+                    value: ByteCountFormatter.string(fromByteCount: scene.conversationDiagnostics.uploadedAudioBytes, countStyle: .binary)
+                )
+                if let status = scene.conversationStatusMessage, !status.isEmpty {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle(
+                    "主界面语音状态胶囊",
+                    isOn: Binding(
+                        get: { scene.showConversationStatusCapsule },
+                        set: { scene.showConversationStatusCapsule = $0 }
+                    )
+                )
+                NavigationLink("打开对话调试面板") {
+                    ConversationDebugPanel(scene: scene)
+                }
+            }
+
             Section("对话事件注入（US5）") {
                 Toggle(
                     "主界面悬浮对话调试条",
@@ -641,6 +665,24 @@ struct AvatarDebugPanel: View {
             }
         }
         .navigationTitle("调试面板")
+    }
+
+    private var conversationConnectionLabel: String {
+        switch scene.conversationDiagnostics.connectionState {
+        case .connecting: return "连接中"
+        case .connected: return "已连接"
+        case .reconnecting(let attempt): return "重连中（第 \(attempt) 次）"
+        case .lost: return "已断开"
+        }
+    }
+
+    private var conversationGateLabel: String {
+        switch scene.conversationDiagnostics.gateState {
+        case .muted: return "已静音"
+        case .paused: return "已暂停"
+        case .closed(let threshold): return "关闭（\(threshold.rawValue)）"
+        case .open(let threshold): return "打开上传中（\(threshold.rawValue)）"
+        }
     }
 
     private func binding(for name: String) -> Binding<Double> {

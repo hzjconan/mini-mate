@@ -26,3 +26,10 @@ public enum GateState: Sendable, Equatable {
         }
     }
 }
+
+/// 视线软闸门决策输出（contracts/audio-gating.md）。
+public enum GazeGateDecision: String, CaseIterable, Codable, Sendable {
+    case normal
+    case raised
+    case paused
+}

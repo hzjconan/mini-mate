@@ -12,20 +12,23 @@
 
 ```bash
 cd Packages/MiniMateKit
-export MM_QWEN_KEY=...        # 只在当前终端有效，不要写进文件
-export MM_DOUBAO_KEY=...
+export MM_REALTIME_KEY=...     # realtime 主凭证；只在当前终端有效，不要写进文件
+export MM_TTS_KEY=...          # TTS 主凭证；只在当前终端有效，不要写进文件
 
-swift run mm-probe realtime --vendor qwen --input ../../Assets/voice-samples/ok-sad.wav
-swift run mm-probe tone-suite --vendor qwen
-swift run mm-probe tone-suite --vendor doubao
-swift run mm-probe tts --vendor cosyvoice --text "今天累坏了吧？先歇会儿。" --all-emotions --out /tmp/tts-cosy
-swift run mm-probe tts --vendor doubao    --text "今天累坏了吧？先歇会儿。" --all-emotions --out /tmp/tts-doubao
+swift run mm-probe realtime --driver bailian-realtime \
+  --endpoint <realtime 服务基址> --model <realtime 模型名> \
+  --input ../../Assets/voice-samples/ok-sad.wav
+swift run mm-probe tone-suite --driver bailian-realtime \
+  --endpoint <realtime 服务基址> --model <realtime 模型名>
+swift run mm-probe tts --driver doubao-tts \
+  --endpoint <tts 服务基址> --model <tts 模型/资源名> --voice <音色 ID> \
+  --text "今天累坏了吧？先歇会儿。" --all-emotions --out /tmp/tts-doubao
 ```
 
 1. 检查 `tone-suite` 输出：同一句话三种语气的 `<user>` 与回答是否不同（SC-002）。
 2. 试听 `/tmp/tts-*` 下的音频：是否同一音色、情绪是否可辨。
 3. 把结果填入 `research.md` 的"M2a 厂商对比"，写出选型结论（SC-001）。
-4. 填写 `Resources/tts-emotion-<vendor>.json` 与 `contracts/realtime-session.md` 的厂商附录。
+4. 填写 `Resources/tts-emotion-<driverID>.json` 与 `contracts/realtime-session.md` 的厂商附录。
 5. 若结论为方案 C，转到 tasks.md 的 US7。
 
 ## 二、App 配置

@@ -1135,6 +1135,12 @@ private actor DoubaoTTSSessionCoordinator {
     }
 
     private func perform(_ job: QueuedDoubaoTTSJob) async {
+        await perform(job, retryCount: 0)
+    }
+
+    /// Performs one FIFO job. A transport-level half-dead connection may be retried once,
+    /// but only before any audio samples have been yielded to the user-visible stream.
+    private func perform(_ job: QueuedDoubaoTTSJob, retryCount: Int) async {
         guard registry.isActive(id: job.id) else { return }
 
         let performEpoch = connectionEpoch
@@ -1144,6 +1150,7 @@ private actor DoubaoTTSSessionCoordinator {
         var byteAligner = PCMByteAligner()
         var pendingMarks: [AudioTimeMark] = []
         var emittedAudioSeconds = 0.0
+        var didEmitAudioSamples = false
         var flushedFinalCount = 0
         var accumulatedAlignmentText = ""
         var alignmentCoverageComplete = false
@@ -1164,6 +1171,7 @@ private actor DoubaoTTSSessionCoordinator {
             stopAlignmentWatchdog(jobID: job.id)
         }
 
+        let startedWithReusedConnection = (connection != nil && sessionReady)
         do {
             let activeConnection = try await ensureReadyConnection(jobID: job.id, runtimeState: runtimeState)
             guard registry.isActive(id: job.id) else { throw TTSError.cancelled }
@@ -1237,6 +1245,7 @@ private actor DoubaoTTSSessionCoordinator {
                     if !registry.yield(id: job.id, chunk: chunk) {
                         break receiveLoop
                     }
+                    didEmitAudioSamples = true
 
                 case .alignment(let alignment):
                     // Doubao can split one batch into several alignment segments. Decoder-provided
@@ -1328,6 +1337,20 @@ private actor DoubaoTTSSessionCoordinator {
             }
         } catch {
             if runtimeState.responseTimeoutExpired {
+                if retryCount == 0,
+                   registry.isActive(id: job.id),
+                   startedWithReusedConnection,
+                   !didEmitAudioSamples
+                {
+                    await prepareForRetry(
+                        jobID: job.id,
+                        performEpoch: performEpoch,
+                        reason: "retry after response timeout"
+                    )
+                    await perform(job, retryCount: retryCount + 1)
+                    return
+                }
+
                 if registry.isActive(id: job.id) {
                     registry.finish(id: job.id, throwing: TTSError.synthesisFailed(
                         SecretRedactor.redact("doubao-tts response timeout before batch completion", secrets: secrets)
@@ -1340,6 +1363,20 @@ private actor DoubaoTTSSessionCoordinator {
             }
 
             guard runtimeState.alignmentGraceExpired, registry.isActive(id: job.id) else {
+                if retryCount == 0,
+                   registry.isActive(id: job.id),
+                   !didEmitAudioSamples,
+                   isRetryableTransportError(error)
+                {
+                    await prepareForRetry(
+                        jobID: job.id,
+                        performEpoch: performEpoch,
+                        reason: "retry after transport failure"
+                    )
+                    await perform(job, retryCount: retryCount + 1)
+                    return
+                }
+
                 if registry.isActive(id: job.id) {
                     registry.finish(id: job.id, throwing: DoubaoTTSProvider.mapStreamingError(error, secrets: secrets))
                 } else {
@@ -1375,6 +1412,30 @@ private actor DoubaoTTSSessionCoordinator {
         }
         stopResponseWatchdog(jobID: job.id)
         registry.finish(id: job.id)
+    }
+
+    /// Retry is limited to errors that mean the current socket/connect attempt cannot be trusted.
+    /// HTTP rejections, explicit server errors, malformed protocol frames, cancellation, and
+    /// alignment-grace completion deliberately stay non-retryable.
+    private func isRetryableTransportError(_ error: any Error) -> Bool {
+        guard let transportError = error as? WebSocketTransportError else { return false }
+        switch transportError {
+        case .transportFailure, .connectionClosed:
+            return true
+        case .httpRejected:
+            return false
+        }
+    }
+
+    /// Stops this attempt's watchdogs and conservatively disposes the socket it used. If a
+    /// watchdog/cancellation already advanced `connectionEpoch`, the reset has happened (or
+    /// cancellation owns the stream) and this obsolete attempt must not close a replacement.
+    private func prepareForRetry(jobID: UUID, performEpoch: Int, reason: String) async {
+        stopResponseWatchdog(jobID: jobID)
+        stopAlignmentWatchdog(jobID: jobID)
+        if performEpoch == connectionEpoch {
+            await resetConnection(reason: reason)
+        }
     }
 
     /// Resets the transport immediately. Intentional teardown uses WebSocket close rather

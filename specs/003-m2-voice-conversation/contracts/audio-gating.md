@@ -53,7 +53,7 @@ public enum GateDecision: Sendable {
 | 编号 | 约定 |
 |---|---|
 | G-1 | 连续人声 ≥ 120 ms 才打开；打开时返回最近 400 ms 预缓冲 |
-| G-2 | 打开后静音持续 800 ms 才关闭（拖尾） |
+| G-2 | 打开后静音持续 800 ms 才关闭（拖尾）；该本地 close 边是 Manual 模式下触发 `finishUserTurn()` 的轮次边界 |
 | G-3 | `threshold` 为 `raised` / `playback` 时，判定阈值提高 6 dB |
 | G-4 | 实现：`EnergyVoiceGate`（能量 + 过零率，可在 macOS 测试）；`SpeechDetectorGate`（若 V3 通过） |
 
@@ -72,8 +72,8 @@ public enum GateDecision: Sendable {
 |---|---|
 | B-1 | 仅在 `isPlaying == true` 时工作 |
 | B-2 | 使用 `playback` 阈值，连续人声 ≥ 250 ms 判定打断 |
-| B-3 | 服务端 `speechStarted` 事件在播放期间到达，同样判定打断；两者取先到者，同一次插话只触发一次 |
-| B-4 | 判定后引擎依次执行：`AudioIO.flush()`（只清可打断缓冲，AF-2）→ `TTSProvider.cancelAll()` → `RealtimeTextSession.cancelResponse()` → 取消旧 turn → 新一轮开始 |
+| B-3 | 若厂商仍提供服务端 `speechStarted` 事件，播放期间到达同样判定打断；本地检测与服务端事件取先到者，同一次插话只触发一次。当前 Manual 配置不得依赖服务端事件才能打断 |
+| B-4 | 判定后引擎依次执行：`AudioIO.flush()`（只清可打断缓冲，AF-2）→ `TTSProvider.cancelAll()` → `RealtimeTextSession.cancelResponse()` → `RealtimeTextSession.clearInputBuffer()`（丢弃未 commit 残音）→ 取消旧 turn → 新一轮开始 |
 
 ## 隐私不变式
 

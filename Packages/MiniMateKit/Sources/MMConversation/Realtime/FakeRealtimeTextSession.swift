@@ -86,44 +86,38 @@ public enum MockRealtimeProtocol {
     }
 }
 
-/// Offline in-memory WebSocket transport simulating a text-only realtime speech server with VAD.
+/// Offline in-memory WebSocket transport simulating a text-only realtime speech server in Manual mode.
 /// Deterministic: maps average speech RMS energy to distinct `<user:...>` tags so offline tone-suite tests work without network.
+/// `silenceTriggerMs` remains source-compatible with older call sites, but trailing silence is only buffered;
+/// it never auto-commits a turn or generates an assistant reply.
 public final class LoopbackMockWebSocketTransport: WebSocketTransport, Sendable {
-    private let silenceTriggerMs: Int
     private let emitUnexpectedAudio: Bool
 
     public init(silenceTriggerMs: Int = 400, emitUnexpectedAudio: Bool = false) {
-        self.silenceTriggerMs = max(100, silenceTriggerMs)
         self.emitUnexpectedAudio = emitUnexpectedAudio
     }
 
     public func connect(url: URL, headers: [String: String]) async throws -> any WebSocketConnection {
-        LoopbackMockWebSocketConnection(
-            silenceTriggerMs: silenceTriggerMs,
-            emitUnexpectedAudio: emitUnexpectedAudio
-        )
+        LoopbackMockWebSocketConnection(emitUnexpectedAudio: emitUnexpectedAudio)
     }
 }
 
 private final class LoopbackMockWebSocketConnection: WebSocketConnection, @unchecked Sendable {
     private struct State {
         var closed = false
-        var inSpeech = false
-        var speechEnergySum: Double = 0
-        var speechChunkCount: Int = 0
-        var trailingSilenceMs: Int = 0
-        var silentOnlyMs: Int = 0
+        var bufferedSpeechEnergySum: Double = 0
+        var bufferedSpeechChunkCount: Int = 0
+        var bufferedAudioDurationMs: Int = 0
         var turnIndex: Int = 0
+        var pendingResponseAvgRMS: Double?
         var inboundQueue: [WebSocketMessage] = []
         var waitingReceivers: [CheckedContinuation<WebSocketMessage, Error>] = []
     }
 
-    private let silenceTriggerMs: Int
     private let emitUnexpectedAudio: Bool
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(silenceTriggerMs: Int, emitUnexpectedAudio: Bool) {
-        self.silenceTriggerMs = silenceTriggerMs
+    init(emitUnexpectedAudio: Bool) {
         self.emitUnexpectedAudio = emitUnexpectedAudio
     }
 
@@ -142,57 +136,46 @@ private final class LoopbackMockWebSocketConnection: WebSocketConnection, @unche
             switch type {
             case "session.configure":
                 outgoing.append(.text(#"{"type":"session.ready","modalities":["text"]}"#))
-            case "response.cancel", "input.clear":
-                s.inSpeech = false
-                s.speechEnergySum = 0
-                s.speechChunkCount = 0
-                s.trailingSilenceMs = 0
-                s.silentOnlyMs = 0
+            case "response.cancel":
+                // Cancellation targets assistant generation only. In particular it must not
+                // discard uncommitted input audio; only an explicit clear frame may do that.
+                break
+            case "input.clear", "input_audio_buffer.clear":
+                s.bufferedSpeechEnergySum = 0
+                s.bufferedSpeechChunkCount = 0
+                s.bufferedAudioDurationMs = 0
+            case "input_audio_buffer.commit":
+                // Manual mode: commit finalizes the user message/transcript and records a
+                // pending response request, but must not itself generate assistant text.
+                guard s.bufferedAudioDurationMs > 0 else { break }
+                let avgRMS = s.bufferedSpeechChunkCount > 0
+                    ? s.bufferedSpeechEnergySum / Double(s.bufferedSpeechChunkCount)
+                    : 0.12
+                s.turnIndex += 1
+                let turn = s.turnIndex
+                s.bufferedSpeechEnergySum = 0
+                s.bufferedSpeechChunkCount = 0
+                s.bufferedAudioDurationMs = 0
+                s.pendingResponseAvgRMS = avgRMS
+                Self.appendMockUserTurn(turn: turn, to: &outgoing)
+            case "response.create":
+                if let avgRMS = s.pendingResponseAvgRMS {
+                    s.pendingResponseAvgRMS = nil
+                    Self.appendMockAssistantReply(
+                        avgRMS: avgRMS,
+                        emitUnexpectedAudio: emitUnexpectedAudio,
+                        to: &outgoing
+                    )
+                }
             case "audio.chunk":
+                // Manual input semantics: audio only enters the server-side buffer. Neither
+                // speech nor trailing silence may complete a user turn or start a response.
                 let rms = json["rms"] as? Double ?? 0
-                let durationMs = json["duration_ms"] as? Int ?? 100
+                let durationMs = max(1, json["duration_ms"] as? Int ?? 100)
+                s.bufferedAudioDurationMs += durationMs
                 if rms >= 0.01 {
-                    if !s.inSpeech {
-                        s.inSpeech = true
-                        outgoing.append(.text(#"{"type":"speech.started"}"#))
-                    }
-                    s.speechEnergySum += rms
-                    s.speechChunkCount += 1
-                    s.trailingSilenceMs = 0
-                    s.silentOnlyMs = 0
-                } else if s.inSpeech {
-                    s.trailingSilenceMs += durationMs
-                    if s.trailingSilenceMs >= silenceTriggerMs {
-                        let avgRMS = s.speechChunkCount > 0 ? s.speechEnergySum / Double(s.speechChunkCount) : 0
-                        s.turnIndex += 1
-                        let turn = s.turnIndex
-                        s.inSpeech = false
-                        s.speechEnergySum = 0
-                        s.speechChunkCount = 0
-                        s.trailingSilenceMs = 0
-                        s.silentOnlyMs = 0
-                        Self.appendMockTurn(
-                            turn: turn,
-                            avgRMS: avgRMS,
-                            emitUnexpectedAudio: emitUnexpectedAudio,
-                            to: &outgoing
-                        )
-                    }
-                } else {
-                    // Fallback for pure-silence synthetic WAVs (e.g. from mock-tts): complete a turn once enough audio arrives.
-                    s.silentOnlyMs += durationMs
-                    if s.silentOnlyMs >= silenceTriggerMs + 600 {
-                        s.turnIndex += 1
-                        let turn = s.turnIndex
-                        s.silentOnlyMs = 0
-                        outgoing.append(.text(#"{"type":"speech.started"}"#))
-                        Self.appendMockTurn(
-                            turn: turn,
-                            avgRMS: 0.12,
-                            emitUnexpectedAudio: emitUnexpectedAudio,
-                            to: &outgoing
-                        )
-                    }
+                    s.bufferedSpeechEnergySum += rms
+                    s.bufferedSpeechChunkCount += 1
                 }
             default:
                 break
@@ -260,18 +243,22 @@ private final class LoopbackMockWebSocketConnection: WebSocketConnection, @unche
         waiter?.resume(returning: message)
     }
 
-    private static func appendMockTurn(
+    private static func appendMockUserTurn(
         turn: Int,
-        avgRMS: Double,
-        emitUnexpectedAudio: Bool,
         to outgoing: inout [WebSocketMessage]
     ) {
         outgoing.append(.text(#"{"type":"user.transcript","text":"离线模拟语音输入第\#(turn)轮","is_final":true}"#))
         outgoing.append(.text(#"{"type":"speech.ended"}"#))
+    }
+
+    private static func appendMockAssistantReply(
+        avgRMS: Double,
+        emitUnexpectedAudio: Bool,
+        to outgoing: inout [WebSocketMessage]
+    ) {
         if emitUnexpectedAudio {
             outgoing.append(.text(#"{"type":"audio.delta","base64":"AAAA"}"#))
         }
-
         let replyChunks: [String]
         if avgRMS >= 0.25 {
             replyChunks = [
@@ -319,6 +306,9 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
         var cancelCount = 0
         var clearCount = 0
         var sentChunkCount = 0
+        var finishUserTurnCount = 0
+        var finishUserTurnFrameTypes: [String] = []
+        var hasUncommittedAudio = false
     }
 
     private let mode: Mode
@@ -379,6 +369,15 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
 
     public var sentChunkCount: Int {
         state.withLock { $0.sentChunkCount }
+    }
+
+    public var finishUserTurnCount: Int {
+        state.withLock { $0.finishUserTurnCount }
+    }
+
+    /// Exact outbound Manual frame types recorded in send order across all finish calls.
+    public var finishUserTurnFrameTypes: [String] {
+        state.withLock { $0.finishUserTurnFrameTypes }
     }
 
     public func connect(instructions: String) async throws {
@@ -452,7 +451,12 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
             return s.connection
         }
 
-        guard let connection else { return }
+        guard let connection else {
+            // Scripted sessions have no transport, but a successful send still represents
+            // user audio accepted into this fake session's current turn.
+            state.withLock { $0.hasUncommittedAudio = true }
+            return
+        }
         let rms = Self.computeNormalizedRMS(samples: audio.samples)
         let durationMs = max(1, Int((audio.duration * 1000.0).rounded()))
         let frame: [String: Any] = [
@@ -464,6 +468,33 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
         ]
         let data = try JSONSerialization.data(withJSONObject: frame)
         try await connection.send(.text(String(decoding: data, as: UTF8.self)))
+        state.withLock { $0.hasUncommittedAudio = true }
+    }
+
+    public func finishUserTurn() async throws {
+        let preparation = try state.withLock { s -> (hasAudio: Bool, connection: (any WebSocketConnection)?) in
+            guard s.connected && !s.closed else {
+                throw RealtimeError.notConnected
+            }
+            guard s.hasUncommittedAudio else { return (false, nil) }
+            s.finishUserTurnCount += 1
+            return (true, s.connection)
+        }
+        guard preparation.hasAudio else { return }
+
+        // Scripted mode records the deterministic finish call above but has no transport frames.
+        guard let connection = preparation.connection else {
+            state.withLock { $0.hasUncommittedAudio = false }
+            return
+        }
+
+        try await connection.send(.text(#"{"type":"input_audio_buffer.commit"}"#))
+        state.withLock { s in
+            s.hasUncommittedAudio = false
+            s.finishUserTurnFrameTypes.append("input_audio_buffer.commit")
+        }
+        try await connection.send(.text(#"{"type":"response.create"}"#))
+        state.withLock { $0.finishUserTurnFrameTypes.append("response.create") }
     }
 
     public func cancelResponse() async {
@@ -477,6 +508,7 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
     public func clearInputBuffer() async {
         let connection = state.withLock { s -> (any WebSocketConnection)? in
             s.clearCount += 1
+            s.hasUncommittedAudio = false
             return s.connected && !s.closed ? s.connection : nil
         }
         try? await connection?.send(.text(#"{"type":"input.clear"}"#))

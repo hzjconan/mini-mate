@@ -75,21 +75,21 @@ description: "M2 语音对话的任务列表"
 
 ### Tests（先写）
 
-- [ ] T026 [P] [US2] `Kit/Tests/MMAudioTests/EnergyVoiceGateTests.swift`：G-1–G-3（合成正弦 / 噪声 / 静音 PCM）
-- [ ] T027 [P] [US2] `Kit/Tests/MMAudioTests/PreRollBufferTests.swift`
-- [ ] T028 [P] [US2] `Kit/Tests/MMConversationTests/RealtimeTextEngineTests.swift`：用假 Session + `FakeTTSProvider` + 假 AudioIO 验证 contracts/conversation-engine.md 事件顺序、E-1、E-3；PV-1（闸门关闭时 `send` 调用 0 次）
-- [ ] T029 [P] [US2] `Kit/Tests/MMConversationTests/TurnMetricsTests.swift`：各时间点填充与 M_feedback / M_answer 计算
+- [x] T026 [P] [US2] `Kit/Tests/MMAudioTests/EnergyVoiceGateTests.swift`：G-1–G-3（合成正弦 / 噪声 / 静音 PCM）
+- [x] T027 [P] [US2] `Kit/Tests/MMAudioTests/PreRollBufferTests.swift`
+- [x] T028 [P] [US2] `Kit/Tests/MMConversationTests/RealtimeTextEngineTests.swift`：用假 Session + `FakeTTSProvider` + 假 AudioIO 验证 contracts/conversation-engine.md 事件顺序、E-1、E-3；PV-1（闸门关闭时 `send` 调用 0 次）
+- [x] T029 [P] [US2] `Kit/Tests/MMConversationTests/TurnMetricsTests.swift`：各时间点填充与 M_feedback / M_answer 计算
 
 ### Implementation
 
-- [ ] T030 [P] [US2] `Kit/Sources/MMAudio/PreRollBuffer.swift`、`VoiceActivityGate.swift`（`EnergyVoiceGate`）
-- [ ] T031 [US2] `Kit/Sources/MMAudio/AudioSessionController.swift`、`AudioIO.swift`（iOS）：IO-1–IO-5，输出电平
-- [ ] T032 [P] [US2] `Kit/Sources/MMAudio/SpeechDetectorGate.swift`（仅当 001 探测 V3 可用）
-- [ ] T033 [US2] `Kit/Sources/MMConversation/TurnCoordinator.swift`：turnID、取消、迟到事件丢弃
-- [ ] T034 [US2] `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：组装闸门、会话、解析、分句、TTS 队列（预取 1 句）、播放、事件发出；断线重连（0.5 / 1 / 2 s）
-- [ ] T035 [US2] `Kit/Sources/MMConversation/TurnMetrics.swift` 与 `MMCore/Metrics/LatencyRecorder` 对接
-- [ ] T036 [US2] `App/MiniMate/AppComposition.swift`：创建引擎，`events` 转发给情绪状态机；`AvatarScreen` 启动 / 停止引擎
-- [ ] T037 [US2] `App/MiniMate/Screens/Debug/ConversationDebugPanel.swift`：闸门状态、连接状态、每轮文字与标签、分段耗时、p50/p90、已上传字节数
+- [x] T030 [P] [US2] `Kit/Sources/MMAudio/PreRollBuffer.swift`、`VoiceActivityGate.swift`（`EnergyVoiceGate`）
+- [x] T031 [US2] `Kit/Sources/MMAudio/AudioSessionController.swift`、`AudioIO.swift`（iOS）：IO-1–IO-5，输出电平
+- [x] T032 [P] [US2] `Kit/Sources/MMAudio/SpeechDetectorGate.swift`（仅当 001 探测 V3 可用）
+- [x] T033 [US2] `Kit/Sources/MMConversation/TurnCoordinator.swift`：turnID、取消、迟到事件丢弃
+- [x] T034 [US2] `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：组装闸门、会话、解析、分句、TTS 队列（预取 1 句）、播放、事件发出；断线重连（0.5 / 1 / 2 s）
+- [x] T035 [US2] `Kit/Sources/MMConversation/TurnMetrics.swift` 与 `MMCore/Metrics/LatencyRecorder` 对接
+- [x] T036 [US2] `App/MiniMate/AppComposition.swift`：创建引擎，`events` 转发给情绪状态机；`AvatarScreen` 启动 / 停止引擎
+- [x] T037 [US2] `App/MiniMate/Screens/Debug/ConversationDebugPanel.swift`：闸门状态、连接状态、每轮文字与标签、分段耗时、p50/p90、已上传字节数
 - [ ] T038 [US2] 真机执行 quickstart 第三节；若自问自答，按 research.md D5 调整（降低音量 / 提高 playback 阈值），记录 V8
 
 **Checkpoint**：SC-003、SC-004、SC-008 达成
@@ -170,7 +170,7 @@ description: "M2 语音对话的任务列表"
 ## Phase 10: Polish
 
 - [ ] T059 晚间高峰时段补测 20 轮（quickstart 第七节），完成 `research.md` M2b 指标表
-- [ ] T060 若 M_answer p50 > 1.5 s：按 tech-selection 4.3.2 尝试缩短首句下限、调整服务端 VAD 静音时长，记录前后对比
+- [ ] T060 若 M_answer p50 > 1.5 s：按 tech-selection 4.3.2 尝试缩短首句下限、评估本地闸门 800 ms 关闭拖尾与 Manual commit 耗时，记录前后对比
 - [ ] T061 [P] 检查日志与夹具中无 Key（`git grep` + 运行时日志抽查）
 - [ ] T062 [P] 实测结论回写 `docs/tech-selection.md`（厂商、方案、指标、V4–V9）
 

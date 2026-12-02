@@ -7,16 +7,16 @@
 | 路径 | 职责边界 |
 | :--- | :--- |
 | `App/MiniMate/` | iOS 26+ SwiftUI App 与组合根（`MiniMateApp`、`AppComposition`）；objectVersion 77 文件系统同步组，新增文件自动纳入 target |
-| `App/MiniMate/Screens/` | 主页面与调试面板：`HomeView`、`AvatarScreen`（含 `AvatarScene` 60 Hz 渲染与感知/对话接线）、`DiagnosticsView`、`SettingsView`（双用途动态多配置与 Active 切换）、`ProviderProfileEditorSheet`、`Debug/AvatarDebugPanel` |
+| `App/MiniMate/Screens/` | 主页面与调试面板：`HomeView`、`AvatarScreen`（含 `AvatarScene` 60 Hz 渲染、感知/对话接线、底部语音状态胶囊开关状态）、`DiagnosticsView`、`SettingsView`（双用途动态多配置与 Active 切换）、`ProviderProfileEditorSheet`、`Debug/AvatarDebugPanel`、`Debug/ConversationDebugPanel`（连接/闸门/轮次指标/调参与 DEBUG TTS 网络探针） |
 | `App/MiniMate/Resources/Avatar/` | 真机打包 3D 资产：`minimate.usdz` 与 `minimate.actions.json`（由 `Assets/avatar/auto-build` 产出并字节同步） |
-| `Packages/MiniMateKit/Sources/MMCore/` | 零外部依赖核心领域模型与基础设施：`Clock`/`SystemClock`、`EmotionTag`、`ActionTag`、`UserEmotion`、`AssistantCommand`、`AvatarCue`、`PlaybackResult`、`ConnectionState`、`GateState`/`GateThreshold`、`ConversationEvent`、`Metrics/LatencyRecorder`、`Metrics/StabilitySessionRecorder` |
+| `Packages/MiniMateKit/Sources/MMCore/` | 零外部依赖核心领域模型与基础设施：`Clock`/`SystemClock`、`EmotionTag`、`ActionTag`、`UserEmotion`、`AssistantCommand`、`AvatarCue`、`PlaybackResult`、`ConnectionState`、`GateState`/`GateThreshold`/`GazeGateDecision`、`ConversationEvent`、`Metrics/LatencyRecorder`、`Metrics/StabilitySessionRecorder` |
 | `Packages/MiniMateKit/Sources/MMDiagnostics/` | 端侧能力探测（V1–V3：`ARKitProbe`、`FoundationModelsProbe`、`NLEmbeddingProbe`、`SpeechProbes`、`EmbeddingSmokeTest`）与 `DiagnosticsRunner` |
 | `Packages/MiniMateKit/Sources/MMSecurity/` | 厂商无关多供应商配置与安全存储：`ProviderRole`、`ProviderProfile`、`ProviderProfileStore`（`JSONFileProviderProfileStore` / `InMemoryProviderProfileStore`）、按 `profileID: UUID` 键控的 `CredentialStore`/`KeychainCredentialStore` v2（主+副凭证） |
 | `Packages/MiniMateKit/Sources/MMPerception/` | 本地感知层：`PerceptionSource` 协议、`PerceptionFeatures`、`ARKitPerceptionSource`（`#if os(iOS)`，TrueDepth + 12 Hz Vision 手势 + 热降频）、`ScriptedPerceptionSource`、`FaceSignalDeriver`、`HandGestureClassifier`、`LookingAtScreenDetector`、`OneEuroFilter`、`ThermalGesturePolicy` |
 | `Packages/MiniMateKit/Sources/MMEmotion/` | 情绪与注意力状态机：`EmotionStateMachine`、`RuleBasedEmotionStateMachine`、`AvatarState`/`AvatarPose`、`ReactionRules`、`ExpressionPreset`（+ `Resources/expression-presets.json`）、`MirrorCorrelationEvaluator`、`TrackLatencyTracker`、`ReflexLatencyTracker`、`FeedbackLatencyTracker` |
 | `Packages/MiniMateKit/Sources/MMAvatar/` | 形象渲染层：`AvatarRenderer` 协议、`RealityKitAvatarRenderer`（`#if os(iOS)` 骨骼/形态键/动作驱动）、`RecordingAvatarRenderer`、`ActionClipManifest`、`AnimationNameMatcher`、`BlendShapeIndex`、`HeartEffect`、`IdleMotionLayer` |
-| `Packages/MiniMateKit/Sources/MMAudio/` | 音频数据与编解码层：`AudioFormatDescription`、`AudioTimeMark`、`AudioChunk`、`PCMConverter`（`AVAudioConverter` 流式/一次性 16-bit 单声道重采样）、`WAVCodec`/`PCMByteAligner` |
-| `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2a 主力云端适配器：`TagParser`、`SentenceSplitter`、`Persona`（+ `Resources/persona.md`）、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
+| `Packages/MiniMateKit/Sources/MMAudio/` | 音频数据、设备音频与收音闸门：`AudioFormatDescription`、`AudioTimeMark`、`AudioChunk`、`PCMConverter`（`AVAudioConverter` 流式/一次性 16-bit 单声道重采样）、`WAVCodec`/`PCMByteAligner`、`PreRollBuffer`、`VoiceGateStateMachine`、`VoiceActivityGate`/`EnergyVoiceGate`、`SpeechDetectorGate`、iOS `AudioSessionController`/`AudioIO`/测试用 `FakeAudioIO` |
+| `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2 主力云端适配器：`TagParser`、`SentenceSplitter`、`Persona`（+ `Resources/persona.md`）、`ConversationEngine`/`RealtimeTextConversationEngine`、`TurnCoordinator`/`TurnMetrics`、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`（Manual commit/create）、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`，含半死连接安全重试）、`TTSNetworkProbe`（DEBUG 临时诊断）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`），macOS 下 `swift test` 直接运行 |
@@ -31,7 +31,7 @@
 
 - **iOS App 入口**：`App/MiniMate/MiniMateApp.swift`（`@main MiniMateApp` → `HomeView`，注入 `AppComposition`）
 - **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`）
-- **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；内置 `AvatarDebugPanel` 实时观察、事件注入与 10 分钟 SC-006 稳定性压测导出）
+- **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；内置 `AvatarDebugPanel` 实时观察、事件注入与 10 分钟 SC-006 稳定性压测导出；语音状态胶囊默认隐藏，仅在调试开关打开时底部居中显示）
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
 - **3D 资产构建管线**：
   - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
@@ -57,9 +57,10 @@
 | 动作时间线唯一事实源 | `Assets/avatar/auto-build/scripts/{avatar_common,glb_ab_common}.py` | `avatar_common.py` 保留 Phase 1 8 动作与可选 `action_names` 时间线拼接；`glb_ab_common.py` 定义 Route 1 28 骨（含右手 3 指骨）与 9 动作（含 `thinking`） |
 | 流式标签解析与分句 | `Packages/MiniMateKit/Sources/MMConversation/{TagParser,SentenceSplitter}.swift` | 统一流式解析 `<user>`/`<emo>`/`<act>`/`<cmd>`（T-1–T-10）与分句（S-1–S-7） |
 | 人格设定与指令拼装 | `Packages/MiniMateKit/Sources/MMConversation/Persona.swift` + `Resources/persona.md` | 从 `Bundle.module` 根目录加载小瓜人格并拼装标签协议 instructions（1–6 条） |
-| TTS 情绪映射与测试假实现 | `Packages/MiniMateKit/Sources/MMConversation/TTS/{EmotionMapping,FakeTTSProvider,DoubaoTTSProvider}.swift` + `Resources/tts-emotion-doubao-tts.json` | 统一按 `driverID` 加载 JSON 情绪映射（缺失回退 `.neutral`）；`voiceID` 只来自 `ProviderProfile.voiceID`；doubao 长会话使用 inline 控制、`hesitantEllipses` 与 alignment barrier |
+| TTS 情绪映射与测试假实现 | `Packages/MiniMateKit/Sources/MMConversation/TTS/{EmotionMapping,FakeTTSProvider,DoubaoTTSProvider}.swift` + `Resources/tts-emotion-doubao-tts.json` | 统一按 `driverID` 加载 JSON 情绪映射（缺失回退 `.neutral`）；`voiceID` 只来自 `ProviderProfile.voiceID`；doubao 长会话使用 inline 控制、`hesitantEllipses`、alignment barrier，以及无音频产出前的一次性半死连接安全重试 |
 | PCM 重采样与 WAV 编解码 | `Packages/MiniMateKit/Sources/MMAudio/{PCMConverter,WAVCodec}.swift` | 统一流式/一次性 16-bit 单声道重采样、WAV 编解码与跨帧奇数字节对齐器 `PCMByteAligner` |
 | 驱动注册表与通用传输/脱敏层 | `Packages/MiniMateKit/Sources/MMConversation/{Registry,Transport}/` | `ProviderRegistry`（单点注册 `mock-realtime`/`bailian-realtime`/`mock-tts`/`doubao-tts`）、`SecretRedactor`、`WebSocketTransport`/`HTTPStreamingTransport`、`RecordingWebSocketTransport`（自动脱敏与过滤上行音频）、`GzipCodec`（系统 `zlib`） |
+| realtime Manual 轮次提交 | `Packages/MiniMateKit/Sources/MMConversation/RealtimeTextConversationEngine.swift` + `Realtime/BailianRealtimeSession.swift` | 本地 VoiceGate close 后调用 `finishUserTurn()`；Bailian 适配器 flush PCM 尾音并发送 `input_audio_buffer.commit` → `response.create`；interrupt/route/reconnect 边界 clear/reset，防残音、空 commit 与跨断线孤儿 commit |
 | 多供应商配置与 Keychain 凭证 | `Packages/MiniMateKit/Sources/MMSecurity/{ProviderRole,ProviderProfile,ProviderProfileStore,CredentialStore}.swift` | 双用途非敏感元数据原子持久化与按 `profileID: UUID` 键控的 Keychain 主/副凭证存储 |
 
 ## 4. 依赖方向与禁改边界

@@ -115,7 +115,7 @@ Assets/voice-samples/                       # 自录样本（.wav），见 quick
 ```
 mic ─▶ AudioIO(voice processing) ─▶ PreRoll ─▶ VoiceGate ──open──▶ session.send(audio)
                                                    │                       │
-                                         userSpeechStarted          server VAD: speech_end
+                                         userSpeechStarted          VoiceGate close → finishUserTurn
                                                                            │ userSpeechEnded (M_feedback 起点为本地闸门检测到的停止发声时刻)
                                                                            ▼
             session.output: textDelta ─▶ TagParser ─▶ (userEmotion | emotion | action | text)
@@ -130,9 +130,9 @@ mic ─▶ AudioIO(voice processing) ─▶ PreRoll ─▶ VoiceGate ──open�
 ```
 
 - **TurnCoordinator**：每轮一个 `turnID`；打断或新一轮开始时取消旧 turn 的所有任务（文字流、TTS 请求、播放队列），迟到的事件按 `turnID` 丢弃。
-- **端点**：以服务端 VAD 为准触发回答；本地闸门检测到的"停止发声"时刻作为指标起点。
+- **端点**：以本地闸门拖尾关闭为准触发回答；关闭后引擎调用 `finishUserTurn()`，由 realtime 适配器显式 commit 输入并创建回答。本地检测到的"停止发声"时刻仍作为指标起点。
 - **首句提速**：分句器首句长度下限 6 字、遇到逗号也可切分；后续句按句号类标点切分，上限 40 字。
-- **打断**：播放期间 `BargeInDetector` 使用提高后的阈值（默认 +6 dB），连续 250 ms 判定；服务端的"用户开始说话"事件同样触发打断，取先到者。
+- **打断**：播放期间 `BargeInDetector` 使用提高后的阈值（默认 +6 dB），连续 250 ms 判定；若厂商仍提供服务端"用户开始说话"事件则同样触发打断，取先到者，但当前 Manual 配置以本地检测为主。
 - **视线软闸门**：`GazeGatePolicy` 输入 `isLookingAtScreen` / `isFaceTracked` 与时间，输出 `normal` / `raised` / `paused`；`paused` 时关闭实时会话（省流量），恢复时重建会话。
 - **断线**：WebSocket 关闭或错误 → 指数退避重连（0.5 / 1 / 2 s），3 次失败后发出 `connectionLost` 事件。
 
@@ -140,12 +140,12 @@ mic ─▶ AudioIO(voice processing) ─▶ PreRoll ─▶ VoiceGate ──open�
 
 | 命令 | 作用 |
 |---|---|
-| `mm-probe realtime --vendor qwen --input Assets/voice-samples/fine-sad.wav` | 只出文字模式发送音频，打印文字、标签、`speech_end → 首个文字` 耗时 |
-| `mm-probe tone-suite --vendor qwen` | 跑全部语气样本组，输出 Markdown 表格 |
-| `mm-probe tts --vendor cosyvoice --text "…" --all-emotions --out /tmp/tts` | 每种情绪合成一次，保存 wav，打印首包耗时 |
-| `mm-probe record-fixture --vendor qwen --input … --out Tests/…/Fixtures/qwen-basic.jsonl` | 录制 WebSocket 消息作为测试夹具（去除鉴权头） |
+| `mm-probe realtime --driver bailian-realtime --input Assets/voice-samples/fine-sad.wav` | 只出文字模式发送音频，Manual finish 后打印文字、标签、`commit/create → 首个文字` 耗时 |
+| `mm-probe tone-suite --driver bailian-realtime` | 跑全部语气样本组，输出 Markdown 表格 |
+| `mm-probe tts --driver doubao-tts --text "…" --all-emotions --out /tmp/tts` | 每种情绪合成一次，保存 wav，打印首包耗时 |
+| `mm-probe record-fixture --driver bailian-realtime --input … --out Tests/…/Fixtures/bailian-realtime-sample.jsonl` | 录制 WebSocket 消息作为测试夹具（去除鉴权头与上行音频载荷） |
 
-Key 通过环境变量传入（如 `MM_QWEN_KEY`），工具不写任何文件到 Key 所在目录。
+Key 通过环境变量传入（如 `MM_REALTIME_KEY` / `MM_TTS_KEY`），工具不写任何文件到 Key 所在目录。
 
 ## Complexity Tracking
 

@@ -170,28 +170,78 @@ public struct TagParser: Sendable {
         output.append(segment)
     }
 
-    /// 校验标签外形：`<kind:value>`，恰含 1 个 `:`，`kind` 非空且全 ASCII 字母，`value` 全 ASCII 字母/数字/`_`/`-`（可为空）。
+    /// 校验标签外形：
+    /// 1. `<kind:value>`：恰含 1 个 `:`，冒号两侧允许 ASCII 空白；trim 后 `kind` 非空、首字符为 ASCII 字母、
+    ///    其余为 ASCII 字母/`_`/`-`，`value` 全为 ASCII 字母/数字/`_`/`-`（可为空）。
+    /// 2. `</kind>`：XML 风格闭合标签，`/` 后非空且首字符为 ASCII 字母、其余为 ASCII 字母/`_`/`-`，
+    ///    返回 `kind = "/\(closingKind)"` 以便按 `.unknownTagType("/\(closingKind)")` 静默剥离。
     private func parseTagShape(_ rawTag: String) -> (kind: String, value: String)? {
         guard rawTag.count >= 3, rawTag.first == "<", rawTag.last == ">" else { return nil }
         let inner = rawTag.dropFirst().dropLast()
-        guard let colonIndex = inner.firstIndex(of: ":") else { return nil }
-        let afterColon = inner.index(after: colonIndex)
-        // 若存在第二个冒号则不构成标签外形
-        if inner[afterColon...].contains(":") {
-            return nil
+
+        if let colonIndex = inner.firstIndex(of: ":") {
+            let afterColon = inner.index(after: colonIndex)
+            // 若存在第二个冒号则不构成标签外形
+            if inner[afterColon...].contains(":") {
+                return nil
+            }
+
+            let kindSub = Self.trimASCIIWhitespace(inner[..<colonIndex])
+            let valueSub = Self.trimASCIIWhitespace(inner[afterColon...])
+            guard Self.isValidTagKind(kindSub) else { return nil }
+            guard valueSub.allSatisfy(Self.isTagValueChar) else { return nil }
+            return (String(kindSub), String(valueSub))
         }
 
-        let kindSub = inner[..<colonIndex]
-        let valueSub = inner[afterColon...]
-        guard !kindSub.isEmpty else { return nil }
-        guard kindSub.allSatisfy(Self.isASCIILetter) else { return nil }
-        guard valueSub.allSatisfy(Self.isTagValueChar) else { return nil }
-        return (String(kindSub), String(valueSub))
+        if inner.first == "/" {
+            let closingKind = inner.dropFirst()
+            guard Self.isValidTagKind(closingKind) else { return nil }
+            return ("/\(closingKind)", "")
+        }
+
+        return nil
+    }
+
+    private static func trimASCIIWhitespace(_ substring: Substring) -> Substring {
+        var start = substring.startIndex
+        var end = substring.endIndex
+        while start < end, isASCIIWhitespace(substring[start]) {
+            start = substring.index(after: start)
+        }
+        while end > start {
+            let prev = substring.index(before: end)
+            if isASCIIWhitespace(substring[prev]) {
+                end = prev
+            } else {
+                break
+            }
+        }
+        return substring[start..<end]
+    }
+
+    private static func isValidTagKind(_ substring: Substring) -> Bool {
+        guard let first = substring.first, isASCIILetter(first) else { return false }
+        return substring.allSatisfy(isTagKindChar)
+    }
+
+    private static func isASCIIWhitespace(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let v = scalar.value
+        return v == 32 || v == 9 || v == 10 || v == 13
     }
 
     private static func isASCIILetter(_ ch: Character) -> Bool {
         guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
         return (scalar.value >= 65 && scalar.value <= 90) || (scalar.value >= 97 && scalar.value <= 122)
+    }
+
+    private static func isTagKindChar(_ ch: Character) -> Bool {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        let v = scalar.value
+        return (v >= 65 && v <= 90)
+            || (v >= 97 && v <= 122)
+            || v == 95 // "_"
+            || v == 45 // "-"
     }
 
     private static func isTagValueChar(_ ch: Character) -> Bool {

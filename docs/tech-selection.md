@@ -1,8 +1,8 @@
-# MiniMate 技术选型文档（v3.8）
+# MiniMate 技术选型文档（v3.9）
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | v3.8。已确定对话架构为方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 为备选；v3.8 回写 M2a 主力云端组合实测结论：阿里百炼 realtime + 火山豆包 TTS，跨厂商组合成立；v3.3–v3.5 回写 M0 能力探测实测结论；v3.7 回写 M1（002）真机实测与 V10 验证结论；剩余未决项集中在第 9 章「待验证项」 |
+| 文档状态 | v3.9。已确定对话架构为方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 为备选；v3.9 回写 M2b 真机链路修订：阿里 realtime 改用 Manual turn commit，Doubao TTS 增加半死连接安全重试；v3.8 回写 M2a 主力云端组合实测结论；v3.3–v3.5 回写 M0 能力探测实测结论；v3.7 回写 M1（002）真机实测与 V10 验证结论；剩余未决项集中在第 9 章「待验证项」 |
 | 适用阶段 | MVP / 个人自用 |
 | 目标平台 | iOS 26+（仅 iPhone） |
 | 参考设备 | iPhone 16 Pro Max（A18 Pro / 8GB / TrueDepth） |
@@ -22,7 +22,7 @@
 4. **对话架构选方案 B**：实时语音模型直接听原始音频（因此能理解语气），**只输出带标签的文字**；标签同时驱动形象表情、动作和情感 TTS 的语气。**方案 C**（实时语音模型直接输出语音）为备选。纯级联（ASR → 文字 → LLM）听不出语气，不作为主方案。
 5. **云端选型原则：实时语音模型必须可只出文字，情感 TTS 必须同音色且支持情感参数；二者可以跨厂商组合**。在满足条件的厂商/组合中按 M2 的延迟实测定夺，不按价格。
 6. **第一版不自建端侧 LLM。** 端侧小脑推迟到 M4，且是否启动由量化指标决定；届时首选 Apple Foundation Models，MLX 为备选。
-7. **一直听靠两道闸门控制**：本地人声检测（不说话就不上传）+ 视线软闸门（不看屏幕就提高阈值或暂停）。
+7. **一直听靠两道闸门控制**：本地人声检测（不说话就不上传）+ 视线软闸门（不看屏幕就提高阈值或暂停）；realtime 轮次提交采用与隐私闸门一致的 Manual 模式，而不是依赖服务端持续音频流 VAD。
 8. 现实门槛排序：**真机签名** > **外放下的回声消除与打断**（免唤醒能否成立取决于它）> **方案 B 的厂商能力验证** > **形象素材管线（VRM→USDZ）**。
 
 ---
@@ -134,7 +134,7 @@
 | **C** | 实时语音模型（输入音频，直接输出语音 + 文字转写） | 是 | 模型自带音色，语气最自然但不可控 | 难：文字里的标签会被念出来 | **备选**：B 的厂商条件不满足时启用 |
 | A | 流式 ASR（带情绪识别）→ LLM → 情感 TTS | 依赖 ASR 的情绪识别，较粗 | 情感 TTS | 是 | 仅在 B、C 都不可用时考虑 |
 
-**选 B 的理由**：同时满足"听得出语气"（模型直接听音频）、"同一音色 + 情绪变化"（情感 TTS）、"标签驱动表情"（输出是文字）、"免唤醒"（实时接口一般自带服务端端点检测与打断）。代价是比 C 多一跳 TTS，约 0.2–0.5 s。
+**选 B 的理由**：同时满足"听得出语气"（模型直接听音频）、"同一音色 + 情绪变化"（情感 TTS）、"标签驱动表情"（输出是文字）、"免唤醒"（实时链路可流式输入/输出并支持打断）。代价是比 C 多一跳 TTS，约 0.2–0.5 s。
 
 **B 的关键前提（M2 第一周验证，见 V4–V6）**
 
@@ -143,6 +143,8 @@
 3. 可选用**支持情感参数、且有同一音色**的流式 TTS；TTS 不必与实时模型同厂商，跨厂商组合是方案 B 的合法退路。
 
 M2a 实测结论：阿里百炼 `qwen3.8-omni-flash-realtime` 可配置为只输出文字，且在强化“声学优先”的 instructions 后，9 条真人语气样本连续两轮达到 SC-002（3/3 组可区分）；火山豆包 `doubao-seed-tts-3.0` 支持同一音色的 inline 情绪控制与字级 alignment，长会话复用后首包 p50 达标。因此当前主力组合为**阿里百炼 realtime + 火山豆包 TTS** 的跨厂商方案 B。细分情绪识别仍非高置信分类，尤其 angry/happy 可能混淆；详见 `specs/003-m2-voice-conversation/research.md`。
+
+M2b 真机修订（2026-12-02 用户实测通过）：阿里 realtime 不再使用 `server_vad`，改为 `turn_detection = null` 的 Manual 模式。原因是 `server_vad` 适用于客户端持续发送音频的场景，而本项目 PV-1 本地人声闸门在闸门关闭后立即停发，服务端经常拿不到完整静音尾，真机曾出现长时间不 commit/不回答。当前本地闸门 800 ms 拖尾关闭后，由 App 显式 commit 输入并创建回答；commit 前 flush 重采样尾音，interrupt/route-change/reconnect 边界显式丢弃未提交输入。Doubao TTS 另增加半死长连接安全重试：仅当当前句尚未产出任何音频时，在同一 FIFO job 内最多重试一次；已产出音频后不重试，避免重复播报。
 
 **方案 C 的补偿措施**（若启用）
 
@@ -162,9 +164,9 @@ M2a 实测结论：阿里百炼 `qwen3.8-omni-flash-realtime` 可配置为只输
 
 | 闸门 | 方案 | 作用 |
 |---|---|---|
-| **本地人声闸门（硬）** | 首选 iOS 26 `SpeechAnalyzer` 的 `SpeechDetector` 模块（需确认可独立使用及效果）；兜底为能量阈值 + 过零率 | 只有检测到人声才开始向实时会话推送音频；静音、环境噪音不上传，控制计费与隐私 |
+| **本地人声闸门（硬）** | 当前主力与默认实现为本地能量阈值 + 过零率（`EnergyVoiceGate`）；iOS 26 `SpeechDetector` 实测不支持独立 worker（须搭配端侧 Transcriber），当前安全阻断并回退能量方案 | 只有检测到人声才开始向实时会话推送音频；静音、环境噪音不上传，控制计费与隐私 |
 | **视线软闸门** | 感知层"是否在看屏幕" | 用户在看：正常阈值；离开视线超过数秒：提高人声阈值；无人脸超过 30 s：暂停收音并断开实时会话，人脸重新出现时自动恢复 |
-| 服务端端点检测 | 实时语音接口自带的 server VAD | 判定一句话说完、触发模型作答；静音超时初值 500 ms，按误切率调整 |
+| **Manual 轮次提交** | realtime 会话 `turn_detection = null`；本地闸门关闭后调用 `finishUserTurn()` | 本地闸门用 800 ms 静音拖尾判断一句话说完，随后客户端显式 `input_audio_buffer.commit` + `response.create`；比 server VAD 更符合“只在人声时上传”的隐私模型 |
 
 - 闸门打开前保留 300–500 ms 的音频预缓冲一起送出，避免句首被截掉。
 - **收音状态始终可见**：形象的倾听姿态即是提示；另提供一个静音手势或按钮，静音时形象做出"捂耳朵"等明确姿态。
@@ -197,6 +199,7 @@ M2a 实测结论：阿里百炼 `qwen3.8-omni-flash-realtime` 可配置为只输
 | 流式 | 分句流式合成，首包越快越好 |
 | 预合成短句 | 附和、问候、垫场语等用**同一音色、多种情感**预合成，缓存在本地，播放 0 延迟 |
 | 时间戳（加分项） | 返回音素/字级时间戳可用于精确口型（4.2） |
+| 长连接可靠性 | Doubao TTS 半死连接只允许在“尚未产出任何音频”前同一 FIFO job 内最多重试一次；已产出音频后不重试，避免重复播报 |
 | 断网兜底 | `AVSpeechSynthesizer`，仅断网时使用 |
 
 ### 4.7 音频会话：回声消除与打断
@@ -205,7 +208,7 @@ M2a 实测结论：阿里百炼 `qwen3.8-omni-flash-realtime` 可配置为只输
 
 - **会话配置**：`AVAudioSession` 使用 `.playAndRecord` + `.voiceChat`，选项含 `.defaultToSpeaker`（否则默认走听筒）与蓝牙；`AVAudioEngine.inputNode.setVoiceProcessingEnabled(true)` 开启系统级回声消除。
 - **播放走同一个 `AVAudioEngine`**（`AVAudioPlayerNode`），让回声消除拿到参考信号。
-- **打断（barge-in）**：播放期间持续检测人声；确认插话后立即停播、丢弃剩余音频与未完成的文字流，并通知实时会话取消当前回答，转入新一轮收听。实时接口自带的打断事件与本地检测取先到者。
+- **打断（barge-in）**：播放期间持续检测人声；确认插话后立即停播、丢弃剩余音频与未完成的文字流，并通知实时会话取消当前回答，转入新一轮收听。若厂商/当前配置提供服务端“用户开始说话”事件，则与本地检测取先到者；当前 Manual 配置以本地检测为准。
 - **防误打断**：开了回声消除仍有残留回声。播放期间提高本地人声阈值，并要求连续检测到人声 200–300 ms 才判定为插话。
 - **音频格式**：按厂商要求重采样（通常 16 kHz / 24 kHz、16-bit PCM 单声道）后推送。
 - 注意：语音处理开启后系统会压低其他音频音量（ducking），属预期行为。
@@ -314,7 +317,12 @@ enum ConversationEvent {
 }
 
 // 方案 B 内部的可替换组件
-protocol RealtimeTextSession { func send(_ audio: AudioChunk); var output: AsyncThrowingStream<RealtimeOutput, Error> { get } }
+protocol RealtimeTextSession {
+    func send(_ audio: AudioChunk)
+    func finishUserTurn() async throws   // Manual：提交输入并创建回答；空输入 no-op
+    func clearInputBuffer() async        // 丢弃未 commit 残音
+    var output: AsyncThrowingStream<RealtimeOutput, Error> { get }
+}
 protocol TTSProvider         { func synthesize(_ sentence: String, emotion: EmotionTag) -> AsyncThrowingStream<AudioChunk, Error> }
 protocol VoiceActivityGate   { func process(_ audio: AudioChunk) -> GateDecision }
 
@@ -354,13 +362,13 @@ protocol AvatarRenderer {
 
 | 环节 | 方案 B | 方案 C | 备注 |
 |---|---|---|---|
-| 服务端端点判定 | 300–600 ms | 300–600 ms | 静音超时，固定成本 |
+| 本地端点拖尾 + Manual commit | 约 800 ms + commit 网络耗时 | 300–600 ms | 当前本地方案含固定 800 ms 关闭拖尾；方案 C 若持续上传音频可用服务端 VAD |
 | 模型首个输出 | 300–800 ms | 300–800 ms | 随会话内上下文增长；受厂商高峰波动影响 |
 | 攒够第一句 | 150–400 ms | — | 取决于输出速度与分句长度上限 |
 | TTS 首包 | 200–500 ms | — | 流式情感 TTS |
-| **M_answer 合计** | **≈ 1.0–2.3 s** | **≈ 0.6–1.4 s** | 端点判定后各环节基本串行 |
+| **M_answer 合计** | **≈ 1.3–2.5 s**（按当前 800 ms 本地拖尾估算） | **≈ 0.6–1.4 s** | 端点判定后各环节基本串行；M2b 需用真机指标重新校准 |
 
-方案 B 比 C 慢约 0.4–0.9 s，换来的是可控音色、情绪标签与预合成短句的一致性。若 B 的实测 p50 明显超过 1.5 s，可缩短分句长度上限（首句只攒几个字即送 TTS）。
+方案 B 比 C 慢约 0.4–0.9 s，换来的是可控音色、情绪标签与预合成短句的一致性；Manual 模式还把端点控制权交给本地隐私闸门，但引入固定拖尾成本。若 B 的实测 p50 明显超过 1.5 s，可缩短分句长度上限（首句只攒几个字即送 TTS），并评估本地闸门拖尾是否可按噪声环境收紧。
 
 ---
 
@@ -405,6 +413,7 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 | 表情 + 手势 + 姿态能否同时 60 fps | 不需要：人脸 60 fps（ARKit），手势 10–15 fps，人体姿态移除，距离用人脸 z 分量 |
 | 语音对话架构 | 方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 备选；纯级联听不出语气，不作为主方案 |
 | 开始说话的方式 | 免唤醒一直听，由本地人声闸门 + 视线软闸门控制 |
+| realtime 轮次提交方式 | 阿里 Qwen-Omni realtime 采用 Manual 模式（`turn_detection = null`），本地闸门 close 后显式 commit + response.create；`server_vad` 因要求持续音频流、与 PV-1 本地闸门冲突而弃用 |
 | 语气理解 | 由实时语音模型直接听音频完成，通过 `<user:…>` 回传；不单独做语音情绪识别 |
 | 回答的声音 | 同一预置音色 + 按 `<emo:…>` 变化语气；预合成短句同音色 |
 | 使用场景 | 支架外放、短聊；回声消除为 M2 第一优先级 |
@@ -422,7 +431,7 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 |---|---|---|---|---|
 | V1 | Foundation Models 在本机/本地区是否可用、是否支持中文 | `SystemLanguageModel.default.availability` + 中文对话试跑 | M0（✅ 已测） | M4 走 MLX；离线意图匹配以关键词 + CreateML 为主，`NLEmbedding` 简体句向量可用但区分度弱，仅作辅助层（v3.4 复核） |
 | V2 | `SpeechTranscriber` 是否支持 zh-CN | 打印 `supportedLocales` | M0（✅ 已测） | `SFSpeechRecognizer`（on-device） |
-| V3 | `SpeechDetector` 能否独立用作人声闸门、效果如何 | 真机安静/噪音/电视背景下对比误开率 | M0–M2b（部分已测） | 能量阈值 + 过零率 |
+| V3 | `SpeechDetector` 能否独立用作人声闸门、效果如何 | 真机安静/噪音/电视背景下对比误开率 | M2b 实测不可独立运行（需搭配 Transcriber） | 能量阈值 + 过零率（已启用） |
 | V4 | 候选厂商实时接口能否只输出文字 | 阿里百炼 realtime 实测：`modalities=["text"]`，意外音频事件 0 | M2a（✅ 已测） | 方案 C |
 | V5 | 只出文字时模型是否仍理解语气 | 真人 9 样本两轮；声学优先 instructions 后连续两轮 3/3 组可区分 | M2a（✅ 已测） | 方案 C（直接出语音时语气理解通常更充分）或方案 A |
 | V6 | 情感 TTS 是否有同一音色、支持哪些情感参数、是否返回时间戳 | 豆包 TTS 8 情绪实测：同一 voiceID，inline 情绪标签可辨，字级 marks 完整，首包 p50 < 500 ms | M2a（✅ 已测） | 换厂商组合（实时模型与 TTS 分属两家） |
@@ -439,7 +448,7 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 
 - **V1 ✅ 已测**：`deviceNotEligible`——国行型号硬屏蔽 Apple Intelligence，M0 结论为本机 FM 不可用（退路生效）。
 - **V2 ✅ 已测**：zh_CN 支持且资源已安装（zh_TW/zh_HK/zh_CN 均支持，已装 zh_TW、zh_CN）。
-- **V3 部分已测**：`SpeechDetector` 可构造并加入 `SpeechAnalyzer`；误开率/效果仍待 M2b 实测。
+- **V3 实测推翻独立用法（2026-12-02）**：虽然 `SpeechDetector` 可构造，但 macOS/iOS 26–27 `Speech.framework` 禁止纯 `SpeechDetector`-only worker（`SpeechAnalyzer(modules: [detector]).prepareToAnalyze(in:)` 直接触发不可捕获 `SIGTRAP`：`Cannot create SpeechDetector-only worker; use with a transcriber module`，且 `bestAvailableAudioFormat(compatibleWith: [detector])` 返回无效 `0 ch, 0 Hz`）。当前已安全阻断独立启动，默认以 `EnergyVoiceGate`（能量 + ZCR）作为主力与回退方案。
 - **NLEmbedding 简体句向量**（非 V 表条目，但属 V1 退路依赖项）：**可用**（v3.4 复核推翻 v3.3 的"返回 nil"）。iOS 27.2 上同一进程内首次 `sentenceEmbedding(for:)` 会返回 nil，需重试或改用 `sentenceEmbedding(for:revision:)`。区分度弱：3 组近/远义句只有 2 组排序正确（"我有点难过"离"明天要开会"比离"心情不太好"更近），且近义句距离 0.37–0.49 → 离线意图匹配仍以关键词 + CreateML 为主，embedding 只作辅助层，阈值须实测。`NLContextualEmbedding` 中文模型（512 维）**可用**：进程内首次 `load()` 会失败（`hasAvailableAssets` 同时误报 false），但**不是固定延迟**——先等 300 ms 再首次调用仍 5/5 失败，首次失败后 50–100 ms 重试即成功（5/5）；`requestAssets()` 首次可达 5.5 s，诊断不使用。详见 001 research.md。
 - **ARKit 人脸追踪**：`isSupported = true`（预期）。
 

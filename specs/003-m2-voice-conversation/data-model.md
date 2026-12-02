@@ -62,7 +62,7 @@
 
 | case | 说明 |
 |---|---|
-| `speechStarted` / `speechEnded` | 服务端 VAD 事件 |
+| `speechStarted` / `speechEnded` | 厂商可能提供的服务端语音边界事件；当前 Manual 配置不依赖它们触发回答 |
 | `userTranscript(String, isFinal: Bool)` | 用户输入转写（若厂商提供） |
 | `textDelta(String)` | 回答文字增量（含标签） |
 | `responseDone` | 本次回答结束 |
@@ -91,11 +91,10 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `vendor` | `VendorID` | |
-| `voice` | `String` | 音色 ID |
-| `map` | `[EmotionTag: VendorEmotionParams]` | 厂商不支持的情绪就近映射 |
+| `driverID` | `String` | TTS 驱动 ID，如 `doubao-tts` |
+| `map` | `[EmotionTag: EmotionParameterSet]` | 厂商/驱动级情绪参数；厂商不支持的情绪就近映射或回退 `neutral` |
 
-以 JSON 资源保存：`Resources/tts-emotion-<vendor>.json`。
+以 JSON 资源保存：`Resources/tts-emotion-<driverID>.json`。音色 ID 不属于该资源，运行时唯一事实源是 `ProviderProfile.voiceID`。
 
 ### TurnMetrics
 
@@ -104,10 +103,10 @@
 | `turnID` | |
 | `userStoppedAt` | 本地闸门检测到停止发声（指标起点） |
 | `thinkingShownAt` | 状态机进入 Thinking → M_feedback |
-| `serverSpeechEndAt` | 服务端端点事件 |
+| `serverSpeechEndAt` | 服务端语音边界事件（若厂商提供；Manual 模式下通常缺省，指标计算回退 `userStoppedAt`） |
 | `firstTextAt` | 首个文字增量 |
 | `firstSentenceAt` | 首句完成分句 |
 | `firstAudioChunkAt` | TTS 首包到达 |
 | `firstAudioPlayedAt` | 首包开始播放 → M_answer |
 | `bargeInDetectedAt` / `playbackStoppedAt` | → M_bargein |
-| `vendor` / `isPeakHour` | 对比用 |
+| `driverID` / `isPeakHour` | 对比用 |

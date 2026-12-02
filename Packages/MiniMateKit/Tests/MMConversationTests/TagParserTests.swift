@@ -249,4 +249,95 @@ struct TagParserTests {
         #expect(coalescingText(actual) == expectedSegments)
         #expect(streamed.warnings == expectedWarnings)
     }
+
+    @Test("容错 1：冒号两侧 ASCII 空白正常解析或按 T-3 记录 warning（含流式逐字切分）")
+    func colonWhitespaceTolerance() {
+        let input = "<user : calm><emo: happy>太好了<act : nod><emo : excited>！"
+        var whole = TagParser()
+        let expected = whole.feed(input) + whole.finish()
+
+        #expect(expected == [
+            .userEmotion(.calm),
+            .emotion(.happy),
+            .text("太好了"),
+            .action(.nod),
+            .text("！"),
+        ])
+        #expect(whole.warnings == [
+            TagParseWarning(rawTag: "<emo : excited>", reason: .unknownEmotion("excited")),
+        ])
+
+        var streamed = TagParser()
+        var actual: [TaggedSegment] = []
+        for ch in input {
+            actual.append(contentsOf: streamed.feed(String(ch)))
+        }
+        actual.append(contentsOf: streamed.finish())
+
+        #expect(coalescingText(actual) == expected)
+        #expect(streamed.warnings == whole.warnings)
+    }
+
+    @Test("容错 2：kind 含下划线或连字符时静默剥离并记 .unknownTagType（含流式逐字切分）")
+    func underscoreAndHyphenKindStrippedWithWarning() {
+        let input = "你好<audio_tag:laugh>呀<audio-tag:sigh>！"
+        var whole = TagParser()
+        let expected = whole.feed(input) + whole.finish()
+
+        #expect(expected == [.text("你好呀！")])
+        #expect(whole.warnings == [
+            TagParseWarning(rawTag: "<audio_tag:laugh>", reason: .unknownTagType("audio_tag")),
+            TagParseWarning(rawTag: "<audio-tag:sigh>", reason: .unknownTagType("audio-tag")),
+        ])
+
+        var streamed = TagParser()
+        var actual: [TaggedSegment] = []
+        for ch in input {
+            actual.append(contentsOf: streamed.feed(String(ch)))
+        }
+        actual.append(contentsOf: streamed.finish())
+
+        #expect(coalescingText(actual) == expected)
+        #expect(streamed.warnings == whole.warnings)
+    }
+
+    @Test("容错 3：XML 风格闭合标签静默剥离并记 .unknownTagType(\"/kind\")（含流式逐字切分）")
+    func closingTagsStrippedWithWarning() {
+        let input = "<emo:gentle>别怕</emo><act:nod>我在</act></audio_tag></audio-tag>"
+        var whole = TagParser()
+        let expected = whole.feed(input) + whole.finish()
+
+        #expect(expected == [
+            .emotion(.gentle),
+            .text("别怕"),
+            .action(.nod),
+            .text("我在"),
+        ])
+        #expect(whole.warnings == [
+            TagParseWarning(rawTag: "</emo>", reason: .unknownTagType("/emo")),
+            TagParseWarning(rawTag: "</act>", reason: .unknownTagType("/act")),
+            TagParseWarning(rawTag: "</audio_tag>", reason: .unknownTagType("/audio_tag")),
+            TagParseWarning(rawTag: "</audio-tag>", reason: .unknownTagType("/audio-tag")),
+        ])
+
+        var streamed = TagParser()
+        var actual: [TaggedSegment] = []
+        for ch in input {
+            actual.append(contentsOf: streamed.feed(String(ch)))
+        }
+        actual.append(contentsOf: streamed.finish())
+
+        #expect(coalescingText(actual) == expected)
+        #expect(streamed.warnings == whole.warnings)
+    }
+
+    @Test("零误伤：不拦截 [...]、无冒号尖括号、中文尖括号、空尖括号、非法首字符")
+    func nonTagBracketsAndSquareBracketsPreserved() {
+        let input = "[笑声] 1<2 and 3>2 <你好> <> </> <_bad:1> <12:30> <word word>"
+        var parser = TagParser()
+        let out = parser.feed(input) + parser.finish()
+
+        #expect(coalescingText(out) == [.text(input)])
+        #expect(parser.warnings.isEmpty)
+    }
 }

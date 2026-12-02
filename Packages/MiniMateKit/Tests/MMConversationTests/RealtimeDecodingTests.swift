@@ -23,6 +23,12 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
         var closed = false
         var sent: [WebSocketMessage] = []
         var closeCount = 0
+        var sendAttempts = 0
+        var receiveAttempts = 0
+        var sendFailures: [Int: WebSocketTransportError] = [:]
+        var receiveFailures: [Int: WebSocketTransportError] = [:]
+        var closeGateOpen = true
+        var waitingCloseContinuations: [CheckedContinuation<Void, Never>] = []
     }
 
     private let behavior: MockExhaustionBehavior
@@ -32,11 +38,16 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
     init(
         inbox: [WebSocketMessage],
         behavior: MockExhaustionBehavior,
-        resumeWaitingOnClose: Bool = true
+        resumeWaitingOnClose: Bool = true,
+        sendFailures: [Int: WebSocketTransportError] = [:],
+        receiveFailures: [Int: WebSocketTransportError] = [:]
     ) {
         self.behavior = behavior
         self.resumeWaitingOnClose = resumeWaitingOnClose
-        self.state = OSAllocatedUnfairLock(initialState: State(inbox: inbox))
+        var initialState = State(inbox: inbox)
+        initialState.sendFailures = sendFailures
+        initialState.receiveFailures = receiveFailures
+        self.state = OSAllocatedUnfairLock(initialState: initialState)
     }
 
     var sentMessages: [WebSocketMessage] {
@@ -45,6 +56,24 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
 
     var closeCount: Int {
         state.withLock { $0.closeCount }
+    }
+
+    /// Holds subsequent close() calls before they return. Tests use this to interpose
+    /// cancellation deterministically while a retry is still disposing its failed socket.
+    func holdCloses() {
+        state.withLock { $0.closeGateOpen = false }
+    }
+
+    func releaseCloses() {
+        let waiting = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.closeGateOpen = true
+            let waiting = s.waitingCloseContinuations
+            s.waitingCloseContinuations.removeAll()
+            return waiting
+        }
+        for continuation in waiting {
+            continuation.resume()
+        }
     }
 
     func push(_ message: WebSocketMessage) {
@@ -60,26 +89,42 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
     }
 
     func send(_ message: WebSocketMessage) async throws {
-        state.withLock { $0.sent.append(message) }
+        let failure = state.withLock { s -> WebSocketTransportError? in
+            let attempt = s.sendAttempts
+            s.sendAttempts += 1
+            if let failure = s.sendFailures[attempt] {
+                return failure
+            }
+            s.sent.append(message)
+            return nil
+        }
+        if let failure {
+            throw failure
+        }
     }
 
     func receive() async throws -> WebSocketMessage {
         enum Action {
             case deliver(WebSocketMessage)
-            case throwClosed
+            case throwError(WebSocketTransportError)
             case wait
         }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<WebSocketMessage, any Error>) in
             let action = state.withLock { s -> Action in
+                let attempt = s.receiveAttempts
+                s.receiveAttempts += 1
+                if let failure = s.receiveFailures[attempt] {
+                    return .throwError(failure)
+                }
                 if !s.inbox.isEmpty {
                     return .deliver(s.inbox.removeFirst())
                 }
                 if s.closed {
-                    return .throwClosed
+                    return .throwError(WebSocketTransportError.connectionClosed(code: 1000, reason: "script exhausted"))
                 }
                 switch behavior {
                 case .closeNormally:
-                    return .throwClosed
+                    return .throwError(WebSocketTransportError.connectionClosed(code: 1000, reason: "script exhausted"))
                 case .suspend:
                     s.waiting = continuation
                     return .wait
@@ -88,8 +133,8 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
             switch action {
             case .deliver(let message):
                 continuation.resume(returning: message)
-            case .throwClosed:
-                continuation.resume(throwing: WebSocketTransportError.connectionClosed(code: 1000, reason: "script exhausted"))
+            case .throwError(let error):
+                continuation.resume(throwing: error)
             case .wait:
                 break
             }
@@ -106,6 +151,17 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
             return pending
         }
         waiting?.resume(throwing: WebSocketTransportError.connectionClosed(code: code, reason: reason ?? ""))
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let resumeImmediately = state.withLock { s -> Bool in
+                if s.closeGateOpen { return true }
+                s.waitingCloseContinuations.append(continuation)
+                return false
+            }
+            if resumeImmediately {
+                continuation.resume()
+            }
+        }
     }
 
     /// Completes a deferred close after `close` has already returned. This models URLSession's
@@ -130,21 +186,29 @@ private final class ScriptedWebSocketTransport: WebSocketTransport, Sendable {
         var scripts: [[WebSocketMessage]]
         var connectRecords: [ConnectRecord] = []
         var connections: [ScriptedWebSocketConnection] = []
+        var sendFailuresByConnectionIndex: [Int: [Int: WebSocketTransportError]] = [:]
+        var receiveFailuresByConnectionIndex: [Int: [Int: WebSocketTransportError]] = [:]
     }
 
     private let behavior: MockExhaustionBehavior
     private let resumeWaitingOnClose: Bool
     private let state: OSAllocatedUnfairLock<State>
 
-    /// One script is consumed per `connect` call, in order.
+    /// One script is consumed per `connect` call, in order. Optional send/receive failure
+    /// plans are keyed by zero-based connection index, then by zero-based send/receive attempt.
     init(
         scripts: [[WebSocketMessage]],
         behavior: MockExhaustionBehavior = .closeNormally,
-        resumeWaitingOnClose: Bool = true
+        resumeWaitingOnClose: Bool = true,
+        sendFailuresByConnectionIndex: [Int: [Int: WebSocketTransportError]] = [:],
+        receiveFailuresByConnectionIndex: [Int: [Int: WebSocketTransportError]] = [:]
     ) {
         self.behavior = behavior
         self.resumeWaitingOnClose = resumeWaitingOnClose
-        self.state = OSAllocatedUnfairLock(initialState: State(scripts: scripts))
+        var initialState = State(scripts: scripts)
+        initialState.sendFailuresByConnectionIndex = sendFailuresByConnectionIndex
+        initialState.receiveFailuresByConnectionIndex = receiveFailuresByConnectionIndex
+        self.state = OSAllocatedUnfairLock(initialState: initialState)
     }
 
     var connectCount: Int {
@@ -166,10 +230,13 @@ private final class ScriptedWebSocketTransport: WebSocketTransport, Sendable {
         state.withLock { s -> ScriptedWebSocketConnection in
             s.connectRecords.append(ConnectRecord(url: url, headers: headers))
             let script = s.scripts.isEmpty ? [] : s.scripts.removeFirst()
+            let connectionIndex = s.connections.count
             let connection = ScriptedWebSocketConnection(
                 inbox: script,
                 behavior: behavior,
-                resumeWaitingOnClose: resumeWaitingOnClose
+                resumeWaitingOnClose: resumeWaitingOnClose,
+                sendFailures: s.sendFailuresByConnectionIndex[connectionIndex] ?? [:],
+                receiveFailures: s.receiveFailuresByConnectionIndex[connectionIndex] ?? [:]
             )
             s.connections.append(connection)
             return connection
@@ -259,13 +326,179 @@ private final class GatedScriptedWebSocketTransport: WebSocketTransport, Sendabl
 
 private final class RejectingWebSocketTransport: WebSocketTransport, Sendable {
     let error: WebSocketTransportError
+    private let connectCountBox = OSAllocatedUnfairLock(initialState: 0)
 
     init(error: WebSocketTransportError) {
         self.error = error
     }
 
+    var connectCount: Int {
+        connectCountBox.withLock { $0 }
+    }
+
     func connect(url: URL, headers: [String: String]) async throws -> any WebSocketConnection {
+        connectCountBox.withLock { $0 += 1 }
         throw error
+    }
+}
+
+/// Wrapper that can hold input-audio append sends while allowing control frames to proceed
+/// only if the implementation incorrectly bypasses outbound ordering. The test releases the
+/// gate explicitly, making append-vs-clear completion order deterministic.
+private final class AppendGatedWebSocketConnection: WebSocketConnection, Sendable {
+    private struct State {
+        var appendGateOpen = false
+        var waitingAppends: [CheckedContinuation<Void, Never>] = []
+        var appendSendAttempts = 0
+    }
+
+    private let base: ScriptedWebSocketConnection
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(inbox: [WebSocketMessage], behavior: MockExhaustionBehavior = .suspend) {
+        self.base = ScriptedWebSocketConnection(inbox: inbox, behavior: behavior)
+    }
+
+    var sentMessages: [WebSocketMessage] {
+        base.sentMessages
+    }
+
+    var appendSendAttempts: Int {
+        state.withLock { $0.appendSendAttempts }
+    }
+
+    func openAppendGate() {
+        let waiting = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.appendGateOpen = true
+            let waiting = s.waitingAppends
+            s.waitingAppends.removeAll()
+            return waiting
+        }
+        for continuation in waiting {
+            continuation.resume()
+        }
+    }
+
+    func send(_ message: WebSocketMessage) async throws {
+        if isInputAudioAppend(message) {
+            state.withLock { $0.appendSendAttempts += 1 }
+            await withCheckedContinuation { continuation in
+                let resumeImmediately = state.withLock { s -> Bool in
+                    if s.appendGateOpen { return true }
+                    s.waitingAppends.append(continuation)
+                    return false
+                }
+                if resumeImmediately {
+                    continuation.resume()
+                }
+            }
+        }
+        try await base.send(message)
+    }
+
+    func receive() async throws -> WebSocketMessage {
+        try await base.receive()
+    }
+
+    func close(code: Int, reason: String?) async {
+        openAppendGate()
+        await base.close(code: code, reason: reason)
+    }
+
+    private func isInputAudioAppend(_ message: WebSocketMessage) -> Bool {
+        guard case .text(let text) = message else { return false }
+        return text.contains("\"type\":\"input_audio_buffer.append\"")
+    }
+}
+
+private final class AppendGatedWebSocketTransport: WebSocketTransport, Sendable {
+    let connection: AppendGatedWebSocketConnection
+
+    init(inbox: [WebSocketMessage]) {
+        self.connection = AppendGatedWebSocketConnection(inbox: inbox)
+    }
+
+    func connect(url: URL, headers: [String: String]) async throws -> any WebSocketConnection {
+        connection
+    }
+}
+
+/// Wrapper that holds `input_audio_buffer.commit` sends until explicitly released so tests
+/// can deterministically interleave concurrent `cancelResponse()` calls during `finishUserTurn()`.
+private final class CommitGatedWebSocketConnection: WebSocketConnection, Sendable {
+    private struct State {
+        var commitGateOpen = false
+        var waitingCommits: [CheckedContinuation<Void, Never>] = []
+        var commitSendAttempts = 0
+    }
+
+    private let base: ScriptedWebSocketConnection
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(inbox: [WebSocketMessage], behavior: MockExhaustionBehavior = .suspend) {
+        self.base = ScriptedWebSocketConnection(inbox: inbox, behavior: behavior)
+    }
+
+    var sentMessages: [WebSocketMessage] {
+        base.sentMessages
+    }
+
+    var commitSendAttempts: Int {
+        state.withLock { $0.commitSendAttempts }
+    }
+
+    func push(_ message: WebSocketMessage) {
+        base.push(message)
+    }
+
+    func openCommitGate() {
+        let waiting = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.commitGateOpen = true
+            let waiting = s.waitingCommits
+            s.waitingCommits.removeAll()
+            return waiting
+        }
+        for continuation in waiting {
+            continuation.resume()
+        }
+    }
+
+    func send(_ message: WebSocketMessage) async throws {
+        if case .text(let text) = message, text == #"{"type":"input_audio_buffer.commit"}"# {
+            state.withLock { $0.commitSendAttempts += 1 }
+            await withCheckedContinuation { continuation in
+                let resumeImmediately = state.withLock { s -> Bool in
+                    if s.commitGateOpen { return true }
+                    s.waitingCommits.append(continuation)
+                    return false
+                }
+                if resumeImmediately {
+                    continuation.resume()
+                }
+            }
+        }
+        try await base.send(message)
+    }
+
+    func receive() async throws -> WebSocketMessage {
+        try await base.receive()
+    }
+
+    func close(code: Int, reason: String?) async {
+        openCommitGate()
+        await base.close(code: code, reason: reason)
+    }
+}
+
+private final class CommitGatedWebSocketTransport: WebSocketTransport, Sendable {
+    let connection: CommitGatedWebSocketConnection
+
+    init(inbox: [WebSocketMessage]) {
+        self.connection = CommitGatedWebSocketConnection(inbox: inbox)
+    }
+
+    func connect(url: URL, headers: [String: String]) async throws -> any WebSocketConnection {
+        connection
     }
 }
 
@@ -311,6 +544,17 @@ private final class ErrorBox: @unchecked Sendable {
     var error: (any Error)? {
         state.withLock { $0 }
     }
+}
+
+private func spinUntil(
+    maxIterations: Int = 20_000,
+    _ condition: @Sendable () -> Bool
+) async -> Bool {
+    for _ in 0..<maxIterations {
+        if condition() { return true }
+        await Task.yield()
+    }
+    return condition()
 }
 
 // MARK: - RealtimeDecodingTests
@@ -574,15 +818,29 @@ struct RealtimeDecodingTests {
         let speechEndedAlias = BailianRealtimeProtocol.decodeInboundFrame(#"{"type":"input_audio_buffer.speech_ended"}"#)
         #expect(speechEndedAlias.output == .speechEnded)
 
-        // Transcription delta prefers delta, falls back to text + stash; completion is final.
+        // Qwen-Omni partial transcription is the cumulative `text + stash` snapshot.
+        // Even when a `delta` key coexists, it must not replace or reorder that snapshot.
         let transcriptionDelta = BailianRealtimeProtocol.decodeInboundFrame(
-            #"{"type":"conversation.item.input_audio_transcription.delta","text":"","stash":"唉"}"#
+            #"{"type":"conversation.item.input_audio_transcription.delta","text":"你","stash":"好","delta":"好"}"#
         )
-        #expect(transcriptionDelta.output == .userTranscript("唉", isFinal: false))
+        #expect(transcriptionDelta.output == .userTranscript("你好", isFinal: false))
+        // Even an empty authoritative `text + stash` snapshot wins over a stale legacy delta.
+        let emptySnapshotOverridesDelta = BailianRealtimeProtocol.decodeInboundFrame(
+            #"{"type":"conversation.item.input_audio_transcription.delta","text":"","stash":"","delta":"旧增量"}"#
+        )
+        #expect(emptySnapshotOverridesDelta.output == .userTranscript("", isFinal: false))
+        let textOnlyFallback = BailianRealtimeProtocol.decodeInboundFrame(
+            #"{"type":"conversation.item.input_audio_transcription.delta","delta":"喂"}"#
+        )
+        #expect(textOnlyFallback.output == .userTranscript("喂", isFinal: false))
         let transcriptionCompleted = BailianRealtimeProtocol.decodeInboundFrame(
-            #"{"type":"conversation.item.input_audio_transcription.completed","transcript":"哎，我没事。"}"#
+            #"{"type":"conversation.item.input_audio_transcription.completed","transcript":"哎，我没事。","text":"错误fallback"}"#
         )
         #expect(transcriptionCompleted.output == .userTranscript("哎，我没事。", isFinal: true))
+        let transcriptionCompletedTextFallback = BailianRealtimeProtocol.decodeInboundFrame(
+            #"{"type":"conversation.item.input_audio_transcription.completed","text":"文本兜底"}"#
+        )
+        #expect(transcriptionCompletedTextFallback.output == .userTranscript("文本兜底", isFinal: true))
 
         // Unknown types are ignored by name; malformed frames are reported as "malformed".
         let unknown = BailianRealtimeProtocol.decodeInboundFrame(#"{"type":"server.heartbeat"}"#)
@@ -660,7 +918,7 @@ struct RealtimeDecodingTests {
 
         try await session.connect(instructions: "unit instructions")
 
-        // Connect hits the exact composed endpoint with a Bearer authorization header.
+        // Connect hits the exact composed endpoint with the expected authorization header.
         let connectRecord = try #require(transport.connectRecords.first)
         #expect(connectRecord.url.absoluteString == "wss://rt-unit-test.example.com/api-ws/v1/realtime?model=unit-test-model")
         #expect(connectRecord.headers["Authorization"] == "Bearer \(Self.realtimeTestSecret)")
@@ -673,7 +931,8 @@ struct RealtimeDecodingTests {
         let sessionObject = try #require(sessionUpdate["session"] as? [String: Any])
         #expect(sessionObject["instructions"] as? String == "unit instructions")
         #expect((sessionObject["modalities"] as? [String]) == ["text"])
-        #expect((sessionObject["turn_detection"] as? [String: Any])?["type"] as? String == "server_vad")
+        #expect(sessionObject.keys.contains("turn_detection"))
+        #expect(sessionObject["turn_detection"] is NSNull)
         #expect((sessionObject["input_audio_transcription"] as? [String: Any])?["model"] as? String == "qwen3-asr-flash-realtime")
 
         // 3300 samples at 16 kHz split into exact 1600/1600/100-sample append frames.
@@ -693,7 +952,10 @@ struct RealtimeDecodingTests {
         }
         #expect(byteCounts == [3200, 3200, 200])
 
-        // cancelResponse / clearInputBuffer emit exact control frames.
+        // cancelResponse requires an active server response (response.created); clearInputBuffer always emits.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let responseActive = await spinUntil { session.hasActiveResponse }
+        #expect(responseActive)
         await session.cancelResponse()
         await session.clearInputBuffer()
         let sentTexts = connection.sentMessages.compactMap { message -> String? in
@@ -729,6 +991,442 @@ struct RealtimeDecodingTests {
         }
     }
 
+    @Test func bailianCancelResponseIsNoOpWithoutActiveOrPendingResponse() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        await session.cancelResponse()
+        let cancelFrames = connection.sentMessages.compactMap { message -> String? in
+            if case .text(let text) = message, text == #"{"type":"response.cancel"}"# {
+                return text
+            }
+            return nil
+        }
+        #expect(cancelFrames.isEmpty)
+        await session.close()
+    }
+
+    @Test func bailianCancelResponseDefersUntilResponseCreatedWhenPending() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+
+        // Called after response.create and before response.created: must not emit response.cancel yet.
+        await session.cancelResponse()
+        let cancelCountBeforeCreated = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountBeforeCreated == 0)
+
+        // Once response.created arrives, exactly one deferred response.cancel is sent immediately.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let sentDeferredCancel = await spinUntil {
+            connection.sentMessages.filter {
+                if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+                return false
+            }.count == 1
+        }
+        #expect(sentDeferredCancel)
+        #expect(!session.hasActiveResponse)
+
+        // Repeating cancelResponse after deferred cancel must be a no-op.
+        await session.cancelResponse()
+        let cancelCountAfterRepeat = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountAfterRepeat == 1)
+
+        await session.close()
+    }
+
+    @Test func bailianCancelResponseEmitsOnceWhenActiveAndNoOpAfterRepeatOrDone() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        // First response: active -> cancel once -> repeat cancel is no-op.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let firstActive = await spinUntil { session.hasActiveResponse }
+        #expect(firstActive)
+
+        await session.cancelResponse()
+        await session.cancelResponse()
+        let cancelCountAfterFirst = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountAfterFirst == 1)
+
+        // Second response: active -> response.done -> cancel is no-op.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let secondActive = await spinUntil { session.hasActiveResponse }
+        #expect(secondActive)
+        connection.push(.text(#"{"type":"response.done"}"#))
+        let secondFinished = await spinUntil { !session.hasActiveResponse }
+        #expect(secondFinished)
+
+        await session.cancelResponse()
+        let cancelCountAfterDone = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountAfterDone == 1)
+
+        await session.close()
+    }
+
+    @Test func bailianIgnoresBenignCancelRaceServerErrors() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+            .text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Cannot cancel response before response.created"}}"#),
+            .text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Cancellation failed: no active response found"}}"#),
+            .text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Input audio buffer too small"}}"#),
+            .text(#"{"type":"response.text.delta","delta":"正常文本"}"#),
+            .text(#"{"type":"response.done"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .closeNormally)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+
+        var outputs: [RealtimeOutput] = []
+        for try await item in session.output {
+            outputs.append(item)
+        }
+
+        // Benign cancel-race errors are silently dropped while non-benign invalid_request_error passes through.
+        #expect(outputs == [
+            .error(.server(code: "invalid_request_error", message: "Input audio buffer too small")),
+            .textDelta("正常文本"),
+            .responseDone,
+        ])
+        await session.close()
+    }
+
+    @Test func bailianLateResponseDoneDoesNotEraseNextTurnDeferredCancel() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        // Turn 1 becomes active and is cancelled; its response.done is still in flight.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let turn1Active = await spinUntil { session.hasActiveResponse }
+        #expect(turn1Active)
+        await session.cancelResponse()
+
+        let cancelCountAfterTurn1 = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountAfterTurn1 == 1)
+
+        // Turn 2 commits + creates response and is immediately cancelled before Turn 2 response.created.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        await session.cancelResponse()
+
+        // Turn 1's late response.done arrives before Turn 2's response.created and must NOT erase Turn 2's pending cancel.
+        connection.push(.text(#"{"type":"response.done"}"#))
+        // Turn 2's response.created arrives next and must trigger the deferred response.cancel.
+        connection.push(.text(#"{"type":"response.created"}"#))
+
+        let sentSecondCancel = await spinUntil {
+            connection.sentMessages.filter {
+                if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+                return false
+            }.count == 2
+        }
+        #expect(sentSecondCancel)
+        #expect(!session.hasActiveResponse)
+
+        await session.close()
+    }
+
+    @Test func bailianConsecutiveTurnsBothEmitDeferredCancelInFIFOOrder() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        // Turn 1 submitted and cancelled before response.created.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        await session.cancelResponse()
+
+        // Turn 2 submitted and cancelled before Turn 1's response.created arrives.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 120, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        await session.cancelResponse()
+
+        let cancelCountBeforeCreated = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountBeforeCreated == 0)
+
+        // Both response.created frames arrive in FIFO order -> both must emit deferred response.cancel.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        connection.push(.text(#"{"type":"response.created"}"#))
+
+        let sentBothCancels = await spinUntil {
+            connection.sentMessages.filter {
+                if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+                return false
+            }.count == 2
+        }
+        #expect(sentBothCancels)
+        #expect(!session.hasActiveResponse)
+
+        await session.close()
+    }
+
+    @Test func bailianConcurrentCancelDuringCommitSendDefersAndEmitsCancelOnResponseCreated() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = CommitGatedWebSocketTransport(inbox: script)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = transport.connection
+
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+
+        // Start finishUserTurn() and wait until it is suspended inside connection.send(commit).
+        let finishTask = Task {
+            try await session.finishUserTurn()
+        }
+        let commitStarted = await spinUntil { connection.commitSendAttempts == 1 }
+        #expect(commitStarted)
+
+        // Concurrently issue cancelResponse() while commit is still in flight; it must linearize behind finishUserTurn().
+        let cancelTask = Task {
+            await session.cancelResponse()
+        }
+        for _ in 0..<20 { await Task.yield() }
+
+        // Release commit so finishUserTurn() completes commit + response.create, followed by cancelResponse() marking the entry.
+        connection.openCommitGate()
+        try await finishTask.value
+        await cancelTask.value
+
+        let cancelCountBeforeCreated = connection.sentMessages.filter {
+            if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+            return false
+        }.count
+        #expect(cancelCountBeforeCreated == 0)
+
+        // Once response.created arrives, exactly 1 deferred response.cancel is emitted.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let sentDeferredCancel = await spinUntil {
+            connection.sentMessages.filter {
+                if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+                return false
+            }.count == 1
+        }
+        #expect(sentDeferredCancel)
+        #expect(!session.hasActiveResponse)
+
+        await session.close()
+    }
+
+    @Test func bailianCancelledActiveResponseSuppressesInFlightTextDeltaAndDoneThenNextTurnSucceeds() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        let collected = OSAllocatedUnfairLock(initialState: [RealtimeOutput]())
+        let collector = Task {
+            for try await item in session.output {
+                collected.withLock { $0.append(item) }
+            }
+        }
+        defer { collector.cancel() }
+
+        // Turn 1 starts streaming "<" and is then cancelled by a new user turn.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let turn1Active = await spinUntil { session.hasActiveResponse }
+        #expect(turn1Active)
+        connection.push(.text(#"{"type":"response.text.delta","delta":"<"}"#))
+        let firstDeltaArrived = await spinUntil {
+            collected.withLock { $0 == [.textDelta("<")] }
+        }
+        #expect(firstDeltaArrived)
+
+        await session.cancelResponse()
+        #expect(!session.hasActiveResponse)
+        #expect(session.suppressedCancelledResponseCount == 1)
+
+        // Residual in-flight text deltas and response.done from Turn 1 must be silently suppressed.
+        connection.push(.text(#"{"type":"response.text.delta","delta":"user:calm><emo:playful>残余文本"}"#))
+        connection.push(.text(#"{"type":"response.done"}"#))
+        let turn1Suppressed = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        #expect(turn1Suppressed)
+
+        // Turn 2 proceeds normally and yields its full text + responseDone.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        connection.push(.text(#"{"type":"response.created"}"#))
+        connection.push(.text(#"{"type":"response.text.delta","delta":"<user:calm><emo:neutral>你好"}"#))
+        connection.push(.text(#"{"type":"response.done"}"#))
+
+        let turn2Completed = await spinUntil {
+            collected.withLock { $0.contains(.responseDone) }
+        }
+        #expect(turn2Completed)
+        await session.close()
+        _ = try? await collector.value
+
+        let outputs = collected.withLock { $0 }
+        #expect(outputs == [
+            .textDelta("<"),
+            .textDelta("<user:calm><emo:neutral>你好"),
+            .responseDone,
+        ])
+    }
+
+    @Test func bailianDeferredCancelOnResponseCreatedSuppressesResidualTextDeltaAndDone() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        let collected = OSAllocatedUnfairLock(initialState: [RealtimeOutput]())
+        let collector = Task {
+            for try await item in session.output {
+                collected.withLock { $0.append(item) }
+            }
+        }
+        defer { collector.cancel() }
+
+        // Turn 1 is committed and immediately cancelled before response.created arrives.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        await session.cancelResponse()
+
+        // Deferred cancel fires upon response.created; residual deltas and response.done are suppressed.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let deferredCancelSent = await spinUntil {
+            connection.sentMessages.contains {
+                if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
+                return false
+            }
+        }
+        #expect(deferredCancelSent)
+        #expect(!session.hasActiveResponse)
+
+        connection.push(.text(#"{"type":"response.text.delta","delta":"user:calm><emo:playful>提前取消残余"}"#))
+        connection.push(.text(#"{"type":"response.done"}"#))
+        let suppressedCleared = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        #expect(suppressedCleared)
+
+        // Turn 2 completes cleanly with no leaked output from Turn 1.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 120, count: 1600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+        connection.push(.text(#"{"type":"response.created"}"#))
+        connection.push(.text(#"{"type":"response.text.delta","delta":"新轮正常"}"#))
+        connection.push(.text(#"{"type":"response.done"}"#))
+
+        let turn2Done = await spinUntil {
+            collected.withLock { $0.contains(.responseDone) }
+        }
+        #expect(turn2Done)
+        await session.close()
+        _ = try? await collector.value
+
+        let outputs = collected.withLock { $0 }
+        #expect(outputs == [
+            .textDelta("新轮正常"),
+            .responseDone,
+        ])
+    }
+
+    @Test func bailianBenignCancelRaceErrorClearsSuppressedCounterWithoutSwallowingNextTurn() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        let collected = OSAllocatedUnfairLock(initialState: [RealtimeOutput]())
+        let collector = Task {
+            for try await item in session.output {
+                collected.withLock { $0.append(item) }
+            }
+        }
+        defer { collector.cancel() }
+
+        // Turn 1 becomes active and is cancelled locally; server replies with benign cancel-race error
+        // (no active response) instead of response.done.
+        connection.push(.text(#"{"type":"response.created"}"#))
+        let turn1Active = await spinUntil { session.hasActiveResponse }
+        #expect(turn1Active)
+        await session.cancelResponse()
+        #expect(session.suppressedCancelledResponseCount == 1)
+
+        connection.push(.text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Cancellation failed: no active response found"}}"#))
+        let counterCleared = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        #expect(counterCleared)
+
+        // Subsequent output must NOT be swallowed even if pushed without a preceding response.created.
+        connection.push(.text(#"{"type":"response.text.delta","delta":"恢复后文本"}"#))
+        connection.push(.text(#"{"type":"response.done"}"#))
+        let nextTurnDone = await spinUntil {
+            collected.withLock { $0.contains(.responseDone) }
+        }
+        #expect(nextTurnDone)
+        await session.close()
+        _ = try? await collector.value
+
+        let outputs = collected.withLock { $0 }
+        #expect(outputs == [
+            .textDelta("恢复后文本"),
+            .responseDone,
+        ])
+    }
+
     @Test func bailianNon16kInputIsResampledBeforeBase64Append() async throws {
         let script: [WebSocketMessage] = [
             .text(#"{"type":"session.created"}"#),
@@ -759,6 +1457,189 @@ struct RealtimeDecodingTests {
         // not the raw 9600 input bytes. AVAudioConverter may retain/release a small FIR tail.
         #expect(totalBytes >= 2_500)
         #expect(totalBytes <= 3_600)
+
+        await connection.close(code: 1000, reason: "test complete")
+        await session.close()
+    }
+
+    @Test func bailianFinishUserTurnWithoutAudioIsEmptyNoop() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+
+        await #expect(throws: RealtimeError.notConnected) {
+            try await session.finishUserTurn()
+        }
+
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+        let sentAfterConnect = connection.sentMessages.count
+
+        try await session.finishUserTurn()
+        #expect(connection.sentMessages.count == sentAfterConnect)
+        let outboundTypes = connection.sentMessages.compactMap { message -> String? in
+            guard case .text(let text) = message,
+                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        #expect(!outboundTypes.contains("input_audio_buffer.commit"))
+        #expect(!outboundTypes.contains("response.create"))
+
+        await connection.close(code: 1000, reason: "test complete")
+        await session.close()
+    }
+
+    @Test func bailianFinishUserTurnSendsCommitThenResponseCreateExactlyOnce() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        #expect(BailianRealtimeProtocol.makeInputAudioBufferCommitFrame() == #"{"type":"input_audio_buffer.commit"}"#)
+        #expect(BailianRealtimeProtocol.makeResponseCreateFrame() == #"{"type":"response.create"}"#)
+
+        try await session.send(AudioChunk(samples: [Int16](repeating: 500, count: 1_600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+
+        func type(of message: WebSocketMessage) -> String? {
+            guard case .text(let text) = message,
+                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        let outboundTypes = connection.sentMessages.compactMap(type(of:))
+        #expect(outboundTypes == [
+            "session.update",
+            "input_audio_buffer.append",
+            "input_audio_buffer.commit",
+            "response.create",
+        ])
+
+        // A second finish without new audio must not emit an empty commit/create pair.
+        let countAfterFirstFinish = connection.sentMessages.count
+        try await session.finishUserTurn()
+        #expect(connection.sentMessages.count == countAfterFirstFinish)
+
+        await connection.close(code: 1000, reason: "test complete")
+        await session.close()
+    }
+
+    @Test func bailianClearDuringHangingAppendInvalidatesOldEpochAndPreservesWireOrder() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = AppendGatedWebSocketTransport(inbox: script)
+        let connection = transport.connection
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        defer { connection.openAppendGate() }
+
+        // 3300 samples would ordinarily split into three append frames. Hold the first send so
+        // clear is guaranteed to race an in-flight append instead of a merely synchronous fake.
+        let sendTask = Task {
+            try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 3_300), sampleRate: 16_000))
+        }
+        let appendStarted = await spinUntil { connection.appendSendAttempts == 1 }
+        #expect(appendStarted)
+
+        let clearStarted = CompletionBox()
+        let clearCompleted = CompletionBox()
+        let clearTask = Task {
+            clearStarted.markCompleted()
+            await session.clearInputBuffer()
+            clearCompleted.markCompleted()
+        }
+        let clearTaskStarted = await spinUntil { clearStarted.isCompleted }
+        #expect(clearTaskStarted)
+        for _ in 0..<100 { await Task.yield() }
+        // The already-started append is linearized before clear; therefore clear may not pass it
+        // on the wire merely because the transport send is still suspended.
+        #expect(!clearCompleted.isCompleted)
+
+        connection.openAppendGate()
+        try await sendTask.value
+        await clearTask.value
+        #expect(clearCompleted.isCompleted)
+
+        func type(of message: WebSocketMessage) -> String? {
+            guard case .text(let text) = message,
+                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        let outboundTypes = connection.sentMessages.compactMap(type(of:))
+        #expect(outboundTypes == [
+            "session.update",
+            "input_audio_buffer.append",
+            "input_audio_buffer.clear",
+        ])
+        // The two remaining 100 ms packets belonged to the discarded epoch and must not leak
+        // after clear. The late completion of the first packet must not revive uncommitted audio.
+        #expect(connection.appendSendAttempts == 1)
+
+        let sentBeforeFinish = connection.sentMessages.count
+        try await session.finishUserTurn()
+        #expect(connection.sentMessages.count == sentBeforeFinish)
+        let finalOutboundTypes = connection.sentMessages.compactMap(type(of:))
+        #expect(!finalOutboundTypes.contains("input_audio_buffer.commit"))
+        #expect(!finalOutboundTypes.contains("response.create"))
+
+        await connection.close(code: 1000, reason: "test complete")
+        await session.close()
+    }
+
+    @Test func bailianFinishUserTurnFlushesResamplerTailBeforeCommit() async throws {
+        let script: [WebSocketMessage] = [
+            .text(#"{"type":"session.created"}"#),
+            .text(#"{"type":"session.updated"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [script], behavior: .suspend)
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "unit instructions")
+        let connection = try #require(transport.connection(at: 0))
+
+        let samples48k = (0..<4_800).map { index -> Int16 in
+            Int16((sin(2.0 * .pi * 440.0 * Double(index) / 48_000.0) * 10_000.0).rounded())
+        }
+        try await session.send(AudioChunk(samples: samples48k, sampleRate: 48_000))
+        let messageCountBeforeFinish = connection.sentMessages.count
+        try await session.finishUserTurn()
+
+        func type(of message: WebSocketMessage) -> String? {
+            guard case .text(let text) = message,
+                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        let messages = connection.sentMessages
+        let types = messages.compactMap(type(of:))
+        let commitIndex = try #require(types.firstIndex(of: "input_audio_buffer.commit"))
+        #expect(types[commitIndex + 1] == "response.create")
+        #expect(types[..<commitIndex].contains("input_audio_buffer.append"))
+
+        // Flush must enqueue at least one additional append after the original send() returned,
+        // and that tail append must precede commit.
+        let tailMessages = messages[messageCountBeforeFinish..<commitIndex]
+        #expect(!tailMessages.isEmpty)
+        #expect(tailMessages.allSatisfy { type(of: $0) == "input_audio_buffer.append" })
+        let tailBytes = try tailMessages.reduce(0) { partial, message in
+            guard case .text(let text) = message,
+                  let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let base64 = object["audio"] as? String,
+                  let data = Data(base64Encoded: base64)
+            else { return partial }
+            return partial + data.count
+        }
+        #expect(tailBytes > 0)
 
         await connection.close(code: 1000, reason: "test complete")
         await session.close()
@@ -887,6 +1768,51 @@ struct RealtimeDecodingTests {
         #expect(connectError as? RealtimeError == .notConnected)
         #expect(transport.connectCount == 1)
         #expect(transport.connection(at: 0)?.closeCount == 1)
+    }
+
+    @Test func fakeManualFinishRecordsCommitCreateOrderAndLoopbackGeneratesReply() async throws {
+        let session = FakeRealtimeTextSession(transport: LoopbackMockWebSocketTransport(silenceTriggerMs: 1_000))
+
+        await #expect(throws: RealtimeError.notConnected) {
+            try await session.finishUserTurn()
+        }
+
+        try await session.connect(instructions: "manual fake")
+        try await session.finishUserTurn()
+        #expect(session.finishUserTurnCount == 0)
+        #expect(session.finishUserTurnFrameTypes.isEmpty)
+
+        let collector = Task<[RealtimeOutput], Error> {
+            var events: [RealtimeOutput] = []
+            for try await event in session.output {
+                events.append(event)
+                if event == .responseDone { break }
+            }
+            return events
+        }
+
+        try await session.send(AudioChunk(samples: [Int16](repeating: 12_000, count: 1_600), sampleRate: 16_000))
+        try await session.finishUserTurn()
+
+        let events = try await collector.value
+        #expect(session.finishUserTurnCount == 1)
+        #expect(session.finishUserTurnFrameTypes == ["input_audio_buffer.commit", "response.create"])
+        #expect(events.first.map { event in
+            if case .userTranscript(_, true) = event { return true }
+            return false
+        } == true)
+        #expect(!events.contains(.speechStarted))
+        #expect(events.contains(.speechEnded))
+        #expect(events.contains(where: { if case .userTranscript(_, true) = $0 { return true }; return false }))
+        #expect(events.last == .responseDone)
+
+        // Clear is discard semantics: buffered audio must not later become a Manual commit.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 12_000, count: 1_600), sampleRate: 16_000))
+        await session.clearInputBuffer()
+        try await session.finishUserTurn()
+        #expect(session.finishUserTurnCount == 1)
+
+        await session.close()
     }
 
     // MARK: - 4. Doubao emotion mapping resource
@@ -1412,6 +2338,7 @@ struct RealtimeDecodingTests {
         }
         #expect(firstError as? TTSError == .synthesisFailed("doubao-tts response timeout before batch completion"))
         #expect(transport.connection(at: 0)?.closeCount == 1)
+        #expect(transport.connectCount == 1)
 
         let recoveredChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
         #expect(!recoveredChunks.isEmpty)
@@ -1443,10 +2370,264 @@ struct RealtimeDecodingTests {
         }
         #expect(firstError as? TTSError == .synthesisFailed("doubao-tts response timeout before batch completion"))
         #expect(transport.connection(at: 0)?.closeCount == 1)
+        #expect(transport.connectCount == 1)
 
         let recoveredChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
         #expect(!recoveredChunks.isEmpty)
         #expect(transport.connectCount == 2)
+    }
+
+    @Test func doubaoReusedConnectionTransportFailureBeforeAudioRetriesOnceInSameStream() async throws {
+        let transport = ScriptedWebSocketTransport(
+            scripts: [
+                doubaoHappyPathScript(inlineTag: nil),
+                doubaoHappyPathScript(inlineTag: nil),
+            ],
+            sendFailuresByConnectionIndex: [
+                0: [4: .transportFailure("simulated half-dead reused socket")],
+            ]
+        )
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        // Establish the long-lived ready session. It sends exactly init+text+flush+flush.
+        let warmupChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(warmupChunks.count == 3)
+        #expect(transport.connectCount == 1)
+
+        // The next job reuses that ready session. Its first text send fails before any audio
+        // can be yielded, so the same stream must reconnect, re-init, and resend the full batch once.
+        let chunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(chunks.count == 3)
+        #expect(chunks[0].samples == [1, 2])
+        #expect(chunks[1].samples == [3, 4])
+        #expect(transport.connectCount == 2)
+
+        let firstConnection = try #require(transport.connection(at: 0))
+        #expect(firstConnection.closeCount == 1)
+        // The injected failed text send is not a successful outbound frame; only the warmup batch was sent.
+        #expect(firstConnection.sentMessages.count == 4)
+
+        let retryConnection = try #require(transport.connection(at: 1))
+        #expect(retryConnection.closeCount == 0)
+        #expect(retryConnection.sentMessages.count == 4)
+        var events: [String] = []
+        for message in retryConnection.sentMessages {
+            let frame = try parseJSONFrame(message)
+            events.append(frame["event"] as? String ?? "")
+        }
+        #expect(events == ["init", "text", "flush", "flush"])
+        let retriedText = try parseJSONFrame(retryConnection.sentMessages[1])
+        #expect(retriedText["content"] as? String == "你好呀")
+    }
+
+    @Test func doubaoReusedConnectionResponseTimeoutBeforeAudioRetriesOnceInSameStream() async throws {
+        let transport = ScriptedWebSocketTransport(
+            scripts: [
+                doubaoHappyPathScript(inlineTag: nil),
+                doubaoHappyPathScript(inlineTag: nil),
+            ],
+            behavior: .suspend
+        )
+        let provider = try makeDoubaoProvider(
+            transport: transport,
+            alignmentGrace: .seconds(1),
+            responseTimeout: .milliseconds(50)
+        )
+
+        let warmupChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(warmupChunks.count == 3)
+        #expect(transport.connectCount == 1)
+
+        // Reusing the ready session produces no inbound frames. The response watchdog closes
+        // that half-dead socket; because no audio was yielded, the same stream retries once.
+        let chunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(chunks.count == 3)
+        #expect(chunks[0].samples == [1, 2])
+        #expect(chunks[1].samples == [3, 4])
+        #expect(transport.connectCount == 2)
+
+        let firstConnection = try #require(transport.connection(at: 0))
+        #expect(firstConnection.closeCount == 1)
+        #expect(firstConnection.sentMessages.count == 7)
+        let retryConnection = try #require(transport.connection(at: 1))
+        #expect(retryConnection.closeCount == 0)
+        #expect(retryConnection.sentMessages.count == 4)
+    }
+
+    @Test func doubaoSecondAttemptTransportFailureStopsAfterExactlyOneRetry() async throws {
+        let readyOnlyScript: [WebSocketMessage] = [
+            .text(#"{"event":"ready","session_id":"sess-retry-fails"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(
+            scripts: [
+                doubaoHappyPathScript(inlineTag: nil),
+                readyOnlyScript,
+            ],
+            sendFailuresByConnectionIndex: [
+                0: [4: .transportFailure("first reused socket is half-dead")],
+                1: [1: .transportFailure("second attempt still broken")],
+            ]
+        )
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        let warmupChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(warmupChunks.count == 3)
+
+        var caught: TTSError?
+        do {
+            _ = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        } catch let error as TTSError {
+            caught = error
+        }
+        #expect(caught == .synthesisFailed("doubao-tts transport failure: second attempt still broken"))
+        #expect(transport.connectCount == 2)
+        #expect(transport.connection(at: 0)?.closeCount == 1)
+        #expect(transport.connection(at: 1)?.closeCount == 1)
+        #expect(transport.connection(at: 1)?.sentMessages.count == 1)
+    }
+
+    @Test func doubaoCancelAllDuringRetryResetDoesNotReconnect() async throws {
+        let transport = ScriptedWebSocketTransport(
+            scripts: [
+                doubaoHappyPathScript(inlineTag: nil),
+                doubaoHappyPathScript(inlineTag: nil),
+            ],
+            sendFailuresByConnectionIndex: [
+                0: [4: .transportFailure("reused socket failed before cancellation")],
+            ]
+        )
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        let warmupChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(warmupChunks.count == 3)
+        let firstConnection = try #require(transport.connection(at: 0))
+        firstConnection.holdCloses()
+        defer { firstConnection.releaseCloses() }
+
+        let completion = CompletionBox()
+        let collector = Task {
+            defer { completion.markCompleted() }
+            do {
+                for try await _ in provider.synthesize("你好呀", emotion: .neutral) {}
+            } catch {
+                Issue.record("cancelAll should finish the stream without an error: \(error)")
+            }
+        }
+
+        // The retryable send failure has been detected and the retry is now suspended while
+        // disposing its failed socket. Cancel before that close returns.
+        var waitRounds = 0
+        while firstConnection.closeCount == 0, waitRounds < 100 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+            waitRounds += 1
+        }
+        guard firstConnection.closeCount == 1 else {
+            Issue.record("Timed out waiting for retry reset to close the failed socket")
+            collector.cancel()
+            _ = await collector.value
+            return
+        }
+
+        await provider.cancelAll()
+        firstConnection.releaseCloses()
+        _ = await collector.value
+        try await Task.sleep(nanoseconds: 30_000_000)
+
+        #expect(completion.isCompleted)
+        #expect(transport.connectCount == 1)
+        #expect(firstConnection.closeCount == 1)
+    }
+
+    @Test func doubaoTransportFailureAfterEmittedAudioDoesNotRetry() async throws {
+        let pcmBytes = Data([1, 0, 2, 0])
+        let script: [WebSocketMessage] = [
+            .text(#"{"event":"ready","session_id":"sess-audio-then-failure"}"#),
+            .text("{\"event\":\"audio\",\"audio\":\"\(pcmBytes.base64EncodedString())\"}"),
+        ]
+        let transport = ScriptedWebSocketTransport(
+            scripts: [script],
+            receiveFailuresByConnectionIndex: [
+                0: [2: .transportFailure("socket failed after audio")],
+            ]
+        )
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        var chunks: [AudioChunk] = []
+        var caught: TTSError?
+        do {
+            for try await chunk in provider.synthesize("你好呀", emotion: .neutral) {
+                chunks.append(chunk)
+            }
+        } catch let error as TTSError {
+            caught = error
+        }
+
+        #expect(chunks.count == 1)
+        #expect(chunks.first?.samples == [1, 2])
+        #expect(caught == .synthesisFailed("doubao-tts transport failure: socket failed after audio"))
+        #expect(transport.connectCount == 1)
+        #expect(transport.connection(at: 0)?.closeCount == 1)
+    }
+
+    @Test func doubaoConnectionClosedBeforeAudioRetriesOnceInSameStream() async throws {
+        let closedBeforeAudioScript: [WebSocketMessage] = [
+            .text(#"{"event":"ready","session_id":"sess-closed-before-audio"}"#),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [
+            closedBeforeAudioScript,
+            doubaoHappyPathScript(inlineTag: nil),
+        ])
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        let chunks = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        #expect(chunks.count == 3)
+        #expect(transport.connectCount == 2)
+        #expect(transport.connection(at: 0)?.closeCount == 1)
+        #expect(transport.connection(at: 1)?.closeCount == 0)
+    }
+
+    @Test func doubaoHTTPRejectedHandshakeDoesNotRetry() async throws {
+        for statusCode in [401, 403, 429] {
+            let transport = RejectingWebSocketTransport(error: .httpRejected(statusCode: statusCode, message: "rejected"))
+            let provider = try makeDoubaoProvider(transport: transport)
+
+            var caught: TTSError?
+            do {
+                _ = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+            } catch let error as TTSError {
+                caught = error
+            }
+
+            #expect(caught != nil)
+            #expect(transport.connectCount == 1)
+        }
+    }
+
+    @Test func doubaoMalformedServerFrameDoesNotRetry() async throws {
+        let malformedScript: [WebSocketMessage] = [
+            .text(#"{"event":"ready","session_id":"sess-malformed"}"#),
+            .text("not json"),
+        ]
+        let transport = ScriptedWebSocketTransport(scripts: [
+            malformedScript,
+            doubaoHappyPathScript(inlineTag: nil),
+        ])
+        let provider = try makeDoubaoProvider(transport: transport)
+
+        var caught: TTSError?
+        do {
+            _ = try await collectChunks(provider.synthesize("你好呀", emotion: .neutral))
+        } catch let error as TTSError {
+            caught = error
+        }
+
+        guard case .synthesisFailed(let message) = caught else {
+            Issue.record("Expected malformed-frame synthesisFailed, got \(String(describing: caught))")
+            return
+        }
+        #expect(message.contains("malformed server frame"))
+        #expect(transport.connectCount == 1)
+        #expect(transport.connection(at: 0)?.closeCount == 1)
     }
 
     @Test func doubaoCancelledWorkerCleanupCannotDisarmNextJobResponseWatchdog() async throws {
@@ -1756,10 +2937,13 @@ struct RealtimeDecodingTests {
         #expect(recoveredInit["event"] as? String == "init")
     }
 
-    @Test func doubaoConnectionFailureResetsSessionAndProviderReconnects() async throws {
-        // The first connection closes after ready but before the batch's FLUSHED final.
+    @Test func doubaoConnectionFailureAfterAudioDoesNotRetryAndProviderReconnects() async throws {
+        // The first connection yields audio and then closes before the batch's FLUSHED final.
+        // Retrying at that point could repeat user-audible speech, so only the next job may reconnect.
+        let pcmBytes = Data([1, 0, 2, 0])
         let truncatedScript: [WebSocketMessage] = [
             .text(#"{"event":"ready","session_id":"sess-truncated"}"#),
+            .text("{\"event\":\"audio\",\"audio\":\"\(pcmBytes.base64EncodedString())\"}"),
         ]
         let transport = ScriptedWebSocketTransport(scripts: [
             truncatedScript,
@@ -1779,6 +2963,7 @@ struct RealtimeDecodingTests {
         }
         #expect(message.contains("WebSocket closed"))
         #expect(!message.contains(Self.ttsTestSecret))
+        #expect(transport.connectCount == 1)
 
         let recoveredChunks = try await collectChunks(provider.synthesize("你好呀", emotion: .happy))
         #expect(recoveredChunks.count == 3)

@@ -19,7 +19,7 @@ Assets/avatar/reference/
 # macOS
 .DS_Store
 
-debug/
+/debug/
 
 # Personal voice samples for M2a tone verification (never commit)
 Assets/voice-samples/

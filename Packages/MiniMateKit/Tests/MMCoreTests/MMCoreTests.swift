@@ -117,4 +117,19 @@ struct MMCoreContractTests {
                 != .gateStateChanged(.closed(threshold: .raised))
         )
     }
+
+    @Test("GazeGateDecision 枚举顺序与 Codable 精确往返")
+    func gazeGateDecisionRoundTrip() throws {
+        #expect(GazeGateDecision.allCases == [.normal, .raised, .paused])
+        #expect(GazeGateDecision.normal.rawValue == "normal")
+        #expect(GazeGateDecision.raised.rawValue == "raised")
+        #expect(GazeGateDecision.paused.rawValue == "paused")
+
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        for decision in GazeGateDecision.allCases {
+            let data = try encoder.encode(decision)
+            #expect(try decoder.decode(GazeGateDecision.self, from: data) == decision)
+        }
+    }
 }

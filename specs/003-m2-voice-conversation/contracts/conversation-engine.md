@@ -62,11 +62,12 @@ userSpeechEnded
 
 | 编号 | 约定 |
 |---|---|
-| E-1 | `userSpeechEnded` 在本地检测到停止发声或服务端端点事件到达时发出，取先到者；同一轮只发一次 |
+| E-1 | `userSpeechEnded` 以本地人声闸门关闭为准发出；同一轮只发一次。服务端 `speechEnded` 若存在只作兼容/诊断事件，当前 Manual 配置不得依赖它触发回答 |
 | E-2 | 打断时：先发 `userSpeechStarted`（新一轮），再发旧一轮的 `assistantSpeechEnded`；旧一轮之后不再有任何事件 |
 | E-3 | `assistantEmotion` 与对应句子的第一个音频缓冲开始播放的时间差 < 50 ms |
 | E-4 | `gateStateChanged`、`connectionStateChanged` 可在任意时刻出现，不属于轮次 |
 | E-5 | 事件中不包含 API Key 或厂商原始错误中的鉴权信息 |
+| E-6 | Manual 模式下，本地闸门关闭且存在 active turn / connected session 时，引擎 MUST 调用 `RealtimeTextSession.finishUserTurn()`；paused/muted/reconnecting/disconnected 或无 active turn 时 MUST NOT 产生 commit |
 
 ## 指令事件（005 增补）
 

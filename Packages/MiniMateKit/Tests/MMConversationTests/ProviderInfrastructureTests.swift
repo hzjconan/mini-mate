@@ -11,6 +11,29 @@ import Testing
 struct ProviderInfrastructureTests {
     // MARK: - Helpers
 
+    private final class CompletionBox: @unchecked Sendable {
+        private let state = OSAllocatedUnfairLock(initialState: false)
+
+        var isComplete: Bool {
+            state.withLock { $0 }
+        }
+
+        func markComplete() {
+            state.withLock { $0 = true }
+        }
+    }
+
+    private func spinUntil(
+        maxIterations: Int = 20_000,
+        _ condition: @Sendable () -> Bool
+    ) async -> Bool {
+        for _ in 0..<maxIterations {
+            if condition() { return true }
+            await Task.yield()
+        }
+        return condition()
+    }
+
     private struct SecretRequiringRealtimeDriver: RealtimeSessionDriver {
         let descriptor = ProviderDriverDescriptor(
             id: "custom-secret-realtime",
@@ -171,15 +194,20 @@ struct ProviderInfrastructureTests {
             return events
         }
 
-        // Send loud speech then silence to trigger VAD.
+        // Send loud speech plus trailing padding, then explicitly finish the Manual turn.
         let speechSamples = [Int16](repeating: 12_000, count: 1600)
         let silenceSamples = [Int16](repeating: 0, count: 1600)
         try await session.send(AudioChunk(samples: speechSamples, sampleRate: 16_000))
         try await session.send(AudioChunk(samples: silenceSamples, sampleRate: 16_000))
         try await session.send(AudioChunk(samples: silenceSamples, sampleRate: 16_000))
+        try await session.finishUserTurn()
 
         let events = try await collector.value
-        #expect(events.first == .speechStarted)
+        #expect(events.first.map { event in
+            if case .userTranscript(_, true) = event { return true }
+            return false
+        } == true)
+        #expect(!events.contains(.speechStarted))
         #expect(events.contains(.speechEnded))
         #expect(events.contains(where: { if case .userTranscript(_, true) = $0 { return true }; return false }))
         #expect(events.last == .responseDone)
@@ -209,6 +237,59 @@ struct ProviderInfrastructureTests {
         await #expect(throws: RealtimeError.notConnected) {
             try await session.send(AudioChunk(samples: [100, 200], sampleRate: 16_000))
         }
+    }
+
+    @Test func loopbackManualModeNeverAutoAnswersOnSilenceAndCancelDoesNotClearInput() async throws {
+        let session = FakeRealtimeTextSession(transport: LoopbackMockWebSocketTransport(silenceTriggerMs: 200))
+        try await session.connect(instructions: "manual loopback semantics")
+
+        let completion = CompletionBox()
+        let collector = Task<[RealtimeOutput], Error> {
+            var events: [RealtimeOutput] = []
+            for try await event in session.output {
+                events.append(event)
+                if event == .responseDone {
+                    break
+                }
+            }
+            completion.markComplete()
+            return events
+        }
+        defer { collector.cancel() }
+
+        // Enough trailing silence to have triggered the old VAD-style mock many times over.
+        // In Manual semantics those frames only enter the input buffer and must not produce
+        // either a final transcript or an assistant response by themselves.
+        try await session.send(AudioChunk(samples: [Int16](repeating: 12_000, count: 1_600), sampleRate: 16_000))
+        for _ in 0..<5 {
+            try await session.send(AudioChunk(samples: [Int16](repeating: 0, count: 1_600), sampleRate: 16_000))
+        }
+        let autoCompleted = await spinUntil(maxIterations: 200) { completion.isComplete }
+        #expect(!autoCompleted)
+
+        // response.cancel is generation control, not input-buffer control. The buffered audio
+        // must still be commitable by the explicit Manual finish call.
+        await session.cancelResponse()
+        try await session.finishUserTurn()
+
+        let finished = await spinUntil { completion.isComplete }
+        #expect(finished)
+        guard finished else {
+            await session.close()
+            return
+        }
+        let events = try await collector.value
+        #expect(events.filter { $0 == .responseDone }.count == 1)
+        #expect(events.filter {
+            if case .userTranscript(_, let isFinal) = $0 { return isFinal }
+            return false
+        }.count == 1)
+        #expect(events.contains(.speechEnded))
+        #expect(events.last == .responseDone)
+        #expect(session.finishUserTurnCount == 1)
+        #expect(session.finishUserTurnFrameTypes == ["input_audio_buffer.commit", "response.create"])
+
+        await session.close()
     }
 
     @Test func fakeRealtimeTextSessionPropagatesUnexpectedDisconnectAndFinishesOnDeinit() async throws {
@@ -295,6 +376,7 @@ struct ProviderInfrastructureTests {
         }
         try await loopbackSession.send(AudioChunk(samples: [Int16](repeating: 4_000, count: 1600), sampleRate: 16_000))
         try await loopbackSession.send(AudioChunk(samples: [Int16](repeating: 0, count: 3200), sampleRate: 16_000))
+        try await loopbackSession.finishUserTurn()
         try await doneTask.value
         await loopbackSession.close()
 
@@ -447,6 +529,19 @@ struct ProviderInfrastructureTests {
         #expect(!recordedText.contains("audio.chunk"))
         let parsedRecords = try RecordingWebSocketTransport.decodeJSONLines(recordedData)
         #expect(!parsedRecords.isEmpty)
+        let outboundTypes = parsedRecords.compactMap { record -> String? in
+            guard record.direction == .outbound,
+                  record.kind == .text,
+                  let text = record.text,
+                  let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        #expect(outboundTypes.filter { $0 == "input_audio_buffer.commit" }.count == 1)
+        #expect(outboundTypes.filter { $0 == "response.create" }.count == 1)
+        let commitIndex = try #require(outboundTypes.firstIndex(of: "input_audio_buffer.commit"))
+        let responseCreateIndex = try #require(outboundTypes.firstIndex(of: "response.create"))
+        #expect(commitIndex < responseCreateIndex)
 
         // 6. Unknown driver, missing input, and invalid --endpoint exit with code 2.
         let badDriver = await runner.run(arguments: [

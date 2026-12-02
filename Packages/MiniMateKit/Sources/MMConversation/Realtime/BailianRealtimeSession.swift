@@ -92,16 +92,14 @@ public enum BailianRealtimeProtocol {
     }
 
     /// Exact text frame used to configure a qwen3.8 realtime session for text-only output,
-    /// 16 kHz s16le mono input, server VAD, and input transcription.
+    /// 16 kHz s16le mono input, Manual turn detection (`turn_detection: null`), and input transcription.
     public static func makeSessionUpdateFrame(instructions: String) -> String {
         let object: [String: Any] = [
             "type": "session.update",
             "session": [
                 "modalities": ["text"],
                 "instructions": instructions,
-                "turn_detection": [
-                    "type": "server_vad",
-                ],
+                "turn_detection": NSNull(),
                 "input_audio_transcription": [
                     "model": "qwen3-asr-flash-realtime",
                 ],
@@ -131,6 +129,14 @@ public enum BailianRealtimeProtocol {
             "type": "input_audio_buffer.append",
             "audio": base64Audio,
         ])
+    }
+
+    public static func makeInputAudioBufferCommitFrame() -> String {
+        #"{"type":"input_audio_buffer.commit"}"#
+    }
+
+    public static func makeResponseCreateFrame() -> String {
+        #"{"type":"response.create"}"#
     }
 
     public static func makeResponseCancelFrame() -> String {
@@ -193,8 +199,14 @@ public enum BailianRealtimeProtocol {
              "conversation.item.input_audio_transcription.text":
             let confirmed = object["text"] as? String ?? ""
             let stash = object["stash"] as? String ?? ""
-            let delta = object["delta"] as? String
-            let transcript = delta ?? (confirmed + stash)
+            let transcript: String
+            if object.keys.contains("text") || object.keys.contains("stash") {
+                // Qwen-Omni partial transcription is the cumulative snapshot `text + stash`;
+                // `delta` may coexist but must not replace that snapshot prefix.
+                transcript = confirmed + stash
+            } else {
+                transcript = object["delta"] as? String ?? ""
+            }
             return (.userTranscript(transcript, isFinal: false), false, nil)
 
         case "conversation.item.input_audio_transcription.completed":
@@ -329,7 +341,7 @@ public struct BailianRealtimeDriver: RealtimeSessionDriver {
             id: BailianRealtimeDriver.driverID,
             role: .realtimeBrain,
             displayName: "阿里百炼 Qwen Realtime",
-            summary: "连接用户配置的百炼 realtime 服务基址，使用服务端 VAD 与输入转写，仅输出文字。",
+            summary: "连接用户配置的百炼 realtime 服务基址，使用 Manual 轮次提交与输入转写，仅输出文字。",
             requiresPrimarySecret: true,
             supportsSecondarySecret: false,
             isBuiltInMock: false
@@ -358,9 +370,55 @@ public struct BailianRealtimeDriver: RealtimeSessionDriver {
     }
 }
 
+/// FIFO serializer for post-connect outbound WebSocket frames.
+///
+/// Actor isolation alone is reentrant across `await`, so an explicit busy/continuation
+/// queue is required here. This establishes a wire-order linearization point for input
+/// appends versus clear/commit control frames even when their public callers race.
+private actor OutboundFrameSerializer {
+    private var isBusy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func enqueue(_ operation: @Sendable () async throws -> Void) async throws {
+        await acquire()
+        do {
+            try Task.checkCancellation()
+            try await operation()
+            release()
+        } catch {
+            release()
+            throw error
+        }
+    }
+
+    private func acquire() async {
+        if !isBusy {
+            isBusy = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    private func release() {
+        if !waiters.isEmpty {
+            // Keep isBusy true while ownership passes directly to the next FIFO waiter.
+            waiters.removeFirst().resume()
+        } else {
+            isBusy = false
+        }
+    }
+}
+
 /// Live Bailian realtime session. All network I/O goes through the injected WebSocket transport.
 public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionAuditable, @unchecked Sendable {
     private struct State {
+        struct PendingResponseCreate {
+            let id: UInt64
+            var shouldCancel: Bool
+        }
+
         var connected = false
         var connecting = false
         var closed = false
@@ -368,6 +426,14 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         var connection: (any WebSocketConnection)?
         var receiveTask: Task<Void, Never>?
         var unexpectedAudioCount = 0
+        var hasUncommittedAudio = false
+        /// Incremented whenever uncommitted input is discarded. Append/completion work tagged
+        /// with an older epoch must neither reach the wire again nor revive `hasUncommittedAudio`.
+        var inputEpoch = 0
+        var nextResponseCreateID: UInt64 = 0
+        var pendingResponseCreates: [PendingResponseCreate] = []
+        var hasActiveResponse = false
+        var suppressedCancelledResponses = 0
     }
 
     private let endpoint: URL
@@ -375,6 +441,7 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     private let transport: any WebSocketTransport
     private let pcmConverter: PCMConverter
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let outboundSerializer = OutboundFrameSerializer()
     private let outputStream: AsyncThrowingStream<RealtimeOutput, Error>
     private let outputContinuation: AsyncThrowingStream<RealtimeOutput, Error>.Continuation
 
@@ -400,6 +467,11 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
             s.connecting = false
             s.closed = true
             s.connectEpoch += 1
+            s.inputEpoch &+= 1
+            s.hasUncommittedAudio = false
+            s.pendingResponseCreates.removeAll()
+            s.hasActiveResponse = false
+            s.suppressedCancelledResponses = 0
             let connection = s.connection
             let task = s.receiveTask
             s.connection = nil
@@ -420,6 +492,14 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
 
     public var unexpectedAudioEventCount: Int {
         state.withLock { $0.unexpectedAudioCount }
+    }
+
+    var hasActiveResponse: Bool {
+        state.withLock { $0.hasActiveResponse }
+    }
+
+    var suppressedCancelledResponseCount: Int {
+        state.withLock { $0.suppressedCancelledResponses }
     }
 
     public func connect(instructions: String) async throws {
@@ -471,10 +551,12 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
             let stateLock = state
             let continuation = outputContinuation
             let secrets = redactionSecrets
+            let serializer = outboundSerializer
             let receiveTask = Task { [connection] in
                 await Self.receiveLoop(
                     connection: connection,
                     state: stateLock,
+                    outboundSerializer: serializer,
                     outputContinuation: continuation,
                     secrets: secrets
                 )
@@ -518,49 +600,154 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     }
 
     public func send(_ audio: AudioChunk) async throws {
-        let connection = try state.withLock { s -> (any WebSocketConnection)? in
+        let (connection, inputEpoch) = try connectedConnectionAndInputEpoch()
+        let converted = try pcmConverter.convert(audio)
+        guard !converted.samples.isEmpty else { return }
+        try await appendAs100MillisecondFrames(converted, connection: connection, inputEpoch: inputEpoch)
+    }
+
+    public func finishUserTurn() async throws {
+        let (connection, inputEpoch) = try connectedConnectionAndInputEpoch()
+
+        // Manual turns end at the local gate boundary. Drain the streaming resampler's FIR
+        // tail before committing so the final phoneme is not left inside AVAudioConverter.
+        if let tail = try pcmConverter.flush(), !tail.samples.isEmpty {
+            try await appendAs100MillisecondFrames(tail, connection: connection, inputEpoch: inputEpoch)
+        }
+
+        do {
+            // Keep commit and response.create in one serialized wire unit. The uncommitted-audio
+            // check must happen inside that FIFO unit: an append serialized ahead of finish is then
+            // guaranteed either to have completed/marked the epoch or to have been discarded. If
+            // clear/close won the discard race before this unit starts, the stale input epoch makes
+            // finish a no-op; once the unit starts it is linearized before later control frames.
+            try await outboundSerializer.enqueue { [state] in
+                guard self.isInputEpochCurrent(inputEpoch) else { return }
+                let shouldCommit = state.withLock { $0.hasUncommittedAudio }
+                guard shouldCommit else { return }
+                try await connection.send(.text(BailianRealtimeProtocol.makeInputAudioBufferCommitFrame()))
+                // Once commit is accepted by the transport, the server owns the buffered audio;
+                // even a later response.create failure must not cause a duplicate commit retry.
+                let createID = state.withLock { s -> UInt64? in
+                    s.hasUncommittedAudio = false
+                    guard s.connected, !s.closed else { return nil }
+                    s.nextResponseCreateID &+= 1
+                    let id = s.nextResponseCreateID
+                    s.pendingResponseCreates.append(State.PendingResponseCreate(id: id, shouldCancel: false))
+                    return id
+                }
+                guard let createID else { return }
+                do {
+                    try await connection.send(.text(BailianRealtimeProtocol.makeResponseCreateFrame()))
+                } catch {
+                    state.withLock { s in
+                        s.pendingResponseCreates.removeAll { $0.id == createID }
+                    }
+                    throw error
+                }
+            }
+        } catch {
+            if error is CancellationError { throw error }
+            throw mapTransportError(error)
+        }
+    }
+
+    public func cancelResponse() async {
+        let hasConnection = state.withLock { s in
+            s.connected && !s.closed && s.connection != nil
+        }
+        guard hasConnection else { return }
+        try? await outboundSerializer.enqueue { [state] in
+            let connection = state.withLock { s -> (any WebSocketConnection)? in
+                guard s.connected, !s.closed, let connection = s.connection else {
+                    return nil
+                }
+                for index in s.pendingResponseCreates.indices {
+                    s.pendingResponseCreates[index].shouldCancel = true
+                }
+                if s.hasActiveResponse {
+                    s.hasActiveResponse = false
+                    s.suppressedCancelledResponses += 1
+                    return connection
+                }
+                return nil
+            }
+            guard let connection else { return }
+            try await connection.send(.text(BailianRealtimeProtocol.makeResponseCancelFrame()))
+        }
+    }
+
+    public func clearInputBuffer() async {
+        // Discard initiation is an epoch boundary even though the clear frame itself is queued
+        // behind any append already on the wire. Late completions from that old epoch can no
+        // longer revive the uncommitted-audio bit, and their remaining frames are suppressed.
+        state.withLock { s in
+            s.inputEpoch &+= 1
+            s.hasUncommittedAudio = false
+        }
+        pcmConverter.reset()
+        let connection = state.withLock { s -> (any WebSocketConnection)? in
+            s.connected && !s.closed ? s.connection : nil
+        }
+        guard let connection else { return }
+        try? await outboundSerializer.enqueue {
+            try await connection.send(.text(BailianRealtimeProtocol.makeInputAudioBufferClearFrame()))
+        }
+    }
+
+    private func connectedConnectionAndInputEpoch() throws -> (connection: any WebSocketConnection, inputEpoch: Int) {
+        let pair = try state.withLock { s -> (any WebSocketConnection, Int)? in
             guard s.connected, !s.closed else {
                 throw RealtimeError.notConnected
             }
-            return s.connection
+            guard let connection = s.connection else { return nil }
+            return (connection, s.inputEpoch)
         }
-        guard let connection else {
+        guard let pair else {
             throw RealtimeError.notConnected
         }
+        return pair
+    }
 
-        let converted = try pcmConverter.convert(audio)
-        guard !converted.samples.isEmpty else { return }
+    private func isInputEpochCurrent(_ inputEpoch: Int) -> Bool {
+        state.withLock { s in
+            s.connected && !s.closed && s.inputEpoch == inputEpoch
+        }
+    }
 
-        // Qwen realtime recommends 100 ms packets. Preserve streaming converter state,
-        // then split only the already-converted output into at most 1600 16 kHz samples.
+    private func appendAs100MillisecondFrames(
+        _ converted: AudioChunk,
+        connection: any WebSocketConnection,
+        inputEpoch: Int
+    ) async throws {
+        // Qwen realtime recommends 100 ms packets. Split only already-converted 16 kHz
+        // output into at most 1600 samples per append frame.
         var offset = 0
         while offset < converted.samples.count {
+            guard isInputEpochCurrent(inputEpoch) else { return }
             let end = min(converted.samples.count, offset + BailianRealtimeProtocol.samplesPer100Milliseconds)
             let slice = Array(converted.samples[offset..<end])
             let packet = AudioChunk(samples: slice, sampleRate: BailianRealtimeProtocol.inputSampleRate)
             let frame = BailianRealtimeProtocol.makeInputAudioAppendFrame(pcmData: packet.pcmData)
             do {
-                try await connection.send(.text(frame))
+                try await outboundSerializer.enqueue { [state] in
+                    guard self.isInputEpochCurrent(inputEpoch) else { return }
+                    try await connection.send(.text(frame))
+                    state.withLock { s in
+                        if s.connected, !s.closed, s.inputEpoch == inputEpoch {
+                            s.hasUncommittedAudio = true
+                        }
+                    }
+                }
             } catch {
+                if error is CancellationError { throw error }
                 throw mapTransportError(error)
             }
+            // A clear/close that raced the in-flight send invalidates the remainder of this
+            // converted input; the frame already on the wire is ordered before that clear.
+            guard isInputEpochCurrent(inputEpoch) else { return }
             offset = end
         }
-    }
-
-    public func cancelResponse() async {
-        let connection = state.withLock { s -> (any WebSocketConnection)? in
-            s.connected && !s.closed ? s.connection : nil
-        }
-        try? await connection?.send(.text(BailianRealtimeProtocol.makeResponseCancelFrame()))
-    }
-
-    public func clearInputBuffer() async {
-        pcmConverter.reset()
-        let connection = state.withLock { s -> (any WebSocketConnection)? in
-            s.connected && !s.closed ? s.connection : nil
-        }
-        try? await connection?.send(.text(BailianRealtimeProtocol.makeInputAudioBufferClearFrame()))
     }
 
     public func close() async {
@@ -569,6 +756,11 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
             s.connecting = false
             s.closed = true
             s.connectEpoch += 1
+            s.inputEpoch &+= 1
+            s.hasUncommittedAudio = false
+            s.pendingResponseCreates.removeAll()
+            s.hasActiveResponse = false
+            s.suppressedCancelledResponses = 0
             let connection = s.connection
             let task = s.receiveTask
             s.connection = nil
@@ -619,6 +811,7 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     private static func receiveLoop(
         connection: any WebSocketConnection,
         state: OSAllocatedUnfairLock<State>,
+        outboundSerializer: OutboundFrameSerializer,
         outputContinuation: AsyncThrowingStream<RealtimeOutput, Error>.Continuation,
         secrets: [String]
     ) async {
@@ -627,6 +820,37 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
                 let incoming = try await connection.receive()
                 switch incoming {
                 case .text(let text):
+                    let eventType = BailianRealtimeProtocol.eventType(inText: text)
+                    if eventType == "response.created" {
+                        let shouldSendDeferredCancel = state.withLock { s -> Bool in
+                            if !s.pendingResponseCreates.isEmpty {
+                                let pending = s.pendingResponseCreates.removeFirst()
+                                if pending.shouldCancel {
+                                    s.hasActiveResponse = false
+                                    guard s.connected && !s.closed else { return false }
+                                    s.suppressedCancelledResponses += 1
+                                    return true
+                                } else {
+                                    s.hasActiveResponse = true
+                                    s.suppressedCancelledResponses = 0
+                                    return false
+                                }
+                            } else {
+                                s.hasActiveResponse = true
+                                s.suppressedCancelledResponses = 0
+                                return false
+                            }
+                        }
+                        if shouldSendDeferredCancel {
+                            try? await outboundSerializer.enqueue { [state] in
+                                let isConnected = state.withLock { s in
+                                    s.connected && !s.closed
+                                }
+                                guard isConnected else { return }
+                                try await connection.send(.text(BailianRealtimeProtocol.makeResponseCancelFrame()))
+                            }
+                        }
+                    }
                     let decoded = BailianRealtimeProtocol.decodeInboundFrame(text, secrets: secrets)
                     recordDecodedFrame(decoded, state: state, outputContinuation: outputContinuation)
                 case .binary:
@@ -663,8 +887,53 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
                 .debug("Ignoring unsupported Bailian realtime event type: \(ignoredType, privacy: .public)")
         }
         if let output = decoded.output {
+            switch output {
+            case .error(.server(let code, let message)) where isBenignCancelRaceError(code: code, message: message):
+                state.withLock { s in
+                    if !s.hasActiveResponse && s.suppressedCancelledResponses > 0 {
+                        s.suppressedCancelledResponses -= 1
+                    }
+                }
+                Logger(subsystem: "com.minimate.MMConversation", category: "BailianRealtime")
+                    .debug("Ignoring benign Bailian response.cancel race error")
+                return
+
+            case .textDelta:
+                let shouldSuppress = state.withLock { s in
+                    s.suppressedCancelledResponses > 0 && !s.hasActiveResponse
+                }
+                if shouldSuppress {
+                    return
+                }
+
+            case .responseDone:
+                let shouldYield = state.withLock { s -> Bool in
+                    if s.hasActiveResponse {
+                        s.hasActiveResponse = false
+                        return true
+                    } else if s.suppressedCancelledResponses > 0 {
+                        s.suppressedCancelledResponses -= 1
+                        return false
+                    } else {
+                        return true
+                    }
+                }
+                if !shouldYield {
+                    return
+                }
+
+            default:
+                break
+            }
             outputContinuation.yield(output)
         }
+    }
+
+    private static func isBenignCancelRaceError(code: String, message: String) -> Bool {
+        guard code.lowercased() == "invalid_request_error" else { return false }
+        let lowerMessage = message.lowercased()
+        return lowerMessage.contains("cannot cancel response before response.created")
+            || lowerMessage.contains("no active response")
     }
 
     private func incrementUnexpectedAudioCount() {
@@ -687,6 +956,9 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     ) {
         let wasClosed = state.withLock { s -> Bool in
             s.connected = false
+            s.pendingResponseCreates.removeAll()
+            s.hasActiveResponse = false
+            s.suppressedCancelledResponses = 0
             return s.closed
         }
         if wasClosed || Task.isCancelled || isNormalClosure(error) {

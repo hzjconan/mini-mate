@@ -574,7 +574,9 @@ public struct ProbeRunner: Sendable {
 
         defer { collector.cancel() }
 
-        // Stream resampled audio in chunks followed by trailing silence so server VAD triggers reliably.
+        // Stream resampled audio in chunks. The optional trailing silence is kept only as
+        // input-tail compatibility padding; in Manual mode it is not the mechanism that
+        // triggers a response.
         let samplesPerChunk = max(1, (16_000 * chunkMs) / 1000)
         var offset = 0
         while offset < audio.samples.count {
@@ -599,6 +601,11 @@ public struct ProbeRunner: Sendable {
                 try await clock.sleep(for: .milliseconds(Int(delayMs.rounded())))
             }
         }
+
+        // Manual turn submission is required after all input audio (including any
+        // compatibility trailing padding) has been appended. Waiting here without an
+        // explicit commit + response.create would incorrectly rely on server-side VAD.
+        try await session.finishUserTurn()
 
         let timeoutTask = Task {
             try await clock.sleep(for: .seconds(timeoutSeconds))
