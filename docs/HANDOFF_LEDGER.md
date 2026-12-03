@@ -10,6 +10,7 @@
 - `[003-m2-phase3b]` Bailian realtime 握手阶段尚无内部超时（依赖外部取消/close）；connect 失败后 output stream 已 finish 但 session 未显式 closed；fixture prompt 略旧但不影响解码回放；doubao watchdog 竞态回归测试的 150ms 超时在极端 CI 调度下有低概率假阳性窗口。
 - `[003-m2-realtime-manual]` 非阻断遗留：ProbeRunner `finishUserTurn()` 尚未纳入 response timeout 总 deadline；pause/system interruption 早退时 reconnect diagnostics 可进一步规范化；public API 多帧 append 与并发 finish 的原子性可后续细化。
 - `[003-m2-tts-halfdead-retry]` 非阻断遗留：DEBUG TTS 网络探针仍是临时诊断功能，根因稳定后应移除 package runner、App 接线与面板入口；server-error 不重试测试可补显式 `connectCount == 1` 断言；超时测试仍沿用 50ms 真实睡眠低概率 CI 假阳性窗口；prewarm / idle reset / WebSocket ping 待真机频率数据决定。
+- `[003-m2-tests]` 非阻断观察：既有 `RealtimeTextEngineTests` 的 `B-4 / R2-1` spin 等待在 2026-12-03 高负载全量首轮出现 1 次疑似调度敏感假阳性超时，随后多次全量测试均通过；若后续复现或影响 CI，应另起任务根治。
 - `[006-avatar-glb-upgrade / issue-002]` `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚且上方自带浅褐色折痕（高清 62 MB 源无此瑕疵），已归档至 `docs/issues/002-glb-lite-right-eye-baking-artifact.md`，待后续择机基于高清源减面修复；`render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim。
 
 ## 2. 已实测的环境与第三方依赖陷阱
@@ -36,6 +37,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[003-m2-phase5-us3]` 完成 US3“听得出语气”验收（T039–T041）：声学优先/语气优先 instructions 继续单点维护在 `Persona.tagProtocolInstructions`；新增 `<user>` 跨 `textDelta` 分片时 `userEmotion` 先于首个 `assistantSpeechStarted` 的确定性集成测试；2026-12-03 真机三种“我没事”语气实测 `<user>` 为 happy/calm/sad，用户确认 Thinking 神情、回答内容与标签播放均通过，instructions 未调整；另根修既有 T043 注视测试与 fire-and-forget 注视写入的手动时钟竞态（仅新增 internal 测试入口并更新测试调用，不改生产行为/public API）；全量单测基线 **335/335（38 suites）**。
 - `[003-m2-phase6-us4]` 完成 US4 双轨打断与真机反馈打磨（T042–T046，并同步勾选已验收的 T038）：新增四桶最小剩余播放时长保护（默认 2.0 s 可调）、1a 注视插话（1.0 s 宽限 + 250 ms 声学 + 纯停口令拦截不发云端回复）与 1b 未注视端侧中文停口令（`SFSpeechRecognizer` 离线共享 AEC PCM + `StopPhraseAudioGain` 软限幅增益 + `PreRollBuffer.snapshot()` 补喂 + 18 词表 + 0.8 s 尾音抑制）；新增 `ConversationEvent.assistantSpeechInterrupted(BargeInReason)` 与 `MMEmotion` 内部 `pout` 嘟嘴覆盖层（默认 2.0 s，006 嘴部冲突键衰减）；`TagParser` 新增已知 4 标签缺冒号畸形容错（如 `<act>nod>`/`<act>leanBack>`）；全量单测基线 **334/334（38 suites）**。
 - `[003-m2-tts-halfdead-retry]` Doubao TTS 在同一 FIFO job 内支持“未产出任何音频前”的一次性安全重试；形象页语音状态胶囊移至底部居中并由调试面板开关控制（默认关闭、会话内生效）；独立评审与真机联调阶段根修了 `SpeechDetectorGate` 防 `SIGTRAP`、iOS `AVAudioEngineIO` 代际队列与并发锁、`RealtimeTextConversationEngine` Actor 重入/E-2 抢占顺序/PV-2 与 `.thinking/.speaking` 阶段守卫、`TagParser` 尖括号容错、调试面板模型原文与警告展示，以及 `BailianRealtimeSession` 取消响应 FIFO 线性化与已取消响应迟到帧屏蔽；验收收口全量单测基线 **304/304（37 suites）**。
 - `[003-m2-realtime-manual-turn]` 阿里百炼 realtime 从 `server_vad` 切换为 Manual 模式：本地闸门关闭后 flush PCM 尾音并显式 `input_audio_buffer.commit` + `response.create`；输入转写 partial 按 Qwen `text + stash` 累积快照，final 优先 `transcript`；interrupt/route/reconnect 边界补齐输入丢弃、clear/reset、FIFO/epoch 线性化与防孤儿 commit；`mm-probe` 与 Fake/Mock 同步接入 Manual。Round 4 独立复审阻断项清零，全量单测基线当时 **273/273**。
@@ -43,5 +45,3 @@
 - `[007-avatar-thinking-pose]` 完成小瓜 `thinking` 思考姿态升级：`ActionTag` 新增 `.thinking`；进入 `.thinking` 触发思考动作并叠加 `+9°` 头倾、强清嘴/颌/舌形态键保持静息 `ω` 嘴形；Route 1 骨架扩至 28 骨与 9 动作 `388` 帧（`5.54 MB`），21/21 硬门禁全过，零改动 `RealityKitAvatarRenderer`。
 - `[006-avatar-glb-upgrade]` 完成方案 1 形象精修与 SDD 归档：修正 `wave`；实现 2D 卡通嘴部挂件与 `omega_ribbon`/`open_mouth_disc`；移除纯色眼睑贴片改用原生上眼皮下拉 + 眼下肌上提 + 窄幅 `EyelidLash` 封边；37 项门禁全过（49,614 面 / 5.51 MB / `flipped={}` / `max_hem_arm_w=0.0000`）。
 - `[003-m2-phase3b]` M2a 主力云端组合验收：方案 B 跨厂商组合成立（阿里百炼 `qwen3.8-omni-flash-realtime` text-only realtime + 火山豆包 `doubao-seed-tts-3.0`）；`voiceID` 唯一事实源为 `ProviderProfile.voiceID`；最终 doubao mapping 为 gentle=`whispering`、surprised=`gasps`、shy=`[trembling] [stammering]`+`hesitantEllipses`、concerned=`tired`；真人样本两轮 V5/SC-002 3/3、V7 9/9，TTS 8/8 情绪 marks 17/17，TTFB p50 439.3ms。
-- `[003-m2-phase3a]` 厂商无关多供应商架构与插件化 `mm-probe` 底座：删除厂商硬编码；新增 `ProviderRole`、`ProviderProfile`、按 `profileID` 键控 Keychain v2、动态多配置设置页；泛化 `TTSEmotionMapping`；落地传输/脱敏/Gzip/Fake 会话、`ProviderRegistry` 与 `MMProbeCore`/`MMProbeCLI`。
-- `[003-m2-phase1-2]` M2 工程基座与纯逻辑底座：新增 `MMAudio`、`MMConversation`、`MMProbeCLI` 及测试 target；落地 `TagParser`、`SentenceSplitter`、`Persona`、`RealtimeTextSession`/`TTSProvider`/`FakeTTSProvider`/`PCMConverter`；App 补麦克风权限。

@@ -141,6 +141,9 @@ struct FoundationalTests {
         let full = persona.makeInstructions(extraInstructions: "用户偏好简短回答。")
         #expect(full.contains("小瓜"))
         #expect(full.contains("以声音语气为准"))
+        #expect(full.contains("必须优先依据音高、语速、停顿、音量和颤抖等声学表现"))
+        #expect(full.contains("开心或轻松地说\"我没事\"时不得只因为文字像否定就标 sad"))
+        #expect(full.contains("听不出明显负面情绪时标 calm"))
         #expect(full.contains("用户偏好简短回答。"))
 
         for u in UserEmotion.allCases {

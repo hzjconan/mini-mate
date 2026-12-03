@@ -102,9 +102,9 @@ description: "M2 语音对话的任务列表"
 
 **Independent Test**：quickstart 第四节。
 
-- [ ] T039 [US3] 确认 `persona.md` + 标签协议说明中包含"语气优先"规则（tag-protocol.md 第 5 条）
-- [ ] T040 [US3] 引擎在第一个 `assistantSpeechStarted` 之前发出 `userEmotion`（补充 T028 用例）
-- [ ] T041 [US3] 真机执行 quickstart 第四节；必要时调整 instructions 措辞，并在 `research.md` 记录
+- [x] T039 [US3] 确认 `persona.md` + 标签协议说明中包含"语气优先"规则（tag-protocol.md 第 5 条）
+- [x] T040 [US3] 引擎在第一个 `assistantSpeechStarted` 之前发出 `userEmotion`（补充 T028 用例）
+- [x] T041 [US3] 真机执行 quickstart 第四节；必要时调整 instructions 措辞，并在 `research.md` 记录
 
 ---
 

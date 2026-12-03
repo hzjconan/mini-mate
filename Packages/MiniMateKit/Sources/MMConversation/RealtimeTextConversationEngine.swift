@@ -171,6 +171,11 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.inputChunkCount()
     }
 
+    /// internal 测试可观测性：直接等待注视状态写入 actor，避免手动时钟测试与 fire-and-forget 命令产生调度竞态。
+    func setUserLookingAtScreenForTesting(_ isLooking: Bool?) async {
+        await actor.setUserLookingAtScreen(isLooking)
+    }
+
     /// internal 测试可观测性：返回当前仍存活的 `TurnRuntime.playbackTask` 数量，用于验证轮次取消零任务泄漏。
     func activePlaybackTaskCount() async -> Int {
         await actor.activePlaybackTaskCount()

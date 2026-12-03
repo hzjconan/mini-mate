@@ -855,6 +855,46 @@ struct RealtimeTextEngineTests {
         await engine.stop()
     }
 
+    @Test("T040：<user> 跨 textDelta 分片时 userEmotion 严格先于首个 assistantSpeechStarted")
+    func fragmentedUserEmotionPrecedesFirstAssistantSpeechStarted() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .milliseconds(200), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, chunkDurationMilliseconds: 200, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+
+        // <user:sad> 标签跨两个流式分片到达；无论分片边界如何，事件顺序契约都必须成立。
+        session.emit(.textDelta("<us"))
+        session.emit(.textDelta("er:sad><emo:gentle>我在呢，先陪陪你。"))
+        session.emit(.responseDone)
+
+        let speechStarted = await spinUntil {
+            recorder.events.contains(.assistantSpeechStarted)
+        }
+        #expect(speechStarted)
+
+        let events = recorder.events
+        #expect(recorder.count(of: .userEmotion(.sad)) == 1)
+        guard let userEmotionIndex = events.firstIndex(of: .userEmotion(.sad)),
+              let speechStartIndex = events.firstIndex(of: .assistantSpeechStarted)
+        else {
+            Issue.record("缺少必要事件：\(events)")
+            return
+        }
+        #expect(userEmotionIndex < speechStartIndex)
+
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.recentTurns.first?.userEmotion == .sad)
+        await engine.stop()
+    }
+
     @Test("D4：第 1 句播放未完成时仅当前句 + 预取 1 句，完成后才请求第 3 句")
     func prefetchAtMostOneSentenceAhead() async throws {
         let clock = EngineManualClock()
@@ -1846,7 +1886,7 @@ struct RealtimeTextEngineTests {
         defer { eventTask.cancel() }
 
         try await startStandardEngine(engine: engine)
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: rawAudioIO, recorder: recorder)
 
         session.emit(.textDelta("<emo:happy>这是一段很长很长很长的测试回复内容用于验证打断。"))
@@ -1924,7 +1964,7 @@ struct RealtimeTextEngineTests {
         defer { eventTask.cancel() }
 
         try await startStandardEngine(engine: engine)
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
 
         session.emit(.textDelta("<emo:gentle>第一句很长很长很长的话。第二句也很长很长。"))
@@ -1981,7 +2021,7 @@ struct RealtimeTextEngineTests {
             defer { eventTask.cancel() }
 
             try await startStandardEngine(engine: engine)
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             await driveUserSpeech(audioIO: audioIO, recorder: recorder)
 
             // 10 字 × 0.1 s = 1.0 s，并覆盖 AudioIO 剩余时长为 1.5 s (< 2.0 s)
@@ -2013,7 +2053,7 @@ struct RealtimeTextEngineTests {
             #expect(recorder.count(of: .userSpeechStarted) == 1)
 
             // 1b：未注视超过宽限也不启动端侧停口令识别
-            engine.setUserLookingAtScreen(false)
+            await engine.setUserLookingAtScreenForTesting(false)
             clock.advance(by: 1.2)
             let before1bCount = await engine.processedInputChunkCount()
             for index in 0..<10 {
@@ -2038,7 +2078,7 @@ struct RealtimeTextEngineTests {
             defer { eventTask.cancel() }
 
             try await startStandardEngine(engine: engine)
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             await driveUserSpeech(audioIO: audioIO, recorder: recorder)
 
             audioIO.setRemainingInterruptibleDurationOverride(0.5)
@@ -2087,7 +2127,7 @@ struct RealtimeTextEngineTests {
         let prepared = await spinUntil { stopRecognizer.prepareCount == 1 }
         #expect(prepared)
 
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: rawAudioIO, recorder: recorder)
 
         session.emit(.textDelta("<emo:gentle>这是一段很长很长很长用于验证端侧停口令的回答内容。"))
@@ -2098,7 +2138,7 @@ struct RealtimeTextEngineTests {
         #expect(speaking)
 
         // 移开视线并等待宽限期（1.0 s）过期
-        engine.setUserLookingAtScreen(false)
+        await engine.setUserLookingAtScreenForTesting(false)
         for _ in 0..<50 { await Task.yield() }
         clock.advance(by: 1.1)
         let gazeExpired = await spinUntilAsync {
@@ -2199,7 +2239,7 @@ struct RealtimeTextEngineTests {
             }
             #expect(statusReflected)
 
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             await driveUserSpeech(audioIO: audioIO, recorder: recorder)
             session.emit(.textDelta("<emo:gentle>这是一段很长很长的回答用于验证降级。"))
             session.emit(.responseDone)
@@ -2209,7 +2249,7 @@ struct RealtimeTextEngineTests {
             #expect(speaking)
 
             // 未注视超宽限期间喂强人声：不崩、不误触 1a
-            engine.setUserLookingAtScreen(false)
+            await engine.setUserLookingAtScreenForTesting(false)
             for _ in 0..<50 { await Task.yield() }
             clock.advance(by: 1.2)
             let gazeExpired = await spinUntilAsync {
@@ -2225,7 +2265,7 @@ struct RealtimeTextEngineTests {
             #expect(stopRecognizer.startListeningCount == 0)
 
             // 恢复注视后 1a 正常触发
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             for index in 0..<13 {
                 audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(9100 + index)))
             }
@@ -2409,7 +2449,7 @@ struct RealtimeTextEngineTests {
         try await startStandardEngine(engine: engine)
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         session.emit(.textDelta("<emo:gentle>这是一段很长很长用于验证端侧停口令自愈的长回复内容。"))
         session.emit(.responseDone)
@@ -2418,7 +2458,7 @@ struct RealtimeTextEngineTests {
         }
         #expect(speaking)
 
-        engine.setUserLookingAtScreen(false)
+        await engine.setUserLookingAtScreenForTesting(false)
         for _ in 0..<50 { await Task.yield() }
         clock.advance(by: 1.1)
         let gazeExpired = await spinUntilAsync {
@@ -2475,7 +2515,7 @@ struct RealtimeTextEngineTests {
             defer { eventTask.cancel() }
 
             try await startStandardEngine(engine: engine)
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             await driveUserSpeech(audioIO: audioIO, recorder: recorder)
             session.emit(.textDelta("<emo:gentle>这是一段很长很长用于测试挂起静音竞态的回答。"))
             session.emit(.responseDone)
@@ -2484,7 +2524,7 @@ struct RealtimeTextEngineTests {
             }
             #expect(speaking)
 
-            engine.setUserLookingAtScreen(false)
+            await engine.setUserLookingAtScreenForTesting(false)
             for _ in 0..<50 { await Task.yield() }
             clock.advance(by: 1.1)
             let gazeExpired = await spinUntilAsync {
@@ -2531,7 +2571,7 @@ struct RealtimeTextEngineTests {
             defer { eventTask.cancel() }
 
             try await startStandardEngine(engine: engine)
-            engine.setUserLookingAtScreen(true)
+            await engine.setUserLookingAtScreenForTesting(true)
             await driveUserSpeech(audioIO: audioIO, recorder: recorder)
             session.emit(.textDelta("<emo:gentle>这是一段很长很长用于测试挂起停机竞态的回答。"))
             session.emit(.responseDone)
@@ -2540,7 +2580,7 @@ struct RealtimeTextEngineTests {
             }
             #expect(speaking)
 
-            engine.setUserLookingAtScreen(false)
+            await engine.setUserLookingAtScreenForTesting(false)
             for _ in 0..<50 { await Task.yield() }
             clock.advance(by: 1.1)
             let gazeExpired = await spinUntilAsync {
@@ -2590,7 +2630,7 @@ struct RealtimeTextEngineTests {
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
         // 第一轮正常对话并进入长回复播报
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         #expect(session.finishUserTurnCount == 1)
         let initialUserSpeechEndedCount = recorder.count(of: .userSpeechEnded)
@@ -2681,7 +2721,7 @@ struct RealtimeTextEngineTests {
         try await startStandardEngine(engine: engine)
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         #expect(session.finishUserTurnCount == 1)
 
@@ -2754,7 +2794,7 @@ struct RealtimeTextEngineTests {
         try await startStandardEngine(engine: engine)
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         session.emit(.textDelta("<emo:gentle>这是一段很长很长用于验证 1b 启动补喂 preRoll 的回复内容。"))
         session.emit(.responseDone)
@@ -2773,7 +2813,7 @@ struct RealtimeTextEngineTests {
         #expect(stopRecognizer.appendedChunkCount == 0)
 
         // 移开视线超 1.0 s 宽限，下一帧（12_004）启动 1b 并把先前 preRoll + 当前帧按 FIFO 全部补喂
-        engine.setUserLookingAtScreen(false)
+        await engine.setUserLookingAtScreenForTesting(false)
         for _ in 0..<50 { await Task.yield() }
         clock.advance(by: 1.1)
         let gazeExpired = await spinUntilAsync {
@@ -2824,7 +2864,7 @@ struct RealtimeTextEngineTests {
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
         // 第 1 轮：未注视触发 1b 命中“安静”，令 recognizer.lastTranscript 残留为“安静”
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         #expect(session.finishUserTurnCount == 1)
         session.emit(.textDelta("<emo:gentle>这是一段很长很长用于触发第一轮 1b 停口令的回复内容。"))
@@ -2834,7 +2874,7 @@ struct RealtimeTextEngineTests {
         }
         #expect(speaking1)
 
-        engine.setUserLookingAtScreen(false)
+        await engine.setUserLookingAtScreenForTesting(false)
         for _ in 0..<50 { await Task.yield() }
         clock.advance(by: 1.1)
         _ = await spinUntilAsync { await engine.currentDiagnostics().isUserEffectivelyLooking == false }
@@ -2853,7 +2893,7 @@ struct RealtimeTextEngineTests {
         stopRecognizer.simulateUnavailable(reason: "模拟退避不可用")
 
         // 第 2 轮：注视期间正常对话进入长回复，随后触发 1a 声学打断（此时 postBargeIn1a 启动降级失败）
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         let turn2Submitted = await spinUntil {
             session.finishUserTurnCount == 2 && recorder.count(of: .userSpeechEnded) == 2
@@ -2911,7 +2951,7 @@ struct RealtimeTextEngineTests {
         try await startStandardEngine(engine: engine)
         _ = await spinUntil { stopRecognizer.prepareCount == 1 }
 
-        engine.setUserLookingAtScreen(true)
+        await engine.setUserLookingAtScreenForTesting(true)
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         #expect(session.finishUserTurnCount == 1)
         session.emit(.textDelta("<emo:gentle>这是一段足够长用于测试 1a 中途退回 idle 后继续说话不误杀的回复内容。"))
