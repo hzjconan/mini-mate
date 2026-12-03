@@ -11,6 +11,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
     public var voiceGateKind: VoiceGateKind
     public var voiceGateParams: VoiceGateParams
     public var playbackGain: Float
+    public var bargeInParams: BargeInParams
 
     public init(
         driverID: String = "",
@@ -19,7 +20,8 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         maxRecentTurns: Int = 20,
         voiceGateKind: VoiceGateKind = .energy,
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
-        playbackGain: Float = 0.85
+        playbackGain: Float = 0.85,
+        bargeInParams: BargeInParams = BargeInParams()
     ) {
         self.driverID = driverID
         self.reconnectDelays = reconnectDelays
@@ -28,6 +30,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         self.voiceGateKind = voiceGateKind
         self.voiceGateParams = voiceGateParams
         self.playbackGain = min(1.0, max(0.0, playbackGain))
+        self.bargeInParams = bargeInParams
     }
 }
 
@@ -100,6 +103,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         sessionFactory: @escaping @Sendable () throws -> any RealtimeTextSession,
         ttsProvider: any TTSProvider,
         voiceGateFactory: (@Sendable (VoiceGateKind, VoiceGateParams) -> any VoiceActivityGate)? = nil,
+        stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
         clock: any MMCore.Clock = SystemClock(),
         config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig()
     ) {
@@ -114,6 +118,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
             sessionFactory: sessionFactory,
             ttsProvider: ttsProvider,
             voiceGateFactory: voiceGateFactory,
+            stopPhraseRecognizer: stopPhraseRecognizer,
             clock: clock,
             config: config,
             emitEvent: { event in
@@ -131,6 +136,10 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
 
     public func setGazeDecision(_ decision: GazeGateDecision) {
         Task { await actor.setGazeDecision(decision) }
+    }
+
+    public func setUserLookingAtScreen(_ isLooking: Bool?) {
+        Task { await actor.setUserLookingAtScreen(isLooking) }
     }
 
     public func setMuted(_ muted: Bool) {
@@ -162,6 +171,11 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.inputChunkCount()
     }
 
+    /// internal 测试可观测性：返回当前仍存活的 `TurnRuntime.playbackTask` 数量，用于验证轮次取消零任务泄漏。
+    func activePlaybackTaskCount() async -> Int {
+        await actor.activePlaybackTaskCount()
+    }
+
     public func recordThinkingShown(at timestamp: TimeInterval) async {
         await actor.recordThinkingShown(at: timestamp)
     }
@@ -172,6 +186,10 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
 
     public func updateVoiceGateParams(_ params: VoiceGateParams) async {
         await actor.updateVoiceGateParams(params)
+    }
+
+    public func updateBargeInParams(_ params: BargeInParams) async {
+        await actor.updateBargeInParams(params)
     }
 
     public func updatePlaybackGain(_ gain: Float) async {
@@ -188,12 +206,34 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
 }
 
 private actor EngineActor {
+    enum UnstartedSentenceDuration: Sendable {
+        case textChars(Int)
+        case exactAudio(TimeInterval)
+    }
+
+    enum ActiveSentenceRemaining: Sendable {
+        case exact(TimeInterval)
+        case streaming(estimatedTotal: TimeInterval, enqueuedSoFar: TimeInterval)
+
+        var remainingDuration: TimeInterval {
+            switch self {
+            case .exact(let remaining):
+                return max(0, remaining)
+            case .streaming(let estimatedTotal, let enqueuedSoFar):
+                return max(0, estimatedTotal - enqueuedSoFar)
+            }
+        }
+    }
+
     struct TurnRuntime {
         var parser = TagParser()
         var splitter: SentenceSplitter
         var queue: SentenceQueue
         var playbackTask: Task<Void, Never>?
         var hasPlayedAudio = false
+        var isResponseDone = false
+        var unstartedSentenceEstimates: [Int: UnstartedSentenceDuration] = [:]
+        var activeSentenceRemaining: ActiveSentenceRemaining?
         var trailingActions: [ActionTag] = []
         var lastEmittedSentenceIndex: Int?
         var metricsRecorded = false
@@ -208,6 +248,7 @@ private actor EngineActor {
     private let sessionFactory: @Sendable () throws -> any RealtimeTextSession
     private let ttsProvider: any TTSProvider
     private let voiceGateFactory: @Sendable (VoiceGateKind, VoiceGateParams) -> any VoiceActivityGate
+    private let stopPhraseRecognizer: (any StopPhraseRecognizer)?
     private let clock: any MMCore.Clock
     private var config: RealtimeTextConversationEngineConfig
     private let emitEvent: @Sendable (ConversationEvent) -> Void
@@ -221,6 +262,8 @@ private actor EngineActor {
     private var outputTask: Task<Void, Never>?
     private var sessionEventsTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
+    private var stopPhraseMatchTask: Task<Void, Never>?
+    private var stopPhrasePrepareTask: Task<Void, Never>?
 
     private var isStarted = false
     private var isStopping = false
@@ -248,11 +291,34 @@ private actor EngineActor {
     private var lastErrorMessage: String?
     private var latencyRecorder = LatencyRecorder()
 
+    private enum StopPhraseWindowMode: Equatable {
+        case inactive
+        case playback1b(turnID: UUID)
+        case postBargeIn1a(turnID: UUID)
+    }
+
+    // 003 US4 打断与端侧停口令状态
+    private var gazeTracker = BargeInGazeTracker(fallbackWhenUnavailable: true)
+    private var bargeInDetector: BargeInDetector
+    private var bargeInPreRoll: PreRollBuffer
+    private var isStopPhraseListening = false
+    private var isStopPhraseWindowStarting = false
+    private var stopPhraseWindowMode: StopPhraseWindowMode = .inactive
+    private var bargeIn1aListeningTurnID: UUID?
+    private var stopPhraseWindowGeneration: UInt64 = 0
+    private var cachedStopPhraseStatus: StopPhraseRecognizerStatus = .idle
+    private var lastStopPhraseTranscript: String?
+    private var lastMatchedStopPhrase: String?
+    private var latestEstimatedRemainingPlaybackDuration: TimeInterval?
+    private var latestIsResponseTextStreaming = false
+    private var suppressVoiceGateUntil: TimeInterval?
+
     init(
         audioIO: any AudioIO,
         sessionFactory: @escaping @Sendable () throws -> any RealtimeTextSession,
         ttsProvider: any TTSProvider,
         voiceGateFactory: (@Sendable (VoiceGateKind, VoiceGateParams) -> any VoiceActivityGate)?,
+        stopPhraseRecognizer: (any StopPhraseRecognizer)?,
         clock: any MMCore.Clock,
         config: RealtimeTextConversationEngineConfig,
         emitEvent: @escaping @Sendable (ConversationEvent) -> Void,
@@ -269,11 +335,14 @@ private actor EngineActor {
                 return SpeechDetectorGate(params: params)
             }
         }
+        self.stopPhraseRecognizer = stopPhraseRecognizer
         self.clock = clock
         self.config = config
         self.emitEvent = emitEvent
         self.emitDiagnostics = emitDiagnostics
         self.voiceGate = self.voiceGateFactory(config.voiceGateKind, config.voiceGateParams)
+        self.bargeInDetector = BargeInDetector(consecutiveSpeechDuration: config.bargeInParams.consecutiveSpeechDuration)
+        self.bargeInPreRoll = PreRollBuffer(maxDuration: config.voiceGateParams.preRollDuration)
     }
 
     // MARK: - Lifecycle
@@ -308,6 +377,7 @@ private actor EngineActor {
                 if isStarted, !isStopping {
                     startInputLoop()
                     startSessionEventsLoop()
+                    startStopPhraseSupport()
                 }
                 emitCurrentDiagnostics()
                 return
@@ -322,6 +392,7 @@ private actor EngineActor {
                     updateGateState(resolvedClosedGateState())
                     startInputLoop()
                     startSessionEventsLoop()
+                    startStopPhraseSupport()
                     emitCurrentDiagnostics()
                 }
                 return
@@ -334,6 +405,7 @@ private actor EngineActor {
             startOutputLoop(session: connectedSession, generation: sessionGeneration)
             startInputLoop()
             startSessionEventsLoop()
+            startStopPhraseSupport()
             emitCurrentDiagnostics()
         } catch {
             isStarted = false
@@ -358,6 +430,16 @@ private actor EngineActor {
         sessionEventsTask?.cancel()
         outputTask?.cancel()
         reconnectTask?.cancel()
+        stopPhraseMatchTask?.cancel()
+        stopPhraseMatchTask = nil
+        stopPhrasePrepareTask?.cancel()
+        stopPhrasePrepareTask = nil
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        suppressVoiceGateUntil = nil
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
+        await stopStopPhraseWindow()
 
         let active = turnCoordinator.cancelActiveTurn()
         // stop 必须与 interrupt 一样先截断播放/合成，再等待播放协程退出；
@@ -398,6 +480,9 @@ private actor EngineActor {
         gazeDecision = decision
         if decision == .paused {
             voiceGate.reset()
+            bargeInDetector.reset()
+            bargeInPreRoll.clear()
+            await stopStopPhraseWindow()
             updateGateState(resolvedClosedGateState())
             await closeSessionForPausedOrMuted()
         } else {
@@ -411,11 +496,26 @@ private actor EngineActor {
         emitCurrentDiagnostics()
     }
 
+    func setUserLookingAtScreen(_ isLooking: Bool?) async {
+        let now = clock.now.timeIntervalSince1970
+        gazeTracker.update(isLooking: isLooking, at: now)
+        if playbackActive,
+           (isStopPhraseListening || isStopPhraseWindowStarting),
+           gazeTracker.isEffectivelyLooking(at: now, graceDuration: config.bargeInParams.gazeGraceDuration)
+        {
+            await stopStopPhraseWindow()
+        }
+        emitCurrentDiagnostics()
+    }
+
     func setMuted(_ muted: Bool) async {
         guard isMuted != muted else { return }
         isMuted = muted
         if muted {
             voiceGate.reset()
+            bargeInDetector.reset()
+            bargeInPreRoll.clear()
+            await stopStopPhraseWindow()
             updateGateState(resolvedClosedGateState())
             await closeSessionForPausedOrMuted()
         } else {
@@ -449,6 +549,12 @@ private actor EngineActor {
         processedInputChunkCount
     }
 
+    func activePlaybackTaskCount() -> Int {
+        runtimes.values.reduce(into: 0) { count, runtime in
+            if runtime.playbackTask != nil { count += 1 }
+        }
+    }
+
     func recordThinkingShown(at timestamp: TimeInterval) {
         let candidates = turnOrder.reversed().filter { turnID in
             guard let metrics = metricsByTurn[turnID] else { return false }
@@ -477,7 +583,11 @@ private actor EngineActor {
     }
 
     func updateVoiceGateParams(_ params: VoiceGateParams) async {
+        let oldPreRoll = config.voiceGateParams.preRollDuration
         config.voiceGateParams = params
+        if params.preRollDuration != oldPreRoll {
+            bargeInPreRoll = PreRollBuffer(maxDuration: params.preRollDuration)
+        }
         let kind = config.voiceGateKind
         if let detector = voiceGate as? SpeechDetectorGate {
             detector.params = params
@@ -489,6 +599,16 @@ private actor EngineActor {
             if gateState.isUploading {
                 updateGateState(resolvedClosedGateState())
             }
+        }
+        emitCurrentDiagnostics()
+    }
+
+    func updateBargeInParams(_ params: BargeInParams) async {
+        let oldPhrases = config.bargeInParams.stopPhrases
+        config.bargeInParams = params
+        bargeInDetector.consecutiveSpeechDuration = params.consecutiveSpeechDuration
+        if isStopPhraseListening, oldPhrases != params.stopPhrases {
+            await stopPhraseRecognizer?.startListening(stopPhrases: params.stopPhrases)
         }
         emitCurrentDiagnostics()
     }
@@ -559,6 +679,52 @@ private actor EngineActor {
             return
         }
 
+        // 1b 命中停口令后的尾音抑制窗口（默认 0.8 s），防半句命中后的尾音意外开启新轮云端对话
+        let now = clock.now.timeIntervalSince1970
+        if let until = suppressVoiceGateUntil {
+            if now < until {
+                voiceGate.reset()
+                bargeInDetector.reset()
+                bargeInPreRoll.clear()
+                if isStopPhraseListening || isStopPhraseWindowStarting {
+                    await stopStopPhraseWindow()
+                }
+                updateGateState(resolvedClosedGateState())
+                emitCurrentDiagnostics()
+                return
+            } else {
+                suppressVoiceGateUntil = nil
+            }
+        }
+
+        if playbackActive {
+            await processPlaybackInputChunk(chunk)
+            return
+        }
+
+        if bargeInDetector.accumulatedSpeechDuration > 0 || bargeInDetector.hasTriggeredForCurrentPlayback {
+            bargeInDetector.reset()
+        }
+        bargeInPreRoll.clear()
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
+
+        let active1aTurnID: UUID? = {
+            guard let turnID = bargeIn1aListeningTurnID,
+                  turnCoordinator.phase == .listening,
+                  turnCoordinator.activeTurnID == turnID
+            else { return nil }
+            return turnID
+        }()
+        if active1aTurnID == nil {
+            bargeIn1aListeningTurnID = nil
+            if isStopPhraseListening || isStopPhraseWindowStarting {
+                await stopStopPhraseWindow()
+            }
+        } else if case .playback1b = stopPhraseWindowMode {
+            await stopStopPhraseWindow()
+        }
+
         let threshold = currentThreshold()
         let decision = voiceGate.process(chunk, threshold: threshold)
         switch decision {
@@ -579,17 +745,613 @@ private actor EngineActor {
             for buffered in preRoll {
                 await sendIfAllowed(buffered)
             }
+            if let turnID = bargeIn1aListeningTurnID,
+               turnCoordinator.activeTurnID == turnID,
+               isStopPhraseListening,
+               stopPhraseWindowMode == .postBargeIn1a(turnID: turnID),
+               let recognizer = stopPhraseRecognizer
+            {
+                for buffered in preRoll {
+                    guard isStopPhraseListening, stopPhraseWindowMode == .postBargeIn1a(turnID: turnID) else { break }
+                    await recognizer.append(buffered)
+                }
+                lastStopPhraseTranscript = await recognizer.lastTranscript
+                let latestStatus = await recognizer.status
+                cachedStopPhraseStatus = latestStatus
+                isStopPhraseListening = (latestStatus == .listening)
+                if !isStopPhraseListening {
+                    stopPhraseWindowMode = .inactive
+                }
+            }
 
         case .forward:
             if gateState != .open(threshold: threshold) {
                 updateGateState(.open(threshold: threshold))
             }
             await sendIfAllowed(chunk)
+            if let turnID = bargeIn1aListeningTurnID,
+               turnCoordinator.activeTurnID == turnID
+            {
+                if isStopPhraseListening,
+                   stopPhraseWindowMode == .postBargeIn1a(turnID: turnID),
+                   let recognizer = stopPhraseRecognizer
+                {
+                    await recognizer.append(chunk)
+                    lastStopPhraseTranscript = await recognizer.lastTranscript
+                    let latestStatus = await recognizer.status
+                    cachedStopPhraseStatus = latestStatus
+                    isStopPhraseListening = (latestStatus == .listening)
+                    if !isStopPhraseListening {
+                        stopPhraseWindowMode = .inactive
+                        if isSpeechMeasurement(measurement, threshold: threshold) {
+                            bargeIn1aListeningTurnID = nil
+                        }
+                    }
+                } else if isSpeechMeasurement(measurement, threshold: threshold) {
+                    // 识别器中途已退回 .idle 且用户仍在继续说话：端侧转写必然残缺，取消本轮纯停口令拦截资格
+                    bargeIn1aListeningTurnID = nil
+                }
+            }
 
         case .close:
             updateGateState(resolvedClosedGateState())
+            if await interceptPureStopPhraseAfterBargeIn1aIfNeeded() {
+                emitCurrentDiagnostics()
+                return
+            }
             endUserSpeechLocally()
             await finishUserTurnIfConnected()
+        }
+        emitCurrentDiagnostics()
+    }
+
+    private func processPlaybackInputChunk(_ chunk: AudioChunk) async {
+        bargeInPreRoll.append(chunk)
+        guard let activeTurnID = turnCoordinator.activeTurnID else {
+            bargeInDetector.reset()
+            if isStopPhraseListening || isStopPhraseWindowStarting {
+                await stopStopPhraseWindow()
+            }
+            updateGateState(resolvedClosedGateState())
+            emitCurrentDiagnostics()
+            return
+        }
+
+        let eligibility = await evaluateBargeInEligibility(turnID: activeTurnID)
+        guard isStarted,
+              !isStopping,
+              !isMuted,
+              gazeDecision != .paused,
+              !isReconnecting,
+              connectionState == .connected,
+              inputDiscardDepth == 0,
+              playbackActive,
+              turnCoordinator.activeTurnID == activeTurnID
+        else {
+            emitCurrentDiagnostics()
+            return
+        }
+
+        latestEstimatedRemainingPlaybackDuration = eligibility.remaining
+        latestIsResponseTextStreaming = eligibility.isStreaming
+
+        guard eligibility.eligible else {
+            bargeInDetector.reset()
+            if isStopPhraseListening || isStopPhraseWindowStarting {
+                await stopStopPhraseWindow()
+            }
+            updateGateState(resolvedClosedGateState())
+            emitCurrentDiagnostics()
+            return
+        }
+
+        let now = clock.now.timeIntervalSince1970
+        let isLooking = gazeTracker.isEffectivelyLooking(
+            at: now,
+            graceDuration: config.bargeInParams.gazeGraceDuration
+        )
+
+        if isLooking {
+            // 1a 轨：注视小瓜 + 播放期声学打断（≥ 250 ms）
+            if isStopPhraseListening || isStopPhraseWindowStarting {
+                await stopStopPhraseWindow()
+                guard isStarted,
+                      !isStopping,
+                      !isMuted,
+                      gazeDecision != .paused,
+                      !isReconnecting,
+                      connectionState == .connected,
+                      inputDiscardDepth == 0,
+                      playbackActive,
+                      turnCoordinator.activeTurnID == activeTurnID
+                else {
+                    emitCurrentDiagnostics()
+                    return
+                }
+            }
+            updateGateState(resolvedClosedGateState())
+            let decision = bargeInDetector.process(
+                chunk,
+                isPlaying: true,
+                voiceGateParams: config.voiceGateParams
+            )
+            if case .triggered(let source) = decision {
+                let preRoll = bargeInPreRoll.drain()
+                await executeBargeIn1a(
+                    source: source,
+                    detectedAt: clock.now.timeIntervalSince1970,
+                    preRoll: preRoll
+                )
+                return
+            }
+        } else {
+            // 1b 轨：未注视小瓜 + 端侧中文停口令（PV-1 严禁上传云端）
+            bargeInDetector.reset()
+            updateGateState(resolvedClosedGateState())
+            var didStartWindowNow = false
+            if !isStopPhraseListening {
+                didStartWindowNow = await startStopPhraseWindow(forTurnID: activeTurnID)
+            }
+            guard isStarted,
+                  !isStopping,
+                  !isMuted,
+                  gazeDecision != .paused,
+                  !isInterruptedBySystem,
+                  !isReconnecting,
+                  connectionState == .connected,
+                  inputDiscardDepth == 0,
+                  playbackActive,
+                  turnCoordinator.activeTurnID == activeTurnID,
+                  !gazeTracker.isEffectivelyLooking(
+                      at: clock.now.timeIntervalSince1970,
+                      graceDuration: config.bargeInParams.gazeGraceDuration
+                  )
+            else {
+                emitCurrentDiagnostics()
+                return
+            }
+            if isStopPhraseListening,
+               stopPhraseWindowMode == .playback1b(turnID: activeTurnID),
+               let recognizer = stopPhraseRecognizer
+            {
+                if didStartWindowNow {
+                    // 启动/重启 1b 窗口时只读补喂 bargeInPreRoll（已包含本帧 chunk），防冷启动吞首字且不破坏 1a 预缓冲
+                    let preRollChunks = bargeInPreRoll.snapshot()
+                    if preRollChunks.isEmpty {
+                        await recognizer.append(chunk)
+                    } else {
+                        for buffered in preRollChunks {
+                            guard isStopPhraseListening,
+                                  stopPhraseWindowMode == .playback1b(turnID: activeTurnID)
+                            else { break }
+                            await recognizer.append(buffered)
+                        }
+                    }
+                } else {
+                    await recognizer.append(chunk)
+                }
+                lastStopPhraseTranscript = await recognizer.lastTranscript
+                let latestStatus = await recognizer.status
+                cachedStopPhraseStatus = latestStatus
+                isStopPhraseListening = (latestStatus == .listening)
+                if !isStopPhraseListening {
+                    stopPhraseWindowMode = .inactive
+                }
+            }
+        }
+        emitCurrentDiagnostics()
+    }
+
+    private func startStopPhraseSupport() {
+        guard let recognizer = stopPhraseRecognizer else { return }
+        stopPhraseMatchTask?.cancel()
+        stopPhraseMatchTask = Task { [weak self] in
+            guard let self else { return }
+            for await match in recognizer.matches {
+                if Task.isCancelled { break }
+                await self.executeBargeIn1b(match: match)
+            }
+        }
+        stopPhrasePrepareTask?.cancel()
+        stopPhrasePrepareTask = Task { [weak self] in
+            await recognizer.prepare()
+            guard let self, !Task.isCancelled else { return }
+            await self.refreshStopPhraseStatus()
+        }
+    }
+
+    private func refreshStopPhraseStatus() async {
+        guard let recognizer = stopPhraseRecognizer else { return }
+        cachedStopPhraseStatus = await recognizer.status
+        lastStopPhraseTranscript = await recognizer.lastTranscript
+        emitCurrentDiagnostics()
+    }
+
+    @discardableResult
+    private func startStopPhraseWindow(forTurnID expectedTurnID: UUID) async -> Bool {
+        guard let recognizer = stopPhraseRecognizer else { return false }
+        guard !isStopPhraseListening, !isStopPhraseWindowStarting else { return false }
+        stopPhraseWindowGeneration &+= 1
+        let generation = stopPhraseWindowGeneration
+        isStopPhraseWindowStarting = true
+        defer { isStopPhraseWindowStarting = false }
+
+        await recognizer.startListening(stopPhrases: config.bargeInParams.stopPhrases)
+        let currentStatus = await recognizer.status
+
+        let stillAllowed = generation == stopPhraseWindowGeneration
+            && isStarted
+            && !isStopping
+            && !isMuted
+            && gazeDecision != .paused
+            && !isInterruptedBySystem
+            && !isReconnecting
+            && connectionState == .connected
+            && inputDiscardDepth == 0
+            && playbackActive
+            && turnCoordinator.activeTurnID == expectedTurnID
+            && !gazeTracker.isEffectivelyLooking(
+                at: clock.now.timeIntervalSince1970,
+                graceDuration: config.bargeInParams.gazeGraceDuration
+            )
+
+        guard stillAllowed else {
+            isStopPhraseListening = false
+            stopPhraseWindowMode = .inactive
+            if currentStatus == .listening {
+                await recognizer.stopListening()
+            }
+            cachedStopPhraseStatus = await recognizer.status
+            lastStopPhraseTranscript = await recognizer.lastTranscript
+            return false
+        }
+
+        cachedStopPhraseStatus = currentStatus
+        isStopPhraseListening = (currentStatus == .listening)
+        stopPhraseWindowMode = isStopPhraseListening ? .playback1b(turnID: expectedTurnID) : .inactive
+        return isStopPhraseListening
+    }
+
+    /// 1a 打断开启 Listening 后同步启动本地端侧停口令监听，供 voiceGate 关闭时拦截纯停口令（不触发 1b 二次打断）。
+    /// 仅在端侧识别器真正进入 `.listening` 时才置位 `bargeIn1aListeningTurnID`，任何失败/降级出口均保持 `nil` 防读取过期转写。
+    private func startPostBargeIn1aStopPhraseWindow(
+        forTurnID expectedTurnID: UUID,
+        preRoll: [AudioChunk]
+    ) async {
+        bargeIn1aListeningTurnID = nil
+        guard let recognizer = stopPhraseRecognizer else { return }
+        guard !isStopPhraseListening, !isStopPhraseWindowStarting else { return }
+        stopPhraseWindowGeneration &+= 1
+        let generation = stopPhraseWindowGeneration
+        isStopPhraseWindowStarting = true
+        defer { isStopPhraseWindowStarting = false }
+
+        await recognizer.startListening(stopPhrases: config.bargeInParams.stopPhrases)
+        let currentStatus = await recognizer.status
+
+        let stillAllowed = generation == stopPhraseWindowGeneration
+            && isStarted
+            && !isStopping
+            && !isMuted
+            && gazeDecision != .paused
+            && !isInterruptedBySystem
+            && !isReconnecting
+            && connectionState == .connected
+            && !playbackActive
+            && turnCoordinator.phase == .listening
+            && turnCoordinator.activeTurnID == expectedTurnID
+
+        guard stillAllowed else {
+            isStopPhraseListening = false
+            stopPhraseWindowMode = .inactive
+            bargeIn1aListeningTurnID = nil
+            if currentStatus == .listening {
+                await recognizer.stopListening()
+            }
+            cachedStopPhraseStatus = await recognizer.status
+            lastStopPhraseTranscript = await recognizer.lastTranscript
+            return
+        }
+
+        cachedStopPhraseStatus = currentStatus
+        isStopPhraseListening = (currentStatus == .listening)
+        guard isStopPhraseListening else {
+            stopPhraseWindowMode = .inactive
+            bargeIn1aListeningTurnID = nil
+            return
+        }
+        stopPhraseWindowMode = .postBargeIn1a(turnID: expectedTurnID)
+        bargeIn1aListeningTurnID = expectedTurnID
+
+        for buffered in preRoll {
+            guard generation == stopPhraseWindowGeneration,
+                  isStopPhraseListening,
+                  stopPhraseWindowMode == .postBargeIn1a(turnID: expectedTurnID)
+            else { break }
+            await recognizer.append(buffered)
+        }
+        lastStopPhraseTranscript = await recognizer.lastTranscript
+        let latestStatus = await recognizer.status
+        cachedStopPhraseStatus = latestStatus
+        isStopPhraseListening = (latestStatus == .listening)
+        if !isStopPhraseListening {
+            stopPhraseWindowMode = .inactive
+        }
+    }
+
+    private func isSpeechMeasurement(
+        _ measurement: (dbfs: Double, zcrFrequencyHz: Double),
+        threshold: GateThreshold
+    ) -> Bool {
+        let thresholdDB = config.voiceGateParams.effectiveThresholdDB(for: threshold)
+        return measurement.dbfs >= thresholdDB
+            && measurement.zcrFrequencyHz >= config.voiceGateParams.minZCRFrequencyHz
+            && measurement.zcrFrequencyHz <= config.voiceGateParams.maxZCRFrequencyHz
+    }
+
+    /// 1a 打断后的 Listening 轮在 voiceGate 关闭前核查端侧转写：若整句仅为纯停口令，拦截提交并平滑退出 Listening。
+    private func interceptPureStopPhraseAfterBargeIn1aIfNeeded() async -> Bool {
+        guard let turnID = bargeIn1aListeningTurnID,
+              turnCoordinator.phase == .listening,
+              turnCoordinator.activeTurnID == turnID
+        else {
+            bargeIn1aListeningTurnID = nil
+            if case .postBargeIn1a = stopPhraseWindowMode {
+                await stopStopPhraseWindow()
+            }
+            return false
+        }
+
+        bargeIn1aListeningTurnID = nil
+        let transcript = await stopPhraseRecognizer?.lastTranscript
+        await stopStopPhraseWindow()
+
+        guard let transcript,
+              StopPhraseMatcher.isStopPhraseOnly(transcript, phrases: config.bargeInParams.stopPhrases)
+        else {
+            return false
+        }
+        guard isStarted,
+              !isStopping,
+              turnCoordinator.phase == .listening,
+              turnCoordinator.activeTurnID == turnID
+        else {
+            return true
+        }
+
+        let matcher = StopPhraseMatcher(phrases: config.bargeInParams.stopPhrases)
+        let matched = matcher.match(in: transcript)
+        lastStopPhraseTranscript = transcript
+        if let matched {
+            lastMatchedStopPhrase = matched
+        }
+        if var record = debugRecords[turnID], let matched {
+            record.bargeInTrigger = .stopPhrase(matched)
+            debugRecords[turnID] = record
+        }
+
+        _ = turnCoordinator.cancelActiveTurn()
+        voiceGate.reset()
+        updateGateState(resolvedClosedGateState())
+        inputDiscardDepth += 1
+        await session?.clearInputBuffer()
+        await cancelRuntimeAndPlayback(turnID: turnID)
+        inputDiscardDepth -= 1
+        archiveTurnIfNeeded(turnID)
+
+        guard isStarted, !isStopping else {
+            return true
+        }
+        // 发出 .assistantSpeechInterrupted(.stopPhrase) 使情绪状态机从 Listening 平滑回到 Attending/Idle 且不破坏既有 pout
+        emit(.assistantSpeechInterrupted(.stopPhrase))
+        return true
+    }
+
+    private func stopStopPhraseWindow() async {
+        stopPhraseWindowGeneration &+= 1
+        stopPhraseWindowMode = .inactive
+        bargeIn1aListeningTurnID = nil
+        guard let recognizer = stopPhraseRecognizer else {
+            isStopPhraseListening = false
+            return
+        }
+        let shouldStop = isStopPhraseListening || isStopPhraseWindowStarting
+        isStopPhraseListening = false
+        if shouldStop {
+            await recognizer.stopListening()
+        }
+        cachedStopPhraseStatus = await recognizer.status
+        lastStopPhraseTranscript = await recognizer.lastTranscript
+    }
+
+    private func evaluateBargeInEligibility(
+        turnID: UUID
+    ) async -> (eligible: Bool, remaining: TimeInterval?, isStreaming: Bool) {
+        guard let initialRuntime = runtimes[turnID] else {
+            return (false, 0, false)
+        }
+        if !initialRuntime.isResponseDone {
+            return (true, nil, true)
+        }
+        let audioRemaining = await audioIO.remainingInterruptiblePlaybackDuration
+        guard let runtime = runtimes[turnID] else {
+            return (false, 0, false)
+        }
+        let secondsPerChar = max(0, config.bargeInParams.estimatedSecondsPerCharacter)
+        let activeRemaining = runtime.activeSentenceRemaining?.remainingDuration ?? 0
+        let unstartedRemaining = runtime.unstartedSentenceEstimates.values.reduce(0.0) { acc, item in
+            switch item {
+            case .textChars(let count):
+                return acc + Double(count) * secondsPerChar
+            case .exactAudio(let duration):
+                return acc + (duration.isFinite ? max(0, duration) : 0)
+            }
+        }
+        let splitterRemaining = Double(runtime.splitter.pendingSpeakableCharacterCount) * secondsPerChar
+        let safeAudio = audioRemaining.isFinite ? max(0, audioRemaining) : 0
+        let total = max(0, safeAudio + activeRemaining + unstartedRemaining + splitterRemaining)
+        let minThreshold = config.bargeInParams.minRemainingPlaybackDuration
+        let eligible = minThreshold <= 0 ? true : (total + 1e-9 >= minThreshold)
+        return (eligible, total, false)
+    }
+
+    /// 1a 轨打断（B-4 严格调用序 + E-2 严格事件序 + 本地声学 forceOpen 续传 preRoll）。
+    private func executeBargeIn1a(
+        source: BargeInSource,
+        detectedAt: TimeInterval,
+        preRoll: [AudioChunk]
+    ) async {
+        let superseded = turnCoordinator.cancelActiveTurn()
+        let oldTurnID = superseded.cancelledTurnID
+        let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
+
+        playbackActive = false
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        voiceGate.reset()
+        updateGateState(resolvedClosedGateState())
+        inputDiscardDepth += 1
+        defer { inputDiscardDepth -= 1 }
+
+        if let oldTurnID {
+            mutateMetrics(turnID: oldTurnID) { metrics in
+                metrics.bargeInDetectedAt = detectedAt
+            }
+            if var record = debugRecords[oldTurnID] {
+                record.bargeInTrigger = (source == .localVoice) ? .userAcoustic : .serverEvent
+                debugRecords[oldTurnID] = record
+            }
+        }
+
+        await stopStopPhraseWindow()
+        await audioIO.flush()
+        if let oldTurnID {
+            mutateMetrics(turnID: oldTurnID) { metrics in
+                metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
+            }
+        }
+        await ttsProvider.cancelAll()
+        await session?.cancelResponse()
+        await session?.clearInputBuffer()
+        if let oldTurnID {
+            await cancelRuntimeAndPlayback(turnID: oldTurnID)
+            archiveTurnIfNeeded(oldTurnID)
+        }
+
+        guard isStarted,
+              !isStopping,
+              !isMuted,
+              gazeDecision != .paused,
+              !isInterruptedBySystem,
+              !isReconnecting,
+              connectionState == .connected,
+              session != nil
+        else {
+            if hadStartedSpeech {
+                emit(.assistantSpeechEnded)
+                emit(.assistantSpeechInterrupted(.userBargeIn))
+            }
+            emitCurrentDiagnostics()
+            return
+        }
+
+        if source == .localVoice {
+            voiceGate.forceOpen()
+            updateGateState(.open(threshold: currentThreshold()))
+        }
+
+        let now = clock.now.timeIntervalSince1970
+        let result = turnCoordinator.beginUserSpeech()
+        if result.isNewListeningTurn {
+            emit(.userSpeechStarted)
+            createTurnArtifacts(turnID: result.turnID, startedAt: now)
+        }
+        if hadStartedSpeech {
+            emit(.assistantSpeechEnded)
+            emit(.assistantSpeechInterrupted(.userBargeIn))
+        }
+
+        if source == .localVoice {
+            for buffered in preRoll {
+                await sendIfAllowed(buffered)
+            }
+        }
+        if turnCoordinator.phase == .listening, turnCoordinator.activeTurnID == result.turnID {
+            await startPostBargeIn1aStopPhraseWindow(forTurnID: result.turnID, preRoll: preRoll)
+        }
+        emitCurrentDiagnostics()
+    }
+
+    /// 1b 轨端侧停口令打断（B-4 严格调用序 + 静默停播不开启新轮 + 尾音抑制窗口）。
+    private func executeBargeIn1b(match: StopPhraseMatch) async {
+        guard isStarted,
+              !isStopping,
+              !isMuted,
+              gazeDecision != .paused,
+              !isInterruptedBySystem,
+              isStopPhraseListening,
+              case .playback1b = stopPhraseWindowMode,
+              playbackActive,
+              let oldTurnID = turnCoordinator.activeTurnID
+        else { return }
+
+        let eligibility = await evaluateBargeInEligibility(turnID: oldTurnID)
+        guard eligibility.eligible,
+              isStarted,
+              !isStopping,
+              !isMuted,
+              gazeDecision != .paused,
+              !isInterruptedBySystem,
+              isStopPhraseListening,
+              case .playback1b = stopPhraseWindowMode,
+              playbackActive,
+              turnCoordinator.activeTurnID == oldTurnID
+        else { return }
+
+        let superseded = turnCoordinator.cancelActiveTurn()
+        let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
+
+        playbackActive = false
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
+        let suppression = config.bargeInParams.postStopPhraseSuppressionDuration
+        if suppression.isFinite, suppression > 0 {
+            suppressVoiceGateUntil = clock.now.timeIntervalSince1970 + suppression
+        } else {
+            suppressVoiceGateUntil = nil
+        }
+        lastMatchedStopPhrase = match.matchedPhrase
+        lastStopPhraseTranscript = match.transcript
+        mutateMetrics(turnID: oldTurnID) { metrics in
+            metrics.bargeInDetectedAt = match.detectedAt
+        }
+        if var record = debugRecords[oldTurnID] {
+            record.bargeInTrigger = .stopPhrase(match.matchedPhrase)
+            debugRecords[oldTurnID] = record
+        }
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        voiceGate.reset()
+        updateGateState(resolvedClosedGateState())
+        inputDiscardDepth += 1
+        defer { inputDiscardDepth -= 1 }
+
+        await stopStopPhraseWindow()
+        await audioIO.flush()
+        mutateMetrics(turnID: oldTurnID) { metrics in
+            metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
+        }
+        await ttsProvider.cancelAll()
+        await session?.cancelResponse()
+        await session?.clearInputBuffer()
+        await cancelRuntimeAndPlayback(turnID: oldTurnID)
+        archiveTurnIfNeeded(oldTurnID)
+
+        if hadStartedSpeech {
+            emit(.assistantSpeechEnded)
+            emit(.assistantSpeechInterrupted(.stopPhrase))
         }
         emitCurrentDiagnostics()
     }
@@ -716,13 +1478,17 @@ private actor EngineActor {
     }
 
     private func cleanupSupersededTurnResources(_ turnID: UUID) async {
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        await stopStopPhraseWindow()
         await audioIO.flush()
-        await ttsProvider.cancelAll()
-        await session?.cancelResponse()
-        await cancelRuntimeAndPlayback(turnID: turnID)
         mutateMetrics(turnID: turnID) { metrics in
             metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
         }
+        await ttsProvider.cancelAll()
+        await session?.cancelResponse()
+        await session?.clearInputBuffer()
+        await cancelRuntimeAndPlayback(turnID: turnID)
         if turnCoordinator.phase != .speaking {
             playbackActive = false
         }
@@ -823,6 +1589,28 @@ private actor EngineActor {
         if turnCoordinator.phase == .listening, turnCoordinator.activeTurnID != nil {
             return
         }
+        if playbackActive {
+            guard let activeTurnID = turnCoordinator.activeTurnID else { return }
+            let eligibility = await evaluateBargeInEligibility(turnID: activeTurnID)
+            guard eligibility.eligible,
+                  isStarted,
+                  !isStopping,
+                  !isMuted,
+                  gazeDecision != .paused,
+                  !isInterruptedBySystem,
+                  playbackActive,
+                  turnCoordinator.activeTurnID == activeTurnID
+            else { return }
+            let now = clock.now.timeIntervalSince1970
+            guard gazeTracker.isEffectivelyLooking(
+                at: now,
+                graceDuration: config.bargeInParams.gazeGraceDuration
+            ) else { return }
+            if case .triggered(let source) = bargeInDetector.processServerSpeechStarted(isPlaying: true) {
+                await executeBargeIn1a(source: source, detectedAt: now, preRoll: [])
+            }
+            return
+        }
         var supersededHadStartedSpeech: Bool?
         if turnCoordinator.activeTurnID != nil {
             let superseded = turnCoordinator.cancelActiveTurn()
@@ -921,6 +1709,9 @@ private actor EngineActor {
 
     private func enqueueSentence(_ sentence: Sentence, turnID: UUID) async {
         guard turnCoordinator.isActive(turnID), let queue = runtimes[turnID]?.queue else { return }
+        runtimes[turnID]?.unstartedSentenceEstimates[sentence.index] = .textChars(
+            Self.speakableCharacterCount(sentence.text)
+        )
         mutateMetrics(turnID: turnID) { metrics in
             if metrics.firstSentenceAt == nil {
                 metrics.firstSentenceAt = clock.now.timeIntervalSince1970
@@ -932,6 +1723,12 @@ private actor EngineActor {
     private func finishTextPipeline(turnID: UUID) async {
         guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
         let trailingSegments = runtimes[turnID]?.parser.finish() ?? []
+        if let warningTags = runtimes[turnID]?.parser.warnings.map(\.rawTag),
+           var record = debugRecords[turnID]
+        {
+            record.tagWarnings = warningTags
+            debugRecords[turnID] = record
+        }
         if !trailingSegments.isEmpty {
             await processTaggedSegments(trailingSegments, turnID: turnID)
         }
@@ -947,6 +1744,19 @@ private actor EngineActor {
             await enqueueSentence(sentence, turnID: turnID)
         }
         await queue?.finish()
+        runtimes[turnID]?.isResponseDone = true
+    }
+
+    private static func speakableCharacterCount(_ text: String) -> Int {
+        text.reduce(into: 0) { count, ch in
+            if ch.isLetter || ch.isNumber { count += 1 }
+        }
+    }
+
+    private func markSentencePrefetched(turnID: UUID, sentenceIndex: Int, totalDuration: TimeInterval) {
+        guard runtimes[turnID]?.unstartedSentenceEstimates[sentenceIndex] != nil else { return }
+        let safeDuration = totalDuration.isFinite ? max(0, totalDuration) : 0
+        runtimes[turnID]?.unstartedSentenceEstimates[sentenceIndex] = .exactAudio(safeDuration)
     }
 
     // MARK: - Playback pipeline（D4：串行播放 + 最多预取 1 句）
@@ -1009,6 +1819,14 @@ private actor EngineActor {
                     let chunks = try await Self.collectTTSChunks(
                         from: ttsProvider.synthesize(nextSentence.text, emotion: nextSentence.emotion)
                     )
+                    let totalDuration = chunks.reduce(0.0) { acc, chunk in
+                        acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
+                    }
+                    await self.markSentencePrefetched(
+                        turnID: turnID,
+                        sentenceIndex: nextSentence.index,
+                        totalDuration: totalDuration
+                    )
                     return PrefetchedSentence(sentence: nextSentence, chunks: chunks, errorMessage: nil)
                 } catch {
                     return PrefetchedSentence(
@@ -1046,41 +1864,72 @@ private actor EngineActor {
         prefetched: PrefetchedSentence?
     ) async -> SentencePlayOutcome {
         guard turnCoordinator.isActive(turnID) else { return .cancelled }
+        runtimes[turnID]?.unstartedSentenceEstimates.removeValue(forKey: sentence.index)
 
         if let prefetched {
             if let errorMessage = prefetched.errorMessage {
+                runtimes[turnID]?.activeSentenceRemaining = nil
                 recordSkippedSentence(turnID: turnID, errorMessage: errorMessage)
                 return .skipped
             }
             if prefetched.chunks.isEmpty {
+                runtimes[turnID]?.activeSentenceRemaining = nil
                 return .completed
             }
+            var remaining = prefetched.chunks.reduce(0.0) { acc, chunk in
+                acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
+            }
+            runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
             for chunk in prefetched.chunks {
-                guard turnCoordinator.isActive(turnID) else { return .cancelled }
+                guard turnCoordinator.isActive(turnID) else {
+                    runtimes[turnID]?.activeSentenceRemaining = nil
+                    return .cancelled
+                }
                 markFirstAudioChunkIfNeeded(turnID: turnID)
                 emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
                 await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
+                remaining = max(0, remaining - (chunk.duration.isFinite ? max(0, chunk.duration) : 0))
+                runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
                 markTurnHasPlayedAudio(turnID)
             }
+            runtimes[turnID]?.activeSentenceRemaining = nil
             await waitForTurnPlaybackEndCancellable(turnID: turnID)
             return turnCoordinator.isActive(turnID) ? .completed : .cancelled
         }
 
+        let estimatedTotal = Double(Self.speakableCharacterCount(sentence.text))
+            * max(0, config.bargeInParams.estimatedSecondsPerCharacter)
+        var enqueuedSoFar: TimeInterval = 0
+        runtimes[turnID]?.activeSentenceRemaining = .streaming(
+            estimatedTotal: estimatedTotal,
+            enqueuedSoFar: 0
+        )
+
         do {
             var firstChunk = true
             for try await chunk in ttsProvider.synthesize(sentence.text, emotion: sentence.emotion) {
-                guard turnCoordinator.isActive(turnID), !Task.isCancelled else { return .cancelled }
+                guard turnCoordinator.isActive(turnID), !Task.isCancelled else {
+                    runtimes[turnID]?.activeSentenceRemaining = nil
+                    return .cancelled
+                }
                 if firstChunk {
                     markFirstAudioChunkIfNeeded(turnID: turnID)
                     firstChunk = false
                 }
                 emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
                 await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
+                enqueuedSoFar += chunk.duration.isFinite ? max(0, chunk.duration) : 0
+                runtimes[turnID]?.activeSentenceRemaining = .streaming(
+                    estimatedTotal: estimatedTotal,
+                    enqueuedSoFar: enqueuedSoFar
+                )
                 markTurnHasPlayedAudio(turnID)
             }
+            runtimes[turnID]?.activeSentenceRemaining = nil
             await waitForTurnPlaybackEndCancellable(turnID: turnID)
             return turnCoordinator.isActive(turnID) ? .completed : .cancelled
         } catch {
+            runtimes[turnID]?.activeSentenceRemaining = nil
             guard turnCoordinator.isActive(turnID) else { return .cancelled }
             recordSkippedSentence(
                 turnID: turnID,
@@ -1181,6 +2030,11 @@ private actor EngineActor {
         }
 
         playbackActive = false
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        await stopStopPhraseWindow()
         if turnCoordinator.finishTurn(turnID) {
             emit(.assistantSpeechEnded)
         }
@@ -1229,12 +2083,13 @@ private actor EngineActor {
         // is meant to eliminate. Input that arrives before the clear has actually been issued is
         // dropped; speech after that point may legitimately accumulate as a new closed-gate turn.
         voiceGate.reset()
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
         updateGateState(resolvedClosedGateState())
         inputDiscardDepth += 1
 
-        // B-4 顺序：flush → cancelAll → cancelResponse（US4 插话检测后续接入，本方法供 UI 主动打断复用）。
-        // Manual 模式下 response.cancel 只取消回答生成；未 commit 的输入音频必须另行 clear，
-        // 否则残音会污染同一 session 的下一轮。
+        // B-4 顺序：flush → cancelAll → cancelResponse → clearInputBuffer。
+        await stopStopPhraseWindow()
         await audioIO.flush()
         await ttsProvider.cancelAll()
         await session?.cancelResponse()
@@ -1243,6 +2098,8 @@ private actor EngineActor {
 
         guard let turnID = active.cancelledTurnID else {
             playbackActive = false
+            latestEstimatedRemainingPlaybackDuration = nil
+            latestIsResponseTextStreaming = false
             emitCurrentDiagnostics()
             return
         }
@@ -1255,6 +2112,8 @@ private actor EngineActor {
             }
         }
         playbackActive = false
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded)
         archiveTurnIfNeeded(turnID)
         emitCurrentDiagnostics()
@@ -1369,14 +2228,24 @@ private actor EngineActor {
     }
 
     private func cleanupTurnAfterConnectionLoss() async {
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        await stopStopPhraseWindow()
         let active = turnCoordinator.cancelActiveTurn()
-        guard let turnID = active.cancelledTurnID else { return }
+        guard let turnID = active.cancelledTurnID else {
+            playbackActive = false
+            latestEstimatedRemainingPlaybackDuration = nil
+            latestIsResponseTextStreaming = false
+            return
+        }
         // 断线/暂停语义是截断而不是自然播完：先唤醒 playback waiter 并结束 TTS/prefetch，
         // 再等待播放协程退出，避免重连或 stop 被多秒级播放排干阻塞。
         await audioIO.flush()
         await ttsProvider.cancelAll()
         await cancelRuntimeAndPlayback(turnID: turnID)
         playbackActive = false
+        latestEstimatedRemainingPlaybackDuration = nil
+        latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded)
         archiveTurnIfNeeded(turnID)
     }
@@ -1536,6 +2405,15 @@ private actor EngineActor {
     private func makeDiagnosticsSnapshot() -> ConversationDiagnosticsSnapshot {
         let orderedTurns = turnOrder.reversed().compactMap { debugRecords[$0] }
         let speechDetector = voiceGate as? SpeechDetectorGate
+        let effectiveLooking: Bool?
+        if gazeTracker.rawIsLooking == nil {
+            effectiveLooking = nil
+        } else {
+            effectiveLooking = gazeTracker.isEffectivelyLooking(
+                at: clock.now.timeIntervalSince1970,
+                graceDuration: config.bargeInParams.gazeGraceDuration
+            )
+        }
         return ConversationDiagnosticsSnapshot(
             connectionState: connectionState,
             gateState: gateState,
@@ -1548,7 +2426,14 @@ private actor EngineActor {
             uploadedAudioBytes: uploadedAudioBytes,
             lastErrorMessage: lastErrorMessage,
             recentTurns: Array(orderedTurns.prefix(config.maxRecentTurns)),
-            latencyRecorder: latencyRecorder
+            latencyRecorder: latencyRecorder,
+            bargeInParams: config.bargeInParams,
+            isUserEffectivelyLooking: effectiveLooking,
+            estimatedRemainingPlaybackDuration: latestEstimatedRemainingPlaybackDuration,
+            isResponseTextStreaming: latestIsResponseTextStreaming,
+            stopPhraseStatus: cachedStopPhraseStatus,
+            lastStopPhraseTranscript: lastStopPhraseTranscript,
+            lastMatchedStopPhrase: lastMatchedStopPhrase
         )
     }
 }

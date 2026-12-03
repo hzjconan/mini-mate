@@ -10,6 +10,7 @@ struct ConversationDebugPanel: View {
     private static let metricKeys: [String] = [
         TurnMetrics.feedbackMetricKey,
         TurnMetrics.answerMetricKey,
+        TurnMetrics.bargeInMetricKey,
         TurnMetrics.endpointMetricKey,
         TurnMetrics.firstTextMetricKey,
         TurnMetrics.firstSentenceMetricKey,
@@ -183,6 +184,47 @@ struct ConversationDebugPanel: View {
                 )
             }
 
+            Section("打断与停口令（US4 / SC-006）") {
+                LabeledContent("注视状态（含 1 s 宽限）", value: lookingStatusLabel(scene.conversationDiagnostics.isUserEffectivelyLooking))
+                LabeledContent(
+                    "剩余待播估算",
+                    value: remainingPlaybackLabel(
+                        remaining: scene.conversationDiagnostics.estimatedRemainingPlaybackDuration,
+                        isStreaming: scene.conversationDiagnostics.isResponseTextStreaming
+                    )
+                )
+                LabeledContent("端侧停口令状态", value: stopPhraseStatusLabel(scene.conversationDiagnostics.stopPhraseStatus))
+                if let transcript = scene.conversationDiagnostics.lastStopPhraseTranscript, !transcript.isEmpty {
+                    LabeledContent("最近识别文本", value: transcript)
+                }
+                if let matched = scene.conversationDiagnostics.lastMatchedStopPhrase, !matched.isEmpty {
+                    LabeledContent("最近命中停口令", value: matched)
+                }
+
+                tuningSlider(
+                    title: "最小剩余播放时长",
+                    value: bargeInParamBinding(\.minRemainingPlaybackDuration),
+                    range: 0.0...5.0,
+                    format: "%.2f s"
+                )
+
+                tuningSlider(
+                    title: "被打断嘟嘴时长",
+                    value: Binding(
+                        get: { scene.poutDurationSeconds },
+                        set: { scene.setPoutDuration($0) }
+                    ),
+                    range: 0.0...5.0,
+                    format: "%.2f s"
+                )
+
+                Button("模拟被打断嘟嘴") {
+                    scene.triggerDebugPout()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
             Section("延迟指标（p50 / p90）") {
                 ForEach(Self.metricKeys, id: \.self) { metric in
                     let recorder = scene.conversationDiagnostics.latencyRecorder
@@ -253,6 +295,10 @@ struct ConversationDebugPanel: View {
                                 detailRow("TTS 首包", milliseconds(turn.metrics.ttsFirstChunkLatency))
                                 detailRow("M_feedback", milliseconds(turn.metrics.mFeedback))
                                 detailRow("M_answer", milliseconds(turn.metrics.mAnswer))
+                                if turn.metrics.mBargeIn != nil || turn.bargeInTrigger != nil {
+                                    detailRow("M_bargein", milliseconds(turn.metrics.mBargeIn))
+                                    detailRow("打断来源", bargeInTriggerLabel(turn.bargeInTrigger))
+                                }
                             }
                             .padding(.vertical, 4)
                         } label: {
@@ -282,6 +328,52 @@ struct ConversationDebugPanel: View {
                 scene.updateVoiceGateParams(params)
             }
         )
+    }
+
+    private func bargeInParamBinding(_ keyPath: WritableKeyPath<BargeInParams, Double>) -> Binding<Double> {
+        Binding(
+            get: { scene.conversationDiagnostics.bargeInParams[keyPath: keyPath] },
+            set: { newValue in
+                var params = scene.conversationDiagnostics.bargeInParams
+                params[keyPath: keyPath] = newValue
+                scene.updateBargeInParams(params)
+            }
+        )
+    }
+
+    private func lookingStatusLabel(_ looking: Bool?) -> String {
+        switch looking {
+        case .some(true): return "注视中（1a 声学打断）"
+        case .some(false): return "未注视（1b 停口令）"
+        case .none: return "无感知信号（回退允许 1a）"
+        }
+    }
+
+    private func remainingPlaybackLabel(remaining: TimeInterval?, isStreaming: Bool) -> String {
+        if isStreaming {
+            return "流式输出中（允许打断）"
+        }
+        guard let remaining else { return "—" }
+        return String(format: "%.2f s", remaining)
+    }
+
+    private func stopPhraseStatusLabel(_ status: StopPhraseRecognizerStatus) -> String {
+        switch status {
+        case .idle: return "休眠"
+        case .requestingPermission: return "请求权限中"
+        case .listening: return "监听中"
+        case .permissionDenied: return "无权限（已降级仅 1a）"
+        case .unavailable(let reason): return "不可用（\(reason)）"
+        }
+    }
+
+    private func bargeInTriggerLabel(_ trigger: BargeInTriggerKind?) -> String {
+        switch trigger {
+        case .userAcoustic: return "1a 注视插话"
+        case .serverEvent: return "1a 服务端打断"
+        case .stopPhrase(let phrase): return "1b 停口令（\(phrase)）"
+        case .none: return "—"
+        }
     }
 
     private func tuningSlider(title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String) -> some View {

@@ -29,7 +29,8 @@ public protocol EmotionStateMachine: Sendable {
 | Thinking / Listening | `assistantSpeechStarted` | — | Speaking(当前情绪) | |
 | Speaking | `assistantEmotion(e)` | — | Speaking(e) | 在下一句开始播放时生效（M2 由引擎保证顺序） |
 | Speaking | `assistantSpeechEnded` | — | Attending（有人脸）/ Idle | |
-| Listening / Thinking / Speaking | `userSpeechStarted`（打断） | — | Listening | 清空计划中的反应 |
+| Listening / Attending / Idle | `assistantSpeechInterrupted(reason)` | `poutDuration > 0` 且无活跃 Cue | 不改变状态 | 激活内部 `pout` 嘟嘴叠加层（默认 2.0 s 可调），清空待触发计划反应；1a 进 Thinking/Speaking 提前退出，1b 保持满时长自然回退（003 US4） |
+| Listening / Thinking / Speaking | `userSpeechStarted`（打断） | — | Listening | 清空计划中的反应与旧残余 `pout` |
 | 任意（非 Speaking） | 感知：`activeExpression` 进入 | 不在冷却 | 计划 Reacting | 延迟 300–800 ms 后进入 Reacting，结束回到原状态 |
 | 任意（非 Speaking） | 感知：`gesture` | 不在冷却 | Reacting | 立即进入（手势是明确意图），延迟 ≤ 300 ms |
 | Attending | 感知：快速靠近 | 1 s 内缩短 > 0.10 m | Reacting(`surprised`, `leanBack`) | |
@@ -72,6 +73,7 @@ public protocol EmotionStateMachine: Sendable {
 1. 底色：`baseEmotion` 预设 × 0.3
 2. 状态层：当前状态对应预设（Thinking → `gentle` / `baseEmotion` 上半脸微表情 + 视线略上移 + 微歪头 + 触发 `thinking` 动作，且强制清零全部嘴/颌/舌形态键以保持静息 `ω` 嘴形 [007]；Speaking(e) → 预设 e × 1.0；Reacting → 反应预设 × 1.0）
 3. 过渡：按预设的 blendIn / blendOut 做时间插值
+3.5. 内部嘟嘴叠加层（003 US4）：`assistantSpeechInterrupted` 激活的 `pout` 按包络衰减冲突嘴部键（`mouthSmileLeft/Right`、`mouthFrownLeft/Right`、`jawOpen`、`mouthFunnel`）再叠加 `InternalExpressionPreset.defaultPout` 权重；不改动 `EmotionTag` 8 枚举与 TTS 映射
 4. 口型层：`assistantAudioLevel` → `jawOpen`、`mouthFunnel`（覆盖嘴部系数）
 5. 待机层：呼吸（头部微动）、眨眼（覆盖 `eyeBlinkLeft/Right`），始终叠加
 6. 视线：Attending / Listening / Speaking / Reacting 时朝向用户脸位置；Idle 时随机游走；Thinking 时略偏上

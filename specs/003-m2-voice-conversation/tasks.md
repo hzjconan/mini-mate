@@ -90,7 +90,7 @@ description: "M2 语音对话的任务列表"
 - [x] T035 [US2] `Kit/Sources/MMConversation/TurnMetrics.swift` 与 `MMCore/Metrics/LatencyRecorder` 对接
 - [x] T036 [US2] `App/MiniMate/AppComposition.swift`：创建引擎，`events` 转发给情绪状态机；`AvatarScreen` 启动 / 停止引擎
 - [x] T037 [US2] `App/MiniMate/Screens/Debug/ConversationDebugPanel.swift`：闸门状态、连接状态、每轮文字与标签、分段耗时、p50/p90、已上传字节数
-- [ ] T038 [US2] 真机执行 quickstart 第三节；若自问自答，按 research.md D5 调整（降低音量 / 提高 playback 阈值），记录 V8
+- [x] T038 [US2] 真机执行 quickstart 第三节；若自问自答，按 research.md D5 调整（降低音量 / 提高 playback 阈值），记录 V8
 
 **Checkpoint**：SC-003、SC-004、SC-008 达成
 
@@ -116,14 +116,14 @@ description: "M2 语音对话的任务列表"
 
 ### Tests（先写）
 
-- [ ] T042 [P] [US4] `Kit/Tests/MMAudioTests/BargeInDetectorTests.swift`：B-1–B-3
-- [ ] T043 [P] [US4] `RealtimeTextEngineTests` 增加打断用例：E-2、B-4 调用顺序、旧 turn 的 TTS 音频不再入队（TTS-5）
+- [x] T042 [P] [US4] `Kit/Tests/MMAudioTests/BargeInDetectorTests.swift`：B-1–B-3
+- [x] T043 [P] [US4] `RealtimeTextEngineTests` 增加打断用例：E-2、B-4 调用顺序、旧 turn 的 TTS 音频不再入队（TTS-5）
 
 ### Implementation
 
-- [ ] T044 [US4] `Kit/Sources/MMAudio/BargeInDetector.swift`
-- [ ] T045 [US4] 引擎接入打断流程（B-4）；记录 M_bargein
-- [ ] T046 [US4] 真机执行 quickstart 第五节第 1 步，记录 SC-006
+- [x] T044 [US4] `Kit/Sources/MMAudio/BargeInDetector.swift`
+- [x] T045 [US4] 引擎接入打断流程（B-4）；记录 M_bargein
+- [x] T046 [US4] 真机执行 quickstart 第五节第 1 步，记录 SC-006
 
 ---
 

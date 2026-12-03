@@ -340,4 +340,83 @@ struct TagParserTests {
         #expect(coalescingText(out) == [.text(input)])
         #expect(parser.warnings.isEmpty)
     }
+
+    @Test("容错 4：已知标签缺冒号畸形（<act>nod> / <act>leanBack> / <emo>playful> / <act>unknownAct> / <act>你好）与逐字流式一致")
+    func malformedKnownKindWithoutColonRecoveryAndStripping() {
+        // 1) 真机复现 1：句中 <act>nod> 自动恢复为 .action(.nod)，不进入 .text
+        let repro1 = "<user:neutral><emo:genty>好呀，我给你讲个故事。<act>nod><emo:playful>从前有只小瓜"
+        var p1 = TagParser()
+        let out1 = p1.feed(repro1) + p1.finish()
+        #expect(out1 == [
+            .text("好呀，我给你讲个故事。"),
+            .action(.nod),
+            .emotion(.playful),
+            .text("从前有只小瓜"),
+        ])
+        #expect(p1.warnings == [
+            TagParseWarning(rawTag: "<user:neutral>", reason: .unknownUserEmotion("neutral")),
+            TagParseWarning(rawTag: "<emo:genty>", reason: .unknownEmotion("genty")),
+        ])
+
+        // 2) 真机复现 2：句尾 <act>leanBack> 自动恢复，并经 SentenceSplitter 进入 trailingActions、不进入 .text
+        let repro2 = "<user:neutral><emo:genty>我在呢，别烦我嘛。<act>leanBack>"
+        var p2 = TagParser()
+        let out2 = p2.feed(repro2) + p2.finish()
+        #expect(out2 == [
+            .text("我在呢，别烦我嘛。"),
+            .action(.leanBack),
+        ])
+        var splitter = SentenceSplitter(turnID: UUID())
+        var sentences: [Sentence] = []
+        for seg in out2 {
+            sentences.append(contentsOf: splitter.feed(seg))
+        }
+        sentences.append(contentsOf: splitter.finish())
+        #expect(sentences.map(\.text) == ["我在呢，别烦我嘛。"])
+        #expect(splitter.trailingActions == [.leanBack])
+
+        // 3) <emo>playful> / <act>unknownAct> / <act>你好 / <act><emo:happy>嗨 / 尾残 <act>abc
+        let mixed = "<emo>playful>嘿<act>unknownAct>哈<act>你好<act><emo:happy>嗨<act>abc"
+        var pMixed = TagParser()
+        let outMixed = coalescingText(pMixed.feed(mixed) + pMixed.finish())
+        #expect(outMixed == [
+            .emotion(.playful),
+            .text("嘿哈你好"),
+            .emotion(.happy),
+            .text("嗨abc"),
+        ])
+        #expect(pMixed.warnings == [
+            TagParseWarning(rawTag: "<act>unknownAct>", reason: .unknownAction("unknownAct")),
+            TagParseWarning(rawTag: "<act>", reason: .unknownTagType("act")),
+            TagParseWarning(rawTag: "<act>", reason: .unknownTagType("act")),
+            TagParseWarning(rawTag: "<act>", reason: .unknownTagType("act")),
+        ])
+
+        // 4) 空值闭合 <act>> 与超 maxTagLength 未闭合畸形（静默剥离 <act>、保留正文且逐字流式一致）
+        let edgeMalformed = "前<act>>中<act>abcdefghijklmnopqrstuvwxyz后"
+        var pEdge = TagParser()
+        let outEdge = coalescingText(pEdge.feed(edgeMalformed) + pEdge.finish())
+        #expect(outEdge == [.text("前>中abcdefghijklmnopqrstuvwxyz后")])
+        #expect(pEdge.warnings == [
+            TagParseWarning(rawTag: "<act>", reason: .unknownTagType("act")),
+            TagParseWarning(rawTag: "<act>", reason: .unknownTagType("act")),
+        ])
+
+        // 5) 单字符流式切分一致性断言（覆盖 repro1 / repro2 / mixed / edgeMalformed）
+        for sample in [repro1, repro2, mixed, edgeMalformed] {
+            var whole = TagParser()
+            let expected = coalescingText(whole.feed(sample) + whole.finish())
+            let expectedWarnings = whole.warnings
+
+            var streamed = TagParser()
+            var actual: [TaggedSegment] = []
+            for ch in sample {
+                actual.append(contentsOf: streamed.feed(String(ch)))
+            }
+            actual.append(contentsOf: streamed.finish())
+
+            #expect(coalescingText(actual) == expected)
+            #expect(streamed.warnings == expectedWarnings)
+        }
+    }
 }

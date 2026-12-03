@@ -63,7 +63,8 @@ final class AppComposition {
     func makeConversationEngine(
         voiceGateKind: VoiceGateKind = .energy,
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
-        playbackGain: Float = 0.85
+        playbackGain: Float = 0.85,
+        bargeInParams: BargeInParams = BargeInParams()
     ) throws -> (engine: any ConversationEngine & ConversationEngineDiagnostics, context: SessionContext) {
         guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
             throw ConversationSetupError.missingActiveProfile(.realtimeBrain)
@@ -115,20 +116,24 @@ final class AppComposition {
 
         #if os(iOS)
         let audioIO: any AudioIO = AVAudioEngineIO()
+        let stopPhraseRecognizer: (any StopPhraseRecognizer)? = OnDeviceStopPhraseRecognizer(clock: clock)
         #else
         let audioIO: any AudioIO = FakeAudioIO(clock: clock)
+        let stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil
         #endif
 
         let engine = RealtimeTextConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
             ttsProvider: ttsProvider,
+            stopPhraseRecognizer: stopPhraseRecognizer,
             clock: clock,
             config: RealtimeTextConversationEngineConfig(
                 driverID: realtimeProfile.driverID,
                 voiceGateKind: voiceGateKind,
                 voiceGateParams: voiceGateParams,
-                playbackGain: playbackGain
+                playbackGain: playbackGain,
+                bargeInParams: bargeInParams
             )
         )
         return (engine, SessionContext(persona: persona))

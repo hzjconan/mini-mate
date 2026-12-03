@@ -185,6 +185,13 @@ public struct SentenceSplitter: Sendable {
         return emitted
     }
 
+    /// 当前缓冲区内尚未切出为完整 `Sentence` 的可播字符数（字母或数字/汉字），用于剩余待播时长估算。
+    public var pendingSpeakableCharacterCount: Int {
+        buffer.reduce(into: 0) { count, ch in
+            if ch.isLetter || ch.isNumber { count += 1 }
+        }
+    }
+
     private func hasSpeakableContent(_ chars: [Character]) -> Bool {
         chars.contains { $0.isLetter || $0.isNumber }
     }

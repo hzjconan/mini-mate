@@ -32,10 +32,14 @@ public struct TagParseWarning: Sendable, Equatable {
 /// 流式标签解析器（contracts/tag-protocol.md T-1–T-10）。
 public struct TagParser: Sendable {
     public static let maxTagLength = 24
+    private static let knownTagKinds: Set<String> = ["user", "emo", "act", "cmd"]
 
     public private(set) var warnings: [TagParseWarning] = []
 
     private var tagBuffer: String = ""
+    private var pendingMalformedRawTag: String? = nil
+    private var pendingMalformedKind: String? = nil
+    private var malformedValueBuffer: String = ""
     private var hasEmittedUserEmotion: Bool = false
     private var hasSeenNonWhitespaceText: Bool = false
     private var hasSeenBodyTag: Bool = false
@@ -63,7 +67,84 @@ public struct TagParser: Sendable {
             textAccumulator.append(string)
         }
 
+        func dispatchParsedTag(kind: String, value: String, rawTag: String) {
+            switch kind {
+            case "user":
+                if let emotion = UserEmotion(rawValue: value) {
+                    // T-4 / T-5：仅允许出现在回答最前面（首个非空白文字与任何正文标签之前）且最多一次
+                    if !hasEmittedUserEmotion && !hasSeenNonWhitespaceText && !hasSeenBodyTag {
+                        flushTextAccumulator()
+                        hasEmittedUserEmotion = true
+                        appendSegment(.userEmotion(emotion), to: &output)
+                    }
+                } else {
+                    warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownUserEmotion(value)))
+                }
+            case "emo":
+                if let emotion = EmotionTag(rawValue: value) {
+                    flushTextAccumulator()
+                    hasSeenBodyTag = true
+                    appendSegment(.emotion(emotion), to: &output)
+                } else {
+                    warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownEmotion(value)))
+                }
+            case "act":
+                if let action = ActionTag(rawValue: value) {
+                    flushTextAccumulator()
+                    hasSeenBodyTag = true
+                    appendSegment(.action(action), to: &output)
+                } else {
+                    warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownAction(value)))
+                }
+            case "cmd":
+                if let command = AssistantCommand(rawValue: value) {
+                    flushTextAccumulator()
+                    hasSeenBodyTag = true
+                    appendSegment(.command(command), to: &output)
+                } else {
+                    warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownCommand(value)))
+                }
+            default:
+                warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownTagType(kind)))
+            }
+        }
+
         for ch in delta {
+            if let malformedKind = pendingMalformedKind, let openingRawTag = pendingMalformedRawTag {
+                if ch == ">", !malformedValueBuffer.isEmpty {
+                    let value = malformedValueBuffer
+                    let fullRawTag = "\(openingRawTag)\(value)>"
+                    pendingMalformedKind = nil
+                    pendingMalformedRawTag = nil
+                    malformedValueBuffer.removeAll(keepingCapacity: true)
+                    dispatchParsedTag(kind: malformedKind, value: value, rawTag: fullRawTag)
+                    continue
+                } else if Self.isTagValueChar(ch) {
+                    malformedValueBuffer.append(ch)
+                    if openingRawTag.count + malformedValueBuffer.count > Self.maxTagLength {
+                        // 超过 maxTagLength 未闭合：静默剥离 <kind> 并记录 warning，保留已缓冲正文
+                        warnings.append(TagParseWarning(rawTag: openingRawTag, reason: .unknownTagType(malformedKind)))
+                        let buffered = malformedValueBuffer
+                        pendingMalformedKind = nil
+                        pendingMalformedRawTag = nil
+                        malformedValueBuffer.removeAll(keepingCapacity: true)
+                        appendPlainText(buffered)
+                    }
+                    continue
+                } else {
+                    // 遇到非 TagValueChar（如中文、标点、空白、`<` 或空值 `>`）：静默剥离 <kind> 并继续正常解析缓冲与当前字符
+                    warnings.append(TagParseWarning(rawTag: openingRawTag, reason: .unknownTagType(malformedKind)))
+                    let buffered = malformedValueBuffer
+                    pendingMalformedKind = nil
+                    pendingMalformedRawTag = nil
+                    malformedValueBuffer.removeAll(keepingCapacity: true)
+                    if !buffered.isEmpty {
+                        appendPlainText(buffered)
+                    }
+                    // 落入下方正常解析当前字符 ch（例如 ch == "<" 开启新标签，或 ch == "你" 进入正文）
+                }
+            }
+
             if tagBuffer.isEmpty {
                 if ch == "<" {
                     tagBuffer = "<"
@@ -81,45 +162,12 @@ public struct TagParser: Sendable {
                     tagBuffer.removeAll(keepingCapacity: true)
 
                     if let parsed = parseTagShape(rawTag) {
-                        switch parsed.kind {
-                        case "user":
-                            if let emotion = UserEmotion(rawValue: parsed.value) {
-                                // T-4 / T-5：仅允许出现在回答最前面（首个非空白文字与任何正文标签之前）且最多一次
-                                if !hasEmittedUserEmotion && !hasSeenNonWhitespaceText && !hasSeenBodyTag {
-                                    flushTextAccumulator()
-                                    hasEmittedUserEmotion = true
-                                    appendSegment(.userEmotion(emotion), to: &output)
-                                }
-                            } else {
-                                warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownUserEmotion(parsed.value)))
-                            }
-                        case "emo":
-                            if let emotion = EmotionTag(rawValue: parsed.value) {
-                                flushTextAccumulator()
-                                hasSeenBodyTag = true
-                                appendSegment(.emotion(emotion), to: &output)
-                            } else {
-                                warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownEmotion(parsed.value)))
-                            }
-                        case "act":
-                            if let action = ActionTag(rawValue: parsed.value) {
-                                flushTextAccumulator()
-                                hasSeenBodyTag = true
-                                appendSegment(.action(action), to: &output)
-                            } else {
-                                warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownAction(parsed.value)))
-                            }
-                        case "cmd":
-                            if let command = AssistantCommand(rawValue: parsed.value) {
-                                flushTextAccumulator()
-                                hasSeenBodyTag = true
-                                appendSegment(.command(command), to: &output)
-                            } else {
-                                warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownCommand(parsed.value)))
-                            }
-                        default:
-                            warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownTagType(parsed.kind)))
-                        }
+                        dispatchParsedTag(kind: parsed.kind, value: parsed.value, rawTag: rawTag)
+                    } else if let malformedKind = parseKnownKindWithoutColon(rawTag) {
+                        // 已知标签名缺冒号畸形（如 `<act>nod>` / `<act>leanBack>`）：暂不输出，等待后续值或退化剥离
+                        pendingMalformedRawTag = rawTag
+                        pendingMalformedKind = malformedKind
+                        malformedValueBuffer.removeAll(keepingCapacity: true)
                     } else {
                         // T-6：不构成标签外形（如 "<2 and 3>"、"<你好>"、"<>"），作为普通文字输出
                         appendPlainText(rawTag)
@@ -141,19 +189,38 @@ public struct TagParser: Sendable {
 
     /// 回答结束时按 T-7 刷出未闭合缓存（幂等：重复调用返回 `[]`）。
     public mutating func finish() -> [TaggedSegment] {
-        guard !tagBuffer.isEmpty else { return [] }
-        let trailing = tagBuffer
-        tagBuffer.removeAll(keepingCapacity: false)
-        if !hasSeenNonWhitespaceText && trailing.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
-            hasSeenNonWhitespaceText = true
+        var output: [TaggedSegment] = []
+        if let malformedKind = pendingMalformedKind, let openingRawTag = pendingMalformedRawTag {
+            warnings.append(TagParseWarning(rawTag: openingRawTag, reason: .unknownTagType(malformedKind)))
+            let buffered = malformedValueBuffer
+            pendingMalformedKind = nil
+            pendingMalformedRawTag = nil
+            malformedValueBuffer.removeAll(keepingCapacity: false)
+            if !buffered.isEmpty {
+                if !hasSeenNonWhitespaceText && buffered.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
+                    hasSeenNonWhitespaceText = true
+                }
+                appendSegment(.text(buffered), to: &output)
+            }
         }
-        return [.text(trailing)]
+        if !tagBuffer.isEmpty {
+            let trailing = tagBuffer
+            tagBuffer.removeAll(keepingCapacity: false)
+            if !hasSeenNonWhitespaceText && trailing.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
+                hasSeenNonWhitespaceText = true
+            }
+            appendSegment(.text(trailing), to: &output)
+        }
+        return output
     }
 
     /// 重置状态以复用解析器（清空缓存、标记位与 `warnings`）。
     public mutating func reset() {
         warnings.removeAll(keepingCapacity: false)
         tagBuffer.removeAll(keepingCapacity: false)
+        pendingMalformedRawTag = nil
+        pendingMalformedKind = nil
+        malformedValueBuffer.removeAll(keepingCapacity: false)
         hasEmittedUserEmotion = false
         hasSeenNonWhitespaceText = false
         hasSeenBodyTag = false
@@ -200,6 +267,15 @@ public struct TagParser: Sendable {
         }
 
         return nil
+    }
+
+    /// 校验是否为已知标签名的缺冒号尖括号外形（`<user>` / `<emo>` / `<act>` / `<cmd>`，允许两侧 ASCII 空白）。
+    private func parseKnownKindWithoutColon(_ rawTag: String) -> String? {
+        guard rawTag.count >= 3, rawTag.first == "<", rawTag.last == ">" else { return nil }
+        let inner = Self.trimASCIIWhitespace(rawTag.dropFirst().dropLast())
+        let kind = String(inner)
+        guard Self.knownTagKinds.contains(kind) else { return nil }
+        return kind
     }
 
     private static func trimASCIIWhitespace(_ substring: Substring) -> Substring {

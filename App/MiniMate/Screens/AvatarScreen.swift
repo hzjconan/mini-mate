@@ -28,6 +28,13 @@ final class AvatarScene {
     private(set) var concernedEyeBlink: Float = ExpressionPreset.bundledDefaults[.concerned]?.weights["eyeBlinkLeft"] ?? 0.0
     private(set) var surprisedEyeWide: Float = ExpressionPreset.bundledDefaults[.surprised]?.weights["eyeWideLeft"] ?? 0.80
     private(set) var surprisedBrowOuterUp: Float = ExpressionPreset.bundledDefaults[.surprised]?.weights["browOuterUpLeft"] ?? 0.70
+    /// US4 被打断内部嘟嘴（pout）持续时长与实时微调权重。
+    private(set) var poutDurationSeconds: Double = 2.0
+    private(set) var poutMouthPucker: Float = InternalExpressionPreset.defaultPout.weights["mouthPucker"] ?? 0.85
+    private(set) var poutCheekPuff: Float = InternalExpressionPreset.defaultPout.weights["cheekPuff"] ?? 0.35
+    private(set) var poutBrowDown: Float = InternalExpressionPreset.defaultPout.weights["browDownLeft"] ?? 0.30
+    private(set) var poutBrowInnerUp: Float = InternalExpressionPreset.defaultPout.weights["browInnerUp"] ?? 0.35
+    private(set) var isPreviewingPout: Bool = false
     private(set) var playingAction: ActionTag?
     private(set) var loadError: String?
     private(set) var capabilities: AvatarCapabilities?
@@ -123,6 +130,8 @@ final class AvatarScene {
     @ObservationIgnored private var ttsNetworkProbeTask: Task<Void, Never>?
     #endif
     @ObservationIgnored private var mergedConversationMetricTurnIDs: Set<UUID> = []
+    @ObservationIgnored private var lastForwardedLookingAtScreen: Bool?
+    @ObservationIgnored private var poutSyncTask: Task<Void, Never>?
 
     @ObservationIgnored private var subscription: EventSubscription?
     @ObservationIgnored private var perceptionTask: Task<Void, Never>?
@@ -186,6 +195,7 @@ final class AvatarScene {
         self.perceptionSource = perceptionSource
         self.stateMachine = stateMachine ?? RuleBasedEmotionStateMachine(clock: clock)
         syncReactionCooldownToStateMachine()
+        syncPoutSettingsToStateMachine()
 
         var intensity: Float = 2000
         var fillIntensity: Float = 900
@@ -255,6 +265,7 @@ final class AvatarScene {
         }
         self.stateMachine = composition.makeEmotionStateMachine()
         syncReactionCooldownToStateMachine()
+        syncPoutSettingsToStateMachine()
     }
 
     func load() async {
@@ -379,6 +390,8 @@ final class AvatarScene {
         pendingConversationItems.removeAll()
         isFaceTracked = false
         isLookingAtScreen = false
+        lastForwardedLookingAtScreen = nil
+        conversationEngine?.setUserLookingAtScreen(nil)
         latestFacePosition = nil
         latestFaceSignals = FaceSignals()
         detectedHandCount = 0
@@ -419,6 +432,8 @@ final class AvatarScene {
         currentHeldCue = nil
         isFaceTracked = false
         isLookingAtScreen = false
+        lastForwardedLookingAtScreen = nil
+        conversationEngine?.setUserLookingAtScreen(nil)
         latestFacePosition = nil
         latestFaceSignals = FaceSignals()
         detectedHandCount = 0
@@ -585,6 +600,12 @@ final class AvatarScene {
         latestFacePosition = features.facePosition
         latestFaceSignals = features.signals
 
+        let looking = features.isFaceTracked && features.isLookingAtScreen
+        if looking != lastForwardedLookingAtScreen {
+            lastForwardedLookingAtScreen = looking
+            conversationEngine?.setUserLookingAtScreen(looking)
+        }
+
         if let gesture = features.gesture {
             lastGestureEvent = gesture
             gestureEventCounts[gesture.kind, default: 0] += 1
@@ -687,7 +708,8 @@ final class AvatarScene {
             built = try composition.makeConversationEngine(
                 voiceGateKind: conversationDiagnostics.gateKind,
                 voiceGateParams: conversationDiagnostics.voiceGateParams,
-                playbackGain: conversationDiagnostics.playbackGain
+                playbackGain: conversationDiagnostics.playbackGain,
+                bargeInParams: conversationDiagnostics.bargeInParams
             )
         } catch {
             conversationStatusMessage = conversationStatusMessage(for: error)
@@ -715,6 +737,14 @@ final class AvatarScene {
         }
         isConversationRunning = true
         conversationStatusMessage = nil
+        if perceptionTask != nil {
+            let currentLooking = lastForwardedLookingAtScreen ?? (isFaceTracked && isLookingAtScreen)
+            lastForwardedLookingAtScreen = currentLooking
+            engine.setUserLookingAtScreen(currentLooking)
+        } else {
+            lastForwardedLookingAtScreen = nil
+            engine.setUserLookingAtScreen(nil)
+        }
         conversationDiagnostics = await engine.currentDiagnostics()
         startConversationStreamTasks(engine: engine)
     }
@@ -792,6 +822,32 @@ final class AvatarScene {
         conversationDiagnostics.voiceGateParams = params
         guard let engine = conversationEngine else { return }
         Task { await engine.updateVoiceGateParams(params) }
+    }
+
+    func updateBargeInParams(_ params: BargeInParams) {
+        conversationDiagnostics.bargeInParams = params
+        guard let engine = conversationEngine else { return }
+        Task { await engine.updateBargeInParams(params) }
+    }
+
+    func setPoutDuration(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        let clamped = min(max(seconds, 0.0), 5.0)
+        poutDurationSeconds = clamped
+        syncPoutSettingsToStateMachine()
+    }
+
+    private func syncPoutSettingsToStateMachine() {
+        poutSyncTask?.cancel()
+        if let ruleBased = stateMachine as? RuleBasedEmotionStateMachine {
+            let duration = poutDurationSeconds
+            let preset = effectivePoutPreset()
+            poutSyncTask = Task { [weak self] in
+                guard self != nil, !Task.isCancelled else { return }
+                await ruleBased.updatePoutDuration(duration)
+                await ruleBased.updateInternalPreset(preset)
+            }
+        }
     }
 
     func setPlaybackGain(_ gain: Float) {
@@ -1120,12 +1176,57 @@ final class AvatarScene {
     }
 
     func applyPresetToDebugWeights(_ emotion: EmotionTag) {
+        isPreviewingPout = false
         selectedPresetEmotion = emotion
         debugWeights.removeAll()
         guard let preset = effectivePreset(for: emotion) else { return }
         for (name, value) in preset.weights {
             debugWeights[name] = value
         }
+    }
+
+    func applyPoutPresetToDebugWeights() {
+        selectedPresetEmotion = nil
+        isPreviewingPout = true
+        debugWeights.removeAll()
+        for (name, value) in effectivePoutPreset().weights {
+            debugWeights[name] = value
+        }
+    }
+
+    func triggerDebugPout() {
+        injectConversationEvent(.assistantSpeechInterrupted(.stopPhrase))
+    }
+
+    func setPoutPresetTuning(
+        mouthPucker: Float,
+        cheekPuff: Float,
+        browDown: Float,
+        browInnerUp: Float
+    ) {
+        poutMouthPucker = min(max(mouthPucker, 0), 1)
+        poutCheekPuff = min(max(cheekPuff, 0), 1)
+        poutBrowDown = min(max(browDown, 0), 1)
+        poutBrowInnerUp = min(max(browInnerUp, 0), 1)
+        if isPreviewingPout {
+            applyPoutPresetToDebugWeights()
+        }
+        syncPoutSettingsToStateMachine()
+    }
+
+    private func effectivePoutPreset() -> InternalExpressionPreset {
+        var weights = InternalExpressionPreset.defaultPout.weights
+        weights["mouthPucker"] = poutMouthPucker
+        weights["cheekPuff"] = poutCheekPuff
+        weights["browDownLeft"] = poutBrowDown
+        weights["browDownRight"] = poutBrowDown
+        weights["browInnerUp"] = poutBrowInnerUp
+        return InternalExpressionPreset(
+            kind: .pout,
+            weights: weights,
+            blendIn: InternalExpressionPreset.defaultPout.blendIn,
+            blendOut: InternalExpressionPreset.defaultPout.blendOut
+        )
     }
 
     func setConcernedEyeTuning(squint: Float, blink: Float) {
@@ -1145,8 +1246,16 @@ final class AvatarScene {
         concernedEyeBlink = ExpressionPreset.bundledDefaults[.concerned]?.weights["eyeBlinkLeft"] ?? 0.0
         surprisedEyeWide = ExpressionPreset.bundledDefaults[.surprised]?.weights["eyeWideLeft"] ?? 0.80
         surprisedBrowOuterUp = ExpressionPreset.bundledDefaults[.surprised]?.weights["browOuterUpLeft"] ?? 0.70
+        poutMouthPucker = InternalExpressionPreset.defaultPout.weights["mouthPucker"] ?? 0.85
+        poutCheekPuff = InternalExpressionPreset.defaultPout.weights["cheekPuff"] ?? 0.35
+        poutBrowDown = InternalExpressionPreset.defaultPout.weights["browDownLeft"] ?? 0.30
+        poutBrowInnerUp = InternalExpressionPreset.defaultPout.weights["browInnerUp"] ?? 0.35
         syncTunedPreset(for: .concerned)
         syncTunedPreset(for: .surprised)
+        if isPreviewingPout {
+            applyPoutPresetToDebugWeights()
+        }
+        syncPoutSettingsToStateMachine()
     }
 
     private func effectivePreset(for emotion: EmotionTag) -> ExpressionPreset? {
@@ -1293,6 +1402,7 @@ final class AvatarScene {
     }
 
     func resetWeights() {
+        isPreviewingPout = false
         selectedPresetEmotion = nil
         debugWeights.removeAll()
     }

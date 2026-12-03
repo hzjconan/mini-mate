@@ -34,6 +34,11 @@ public struct PreRollBuffer: Sendable {
         }
     }
 
+    /// 按 FIFO 顺序返回当前全部块的只读快照，不清空缓冲。
+    public func snapshot() -> [AudioChunk] {
+        chunks
+    }
+
     /// 按 FIFO 顺序返回当前全部块并清空缓冲。
     public mutating func drain() -> [AudioChunk] {
         let result = chunks

@@ -37,8 +37,24 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         let fadeOutDuration: TimeInterval
     }
 
+    private struct PoutOverlay: Sendable, Equatable {
+        let startedAt: TimeInterval
+        let duration: TimeInterval
+    }
+
+    private static let poutConflictingMouthKeys: [String] = [
+        "mouthSmileLeft",
+        "mouthSmileRight",
+        "mouthFrownLeft",
+        "mouthFrownRight",
+        "jawOpen",
+        "mouthFunnel",
+    ]
+
     private var rules: ReactionRules
     private var presets: [EmotionTag: ExpressionPreset]
+    private var internalPresets: [InternalExpressionKind: InternalExpressionPreset]
+    private var poutDuration: TimeInterval
     private let clock: any MMCore.Clock
     private let random: @Sendable () -> Double
     private var idleLayer: IdleMotionLayer
@@ -59,6 +75,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     private var activeReactionKey: ReactionKey?
     private var cooldownBoost: CooldownBoost?
     private var speakingOverlay: SpeakingOverlay?
+    private var poutOverlay: PoutOverlay?
     private var fadingLayers: [FadingLayer] = []
 
     // US5 对话状态、形象提示与口型层状态
@@ -83,10 +100,14 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         presets: [EmotionTag: ExpressionPreset] = ExpressionPreset.bundledDefaults,
         clock: any MMCore.Clock = SystemClock(),
         random: @escaping @Sendable () -> Double = { Double.random(in: 0...1) },
-        idleConfig: IdleMotionLayer.Config = .init()
+        idleConfig: IdleMotionLayer.Config = .init(),
+        internalPresets: [InternalExpressionKind: InternalExpressionPreset] = InternalExpressionPreset.defaults,
+        poutDuration: TimeInterval = 2.0
     ) {
         self.rules = rules
         self.presets = presets
+        self.internalPresets = internalPresets
+        self.poutDuration = poutDuration.isFinite ? min(max(poutDuration, 0.0), 6.0) : 2.0
         self.clock = clock
         self.random = random
         self.idleLayer = IdleMotionLayer(config: idleConfig, clock: clock, random: random)
@@ -98,6 +119,11 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
     public var state: AvatarState {
         currentState
+    }
+
+    /// 当前是否正处于被打断内部嘟嘴反馈期。
+    public var isPouting: Bool {
+        poutOverlay != nil
     }
 
     public func handle(_ features: PerceptionFeatures) async {
@@ -200,6 +226,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             activeReactionKey = nil
             cooldownBoost = nil
             speakingOverlay = nil
+            poutOverlay = nil
             activeAudioLevel = nil
             currentState = AvatarState(
                 kind: .listening,
@@ -224,6 +251,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             guard canTransition else { return }
             snapshotCurrentReactingIfNeeded(at: now)
             activeReactionKey = nil
+            poutOverlay = nil
             activeAudioLevel = nil
             currentState = AvatarState(
                 kind: .thinking,
@@ -267,6 +295,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             activeReactionKey = nil
             cooldownBoost = nil
             speakingOverlay = nil
+            poutOverlay = nil
             currentState = AvatarState(
                 kind: .speaking(currentState.baseEmotion),
                 enteredAt: now,
@@ -365,6 +394,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 snapshotCurrentReactingIfNeeded(at: now)
                 activeReactionKey = nil
                 cooldownBoost = nil
+                poutOverlay = nil
                 let returnTo = Self.underlyingStateKind(of: currentState.kind)
                 let reaction = Reaction(
                     expression: cue.emotion,
@@ -416,9 +446,105 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 )
             }
 
+        case .assistantSpeechInterrupted(let reason):
+            if reason == .stopPhrase {
+                let isListeningOrListeningReaction: Bool
+                switch currentState.kind {
+                case .listening:
+                    isListeningOrListeningReaction = true
+                case .reacting(let r) where !r.isCue && Self.underlyingStateKind(of: r.returnTo) == .listening:
+                    isListeningOrListeningReaction = true
+                default:
+                    isListeningOrListeningReaction = false
+                }
+                if isListeningOrListeningReaction {
+                    // 1a 打断后纯停口令拦截：从 Listening 平滑回到 Attending/Idle，保留既有 pout 不破坏也不重播
+                    clearPendingThinkingActionIfNeeded()
+                    snapshotCurrentReactingIfNeeded(at: now)
+                    activeReactionKey = nil
+                    speakingOverlay = nil
+                    activeAudioLevel = nil
+                    if var held = storedCue {
+                        poutOverlay = nil
+                        let returnTo: AvatarStateKind = hasFacePresent(at: now) ? .attending : .idle
+                        let reaction = Reaction(
+                            expression: held.cue.emotion,
+                            action: held.cue.action,
+                            duration: rules.reactionDuration,
+                            returnTo: returnTo,
+                            isCue: true,
+                            holdsUntilEnded: held.cue.hold
+                        )
+                        if !held.actionPlayed, let action = held.cue.action {
+                            setAssistantAction(action)
+                        }
+                        held.actionPlayed = true
+                        storedCue = held.cue.hold ? held : nil
+                        currentState = AvatarState(
+                            kind: .reacting(reaction),
+                            enteredAt: now,
+                            baseEmotion: currentState.baseEmotion,
+                            cooldowns: currentState.cooldowns,
+                            scheduled: [],
+                            lastFaceSeenAt: currentState.lastFaceSeenAt,
+                            heldCue: storedCue?.cue
+                        )
+                    } else if hasFacePresent(at: now) {
+                        enterAttendingFromConversationOrCue(at: now)
+                    } else {
+                        enterIdleQuietly(at: now)
+                    }
+                    break
+                }
+            }
+            guard poutDuration > 0, !isCueActive else { break }
+            switch currentState.kind {
+            case .thinking, .speaking:
+                break
+            default:
+                poutOverlay = PoutOverlay(startedAt: now, duration: poutDuration)
+                if !currentState.scheduled.isEmpty {
+                    currentState = AvatarState(
+                        kind: currentState.kind,
+                        enteredAt: currentState.enteredAt,
+                        baseEmotion: currentState.baseEmotion,
+                        cooldowns: currentState.cooldowns,
+                        scheduled: [],
+                        lastFaceSeenAt: currentState.lastFaceSeenAt,
+                        heldCue: storedCue?.cue
+                    )
+                }
+            }
+
         case .assistantCommand, .assistantText, .userTranscript, .connectionStateChanged, .gateStateChanged:
             break
         }
+    }
+
+    /// 运行时热更新被打断嘟嘴持续时长（有限值夹紧 0.0...6.0；设为 0 立即清除当前嘟嘴）。
+    public func updatePoutDuration(_ seconds: TimeInterval) {
+        guard seconds.isFinite else { return }
+        let clamped = min(max(seconds, 0.0), 6.0)
+        poutDuration = clamped
+        if clamped <= 0 {
+            poutOverlay = nil
+        }
+    }
+
+    /// 运行时热更新内部表情预设（如 `pout` 权重微调），越界或非有限权重夹紧至 [0, 1]。
+    public func updateInternalPreset(_ preset: InternalExpressionPreset) {
+        var sanitizedWeights: [String: Float] = [:]
+        sanitizedWeights.reserveCapacity(preset.weights.count)
+        for (key, value) in preset.weights {
+            let safe = value.isFinite ? Self.clamp(value, 0, 1) : 0
+            sanitizedWeights[key] = safe
+        }
+        internalPresets[preset.kind] = InternalExpressionPreset(
+            kind: preset.kind,
+            weights: sanitizedWeights,
+            blendIn: preset.blendIn,
+            blendOut: preset.blendOut
+        )
     }
 
     /// 运行时热更新单个情绪预设，供调试面板真机调参后立即在真实反应中生效。
@@ -496,6 +622,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         activeReactionKey = nil
         cooldownBoost = nil
         speakingOverlay = nil
+        poutOverlay = nil
         fadingLayers.removeAll()
     }
 
@@ -634,6 +761,29 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             if remaining > 0 {
                 for (name, value) in layer.weights {
                     weights[name] = max(weights[name] ?? 0, value * remaining)
+                }
+            }
+        }
+
+        // Step 3.5：被打断内部嘟嘴叠加层（衰减冲突嘴部键防 006 open_mouth_disc 拉宽变形）
+        if let pout = poutOverlay,
+           let poutPreset = internalPresets[.pout] {
+            let poutFactor = Self.envelope(
+                elapsed: evalTime - pout.startedAt,
+                duration: pout.duration,
+                blendIn: Self.durationSeconds(poutPreset.blendIn),
+                blendOut: Self.durationSeconds(poutPreset.blendOut)
+            )
+            if poutFactor > 0 {
+                let attenuation = max(0, 1 - poutFactor)
+                for key in Self.poutConflictingMouthKeys {
+                    if let existing = weights[key] {
+                        weights[key] = existing * attenuation
+                    }
+                }
+                for (name, value) in poutPreset.weights {
+                    let clampedValue = value.isFinite ? Self.clamp(value, 0, 1) : 0
+                    weights[name] = max(weights[name] ?? 0, clampedValue * poutFactor)
                 }
             }
         }
@@ -910,6 +1060,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
             // 若打断了另一个 .reacting，将其当前快照推入 fadingLayers 平滑淡出
             snapshotCurrentReactingIfNeeded(at: evalTime)
+            poutOverlay = nil
 
             let returnTo = Self.underlyingStateKind(of: currentState.kind)
             let reaction = Reaction(
@@ -943,6 +1094,9 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         }
         if let overlay = speakingOverlay, evalTime - overlay.startedAt + 1e-9 >= overlay.duration {
             speakingOverlay = nil
+        }
+        if let pout = poutOverlay, evalTime - pout.startedAt + 1e-9 >= pout.duration {
+            poutOverlay = nil
         }
         if !fadingLayers.isEmpty {
             fadingLayers.removeAll { evalTime - $0.startedAt + 1e-9 >= $0.fadeOutDuration }
@@ -1038,6 +1192,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         activeReactionKey = nil
         cooldownBoost = nil
         speakingOverlay = nil
+        poutOverlay = nil
         activeAudioLevel = nil
         fadingLayers.removeAll()
         setPerceptionAction(.lookAround)
@@ -1191,6 +1346,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
         // 立即进入 .reacting（0 ms 延迟），旧反应推入 fadingLayers 平滑淡出
         snapshotCurrentReactingIfNeeded(at: now)
+        poutOverlay = nil
 
         let returnTo = Self.underlyingStateKind(of: currentState.kind)
         let reaction = Reaction(

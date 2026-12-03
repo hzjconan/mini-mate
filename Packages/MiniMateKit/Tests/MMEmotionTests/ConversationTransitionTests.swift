@@ -598,4 +598,195 @@ struct ConversationTransitionTests {
         #expect(afterSpeaking.kind == beforeSpeaking.kind)
         #expect(afterSpeaking.baseEmotion == beforeSpeaking.baseEmotion)
     }
+
+    // MARK: - 003 US4 被打断内部嘟嘴反馈（pout）
+
+    @Test("US4 1a：打断后叠加于 Listening、衰减冲突嘴型，进入 Thinking 或 Speaking 立即提前退出")
+    func bargeIn1aPoutOverlaysListeningAndExitsOnThinkingOrSpeaking() async {
+        let clock = ManualClock(seconds: 300.0)
+        let idleConfig = IdleMotionLayer.Config(breathAmplitude: 0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 }, idleConfig: idleConfig)
+        await enterAttending(sm, clock: clock, at: 300.0)
+
+        // 进入 .speaking(.happy) 并让 happy 表情完全展开
+        clock.set(301.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(301.5)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        await sm.handle(ConversationEvent.assistantEmotion(.happy))
+        _ = await sm.pose(at: 302.0)
+
+        // 1a 严格事件序：.userSpeechStarted → .assistantSpeechEnded → .assistantSpeechInterrupted(.userBargeIn)
+        clock.set(302.1)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.userBargeIn))
+
+        #expect(await sm.state.kind == .listening)
+        #expect(await sm.isPouting == true)
+
+        // +0.3 s：pout 完全展开，残余 mouthSmileLeft 被 (1 - poutFactor) 压制
+        let poutPose = await sm.pose(at: 302.4)
+        #expect((poutPose.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+        #expect((poutPose.expressionWeights["cheekPuff"] ?? 0) >= 0.30)
+        #expect((poutPose.expressionWeights["mouthSmileLeft"] ?? 0) < 0.05)
+
+        // +0.6 s 收到 .userSpeechEnded 进入 .thinking，立即提前结束 pout
+        clock.set(302.7)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        #expect(await sm.state.kind == .thinking)
+        #expect(await sm.isPouting == false)
+        let thinkingPose = await sm.pose(at: 302.7)
+        #expect((thinkingPose.expressionWeights["mouthPucker"] ?? 0) == 0)
+        #expect((thinkingPose.expressionWeights["cheekPuff"] ?? 0) == 0)
+
+        // 再测 1a 后直接收到 .assistantSpeechStarted 进入 .speaking，同样立即提前结束 pout
+        clock.set(303.0)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        clock.set(303.5)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.userBargeIn))
+        #expect(await sm.isPouting == true)
+
+        clock.set(304.1)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm.isPouting == false)
+        let speakingPose = await sm.pose(at: 304.1)
+        #expect((speakingPose.expressionWeights["mouthPucker"] ?? 0) == 0)
+    }
+
+    @Test("US4 1b：停口令打断在 Attending/Idle 保持满 2.0 s 嘟嘴后自然回退")
+    func bargeIn1bPoutHoldsFullDurationInAttendingAndIdle() async {
+        // 1. 有人脸 → Attending
+        let clock1 = ManualClock(seconds: 400.0)
+        let sm1 = RuleBasedEmotionStateMachine(clock: clock1, random: { 0.5 })
+        await enterAttending(sm1, clock: clock1, at: 400.0)
+
+        clock1.set(401.0)
+        await sm1.handle(ConversationEvent.userSpeechStarted)
+        clock1.set(401.2)
+        await sm1.handle(ConversationEvent.assistantSpeechStarted)
+        await sm1.handle(ConversationEvent.assistantEmotion(.happy))
+        _ = await sm1.pose(at: 401.6)
+
+        clock1.set(402.0)
+        await sm1.handle(ConversationEvent.assistantSpeechEnded)
+        await sm1.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+
+        #expect(await sm1.state.kind == .attending)
+        #expect(await sm1.isPouting == true)
+
+        let midPose = await sm1.pose(at: 402.5)
+        #expect(await sm1.isPouting == true)
+        #expect((midPose.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+
+        let endPose = await sm1.pose(at: 404.05)
+        #expect(await sm1.isPouting == false)
+        #expect((endPose.expressionWeights["mouthPucker"] ?? 0) == 0)
+
+        // 2. 无人脸 → Idle
+        let clock2 = ManualClock(seconds: 500.0)
+        let sm2 = RuleBasedEmotionStateMachine(clock: clock2, random: { 0.5 })
+        await sm2.handle(ConversationEvent.userSpeechStarted)
+        clock2.set(500.5)
+        await sm2.handle(ConversationEvent.assistantSpeechStarted)
+        clock2.set(501.0)
+        await sm2.handle(ConversationEvent.assistantSpeechEnded)
+        await sm2.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+
+        #expect(await sm2.state.kind == .idle)
+        #expect(await sm2.isPouting == true)
+        let idleMidPose = await sm2.pose(at: 501.5)
+        #expect((idleMidPose.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+        let idleEndPose = await sm2.pose(at: 503.05)
+        #expect(await sm2.isPouting == false)
+        #expect((idleEndPose.expressionWeights["mouthPucker"] ?? 0) == 0)
+    }
+
+    @Test("US4 嘟嘴边界：poutDuration == 0 禁用、updateInternalPreset 热更新夹紧、heldCue 保护")
+    func poutDurationZeroPresetUpdateAndCueProtection() async {
+        let clock = ManualClock(seconds: 600.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 600.0)
+
+        // 1. poutDuration == 0 禁用
+        await sm.updatePoutDuration(0)
+        clock.set(601.0)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+        #expect(await sm.isPouting == false)
+        let disabledPose = await sm.pose(at: 601.3)
+        #expect((disabledPose.expressionWeights["mouthPucker"] ?? 0) == 0)
+
+        // 2. 恢复时长 + updateInternalPreset 热更新且夹紧 [0, 1]
+        await sm.updatePoutDuration(2.0)
+        let customPreset = InternalExpressionPreset(
+            kind: .pout,
+            weights: ["mouthPucker": 1.5, "cheekPuff": -0.2, "browInnerUp": 0.6],
+            blendIn: .milliseconds(100),
+            blendOut: .milliseconds(100)
+        )
+        await sm.updateInternalPreset(customPreset)
+        clock.set(602.0)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+        let tunedPose = await sm.pose(at: 602.5)
+        #expect((tunedPose.expressionWeights["mouthPucker"] ?? 0) == 1.0)
+        #expect((tunedPose.expressionWeights["cheekPuff"] ?? 0) == 0.0)
+        #expect(abs((tunedPose.expressionWeights["browInnerUp"] ?? 0) - 0.6) < 1e-4)
+
+        // 运行中把 poutDuration 改为 0 立即清除
+        await sm.updatePoutDuration(0)
+        #expect(await sm.isPouting == false)
+
+        // 3. heldCue 活跃期间不被 .assistantSpeechInterrupted 覆盖
+        await sm.updatePoutDuration(2.0)
+        clock.set(603.0)
+        await sm.handle(ConversationEvent.assistantCue(AvatarCue(emotion: .playful, hold: true)))
+        clock.set(603.1)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+        #expect(await sm.isPouting == false)
+    }
+
+    @Test("US4 1a 纯停口令拦截：Listening 收到 .assistantSpeechInterrupted(.stopPhrase) 平滑退回 Attending/Idle 且不破坏既有 pout")
+    func bargeIn1aPureStopPhraseExitsListeningSmoothlyPreservingPout() async {
+        // 1. 有人脸：Listening（1a pout 中）→ .assistantSpeechInterrupted(.stopPhrase) → Attending，保留既有 pout 且不触发 thinking
+        let clock = ManualClock(seconds: 700.0)
+        let idleConfig = IdleMotionLayer.Config(breathAmplitude: 0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 }, idleConfig: idleConfig)
+        await enterAttending(sm, clock: clock, at: 700.0)
+
+        clock.set(701.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(701.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        clock.set(702.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.userBargeIn))
+        #expect(await sm.state.kind == .listening)
+        #expect(await sm.isPouting == true)
+
+        // +0.8 s 拦截纯停口令，退出 Listening 回到 Attending，pout 仍在原 2.0 s 窗口内（702.0 + 2.0 = 704.0）
+        clock.set(702.8)
+        await sm.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+        #expect(await sm.state.kind == .attending)
+        #expect(await sm.isPouting == true)
+        let midPose = await sm.pose(at: 703.0)
+        #expect(midPose.action == nil)
+        #expect((midPose.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+
+        // 原 2.0 s 窗口到期后自然结束（不会被 702.8 重置成 704.8）
+        let afterOriginalWindow = await sm.pose(at: 704.05)
+        #expect(await sm.isPouting == false)
+        #expect((afterOriginalWindow.expressionWeights["mouthPucker"] ?? 0) == 0)
+
+        // 2. 无人脸：Listening → .assistantSpeechInterrupted(.stopPhrase) → Idle
+        let clock2 = ManualClock(seconds: 800.0)
+        let sm2 = RuleBasedEmotionStateMachine(clock: clock2, random: { 0.5 }, idleConfig: idleConfig)
+        await sm2.handle(ConversationEvent.userSpeechStarted)
+        clock2.set(800.5)
+        await sm2.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
+        #expect(await sm2.state.kind == .idle)
+        #expect(await sm2.isPouting == false)
+    }
 }

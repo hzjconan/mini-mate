@@ -63,17 +63,19 @@
 
 ### User Story 4 - 我可以随时打断它 (Priority: P1)
 
-它说话的时候，我直接开口插话，它会立刻停下来听我说，不会把剩下的话说完。
+它说话的时候，如果剩余待播内容还比较长（默认 `≥ 2.0 s` 或模型仍在流式输出），我看着它直接开口插话，它会立刻停下来并切入聆听接续新话题（1a）；如果我没看着它、只是喊一声“别说了 / 停一下”等停口令，它会在本地离线识别命中后立刻静默停播但不开启新对话（1b）。两种打断都会让它短暂露出一个小小的委屈嘟嘴反馈。若回答已进入最后尾声（`< 2.0 s`），则不打断，让它自然说完。
 
-**Why this priority**：免唤醒对话的基本礼仪；不能打断会让对话很僵硬。
+**Why this priority**：免唤醒对话的基本礼仪；同时区分“看着插话续聊”与“没看屏幕喊停”，避免误开新轮云端对话。
 
-**Independent Test**：真机按 quickstart 在回答播放中插话 10 次。
+**Independent Test**：真机按 quickstart 在回答播放中分别验证 1a 注视插话 10 次、1b 未注视喊停、尾声 `< 2.0 s` 保护与嘟嘴反馈。
 
 **Acceptance Scenarios**:
 
-1. **Given** 它正在说一段较长的回答，**When** 我插话，**Then** 它在 300 ms 内停止发声（M_bargein），进入 Listening。
-2. **Given** 它已被打断，**When** 我说完新的话，**Then** 它回答新的话，不再继续之前被打断的内容。
-3. **Given** 它在说话、我没有插话，**When** 播放过程中只有它自己的声音和轻微环境声，**Then** 不会误判为打断（10 轮中误打断 0 次）。
+1. **Given** 它正在说一段较长的回答（模型仍在流式输出，或 `responseDone` 后剩余待播 `≥ 2.0 s`）且我注视屏幕（含 `1.0 s` 离开宽限），**When** 我插话，**Then** 它在 300 ms 内停止发声（`M_bargein`），进入 Listening 并叠加被打断内部嘟嘴反馈（进入 Thinking/Speaking 提前退出）。
+2. **Given** 它已被 1a 打断，**When** 我说完新的话，**Then** 它回答新的话，不再继续之前被打断的内容。
+3. **Given** 它正在说较长回答且我未注视屏幕超过 `1.0 s` 宽限，**When** 我说出“别说了 / 停一下 / 好了好了”等中文停口令，**Then** 端侧离线语音识别（`requiresOnDeviceRecognition = true`，零音频上传）命中并在 `< 300 ms` 内停播，回到 Attending/Idle 并保持内部嘟嘴（默认 `2.0 s`），**不开启新一轮云端对话**，且停播后 `0.8 s` 尾音抑制窗口内不误触发新轮。
+4. **Given** `responseDone` 已到达且剩余待播时长 `< 2.0 s`，**When** 我插话或喊停，**Then** 忽略打断，让当前回答自然播完。
+5. **Given** 它在说话、我没有插话，**When** 播放过程中只有它自己的声音和轻微环境声，**Then** 不会误判为打断（10 轮中误打断 0 次）。
 
 ---
 
@@ -162,7 +164,10 @@
 **音频**
 
 - **FR-013**：音频会话 MUST 使用 `.playAndRecord` + `.voiceChat` + `.defaultToSpeaker`，并开启系统语音处理（回声消除）；TTS 播放 MUST 走同一个 `AVAudioEngine`。
-- **FR-014**：播放期间 MUST 持续检测插话；连续检测到人声 ≥ 200–300 ms（播放期间使用提高后的阈值）即判定为打断：立即停播、丢弃待播音频与未完成的文字流、通知服务端取消当前回答。
+- **FR-014**：播放期间 MUST 先执行最小剩余播放时长保护（默认 `2.0 s`，调试可调；`responseDone` 未到达时默认允许打断；到达后综合 `AudioIO` 精确剩余音频与待播文本/预取音频估算，`< 阈值` 一律忽略打断）。满足保护条件时按注视状态（含 `1.0 s` 宽限，无摄像头权限/感知 `nil` 时回退允许 1a）双轨分流：
+  - **1a（注视插话）**：使用 `playback` 阈值连续人声 `≥ 250 ms`（或服务端 `speechStarted` 先到者）触发打断：按 `AudioIO.flush()` → `TTSProvider.cancelAll()` → `cancelResponse()` → `clearInputBuffer()` 立即停播并清残音，发出 `.userSpeechStarted` → `.assistantSpeechEnded` → `.assistantSpeechInterrupted(.userBargeIn)` 进入 Listening 续聊（预缓冲续传）。1a 后的 Listening 同步在端侧监听停口令，若整句仅为纯停口令（如“安静，安静”“别说了”），则在提交云端前拦截 `finishUserTurn()`、清缓冲并平滑退出 Listening，不发给大模型回答。
+  - **1b（未注视停口令）**：仅在未注视超宽限且满足剩余时长窗口内激活端侧离线中文停口令识别（`SFSpeechRecognizer(locale: "zh-CN")`，强制 `requiresOnDeviceRecognition = true`，`taskHint = .dictation`，默认 18 条中文口语停口令，共享 `AudioIO.input` PCM 绝不另开引擎、绝不上传音频，并对端侧识别副本应用轻量远场软限幅增益与启动/重启 `bargeInPreRoll` 补喂）；无权限或离线模型不可用时静默降级为仅 1a 生效；命中停口令后按同样清理顺序 `< 300 ms` 停播，发出 `.assistantSpeechEnded` → `.assistantSpeechInterrupted(.stopPhrase)` 回到 Attending/Idle、不开启新轮，并启用 `0.8 s` 尾音抑制窗口。
+  - **被打断反馈**：1a 与 1b 均由 `.assistantSpeechInterrupted` 触发 `MMEmotion` 内部专用嘟嘴预设 `pout`（默认 `2.0 s` 可调，不改动 `EmotionTag` 8 枚举与 TTS 映射）。
 - **FR-015**：音频中断（来电等）与路由变化 MUST 被处理：中断时暂停会话，结束后恢复。
 
 **形象联动**

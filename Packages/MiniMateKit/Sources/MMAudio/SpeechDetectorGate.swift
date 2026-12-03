@@ -166,6 +166,12 @@ public final class SpeechDetectorGate: VoiceActivityGate, @unchecked Sendable {
         }
     }
 
+    public func forceOpen() {
+        state.withLock { s in
+            s.machine.forceOpen()
+        }
+    }
+
     /// 纯逻辑可测入口：允许测试直接注入模拟检测器布尔值，验证组合门槛与降级逻辑。
     internal func injectDetectionResult(_ speechDetected: Bool, isHealthy: Bool) {
         state.withLock { s in
@@ -181,8 +187,9 @@ public final class SpeechDetectorGate: VoiceActivityGate, @unchecked Sendable {
         }
     }
 
-    /// 校验候选音频格式是否有效（`sampleRate > 0`、`channelCount > 0` 且非 `.otherFormat`）；
-    /// 无效时回退到 16 kHz 单声道非交错 Float32 PCM。
+    /// 校验候选音频格式是否有效（`sampleRate > 0`、`channelCount > 0` 且为 Float32/Int16）；
+    /// 若为交错格式（如 `SFSpeechAudioBufferRecognitionRequest.nativeAudioFormat` 的 16 kHz Int16 interleaved），
+    /// 转为同采样率同声道的非交错格式以匹配 `makePCMBuffer`；无效时回退到 16 kHz 单声道非交错 Float32 PCM。
     internal static func resolveValidAudioFormat(_ preferred: AVAudioFormat?) -> AVAudioFormat? {
         if let preferred,
            preferred.sampleRate.isFinite,
@@ -190,7 +197,17 @@ public final class SpeechDetectorGate: VoiceActivityGate, @unchecked Sendable {
            preferred.channelCount > 0,
            preferred.commonFormat == .pcmFormatFloat32 || preferred.commonFormat == .pcmFormatInt16
         {
-            return preferred
+            if !preferred.isInterleaved {
+                return preferred
+            }
+            if let deinterleaved = AVAudioFormat(
+                commonFormat: preferred.commonFormat,
+                sampleRate: preferred.sampleRate,
+                channels: preferred.channelCount,
+                interleaved: false
+            ) {
+                return deinterleaved
+            }
         }
         return AVAudioFormat(
             commonFormat: .pcmFormatFloat32,

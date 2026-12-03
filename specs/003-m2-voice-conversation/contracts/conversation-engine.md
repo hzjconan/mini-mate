@@ -14,6 +14,9 @@ public protocol ConversationEngine: Sendable {
     /// 视线软闸门的决策，由 App 根据感知结果调用。
     func setGazeDecision(_ decision: GazeGateDecision)
 
+    /// 003 US4：同步感知层的瞬时注视状态（`nil` 表示无摄像头/感知不可用），供双轨打断宽限判定（默认扩展为空操作）。
+    func setUserLookingAtScreen(_ isLooking: Bool?)
+
     /// 用户静音开关。
     func setMuted(_ muted: Bool)
 
@@ -63,7 +66,7 @@ userSpeechEnded
 | 编号 | 约定 |
 |---|---|
 | E-1 | `userSpeechEnded` 以本地人声闸门关闭为准发出；同一轮只发一次。服务端 `speechEnded` 若存在只作兼容/诊断事件，当前 Manual 配置不得依赖它触发回答 |
-| E-2 | 打断时：先发 `userSpeechStarted`（新一轮），再发旧一轮的 `assistantSpeechEnded`；旧一轮之后不再有任何事件 |
+| E-2 | 1a 注视插话打断时：先发 `userSpeechStarted`（新一轮），再发旧一轮的 `assistantSpeechEnded`，若旧轮曾开播紧接着发 `assistantSpeechInterrupted(.userBargeIn)`；旧一轮之后不再有任何事件。1b 未注视停口令命中时：不开启新轮、不发 `userSpeechStarted`，仅发 `assistantSpeechEnded` → `assistantSpeechInterrupted(.stopPhrase)`；非用户打断退场（自然播完、`stop()`、断线、手动 `interrupt()`、抢占 `.thinking`）均不得发 `assistantSpeechInterrupted` |
 | E-3 | `assistantEmotion` 与对应句子的第一个音频缓冲开始播放的时间差 < 50 ms |
 | E-4 | `gateStateChanged`、`connectionStateChanged` 可在任意时刻出现，不属于轮次 |
 | E-5 | 事件中不包含 API Key 或厂商原始错误中的鉴权信息 |

@@ -23,6 +23,9 @@ public protocol ConversationEngine: Sendable {
     /// 视线软闸门的决策，由 App 根据感知结果调用。
     func setGazeDecision(_ decision: GazeGateDecision)
 
+    /// 同步感知层的瞬时注视状态（`nil` 表示无摄像头/感知不可用），供 US4 双轨打断宽限判定。
+    func setUserLookingAtScreen(_ isLooking: Bool?)
+
     /// 用户静音开关。
     func setMuted(_ muted: Bool)
 
@@ -35,6 +38,17 @@ public protocol ConversationEngine: Sendable {
     func releaseReplies(discardingTurnsStartedBefore t: TimeInterval)
 
     func stop() async
+}
+
+public extension ConversationEngine {
+    func setUserLookingAtScreen(_ isLooking: Bool?) {}
+}
+
+/// US4 单轮被打断的触发来源（调试明细展示）。
+public enum BargeInTriggerKind: Sendable, Equatable {
+    case userAcoustic
+    case serverEvent
+    case stopPhrase(String)
 }
 
 /// 调试面板使用的单轮明细。
@@ -51,6 +65,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
     public var actionTags: [ActionTag]
     public var commandTags: [AssistantCommand]
     public var skippedSentenceCount: Int
+    public var bargeInTrigger: BargeInTriggerKind?
     public var metrics: TurnMetrics
 
     public init(
@@ -65,6 +80,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         actionTags: [ActionTag] = [],
         commandTags: [AssistantCommand] = [],
         skippedSentenceCount: Int = 0,
+        bargeInTrigger: BargeInTriggerKind? = nil,
         metrics: TurnMetrics
     ) {
         self.turnID = turnID
@@ -78,6 +94,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         self.actionTags = actionTags
         self.commandTags = commandTags
         self.skippedSentenceCount = skippedSentenceCount
+        self.bargeInTrigger = bargeInTrigger
         self.metrics = metrics
     }
 }
@@ -96,6 +113,13 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var lastErrorMessage: String?
     public var recentTurns: [TurnDebugRecord]
     public var latencyRecorder: LatencyRecorder
+    public var bargeInParams: BargeInParams
+    public var isUserEffectivelyLooking: Bool?
+    public var estimatedRemainingPlaybackDuration: TimeInterval?
+    public var isResponseTextStreaming: Bool
+    public var stopPhraseStatus: StopPhraseRecognizerStatus
+    public var lastStopPhraseTranscript: String?
+    public var lastMatchedStopPhrase: String?
 
     public init(
         connectionState: ConnectionState,
@@ -109,7 +133,14 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         uploadedAudioBytes: Int64,
         lastErrorMessage: String?,
         recentTurns: [TurnDebugRecord],
-        latencyRecorder: LatencyRecorder
+        latencyRecorder: LatencyRecorder,
+        bargeInParams: BargeInParams = BargeInParams(),
+        isUserEffectivelyLooking: Bool? = nil,
+        estimatedRemainingPlaybackDuration: TimeInterval? = nil,
+        isResponseTextStreaming: Bool = false,
+        stopPhraseStatus: StopPhraseRecognizerStatus = .idle,
+        lastStopPhraseTranscript: String? = nil,
+        lastMatchedStopPhrase: String? = nil
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -123,6 +154,13 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.lastErrorMessage = lastErrorMessage
         self.recentTurns = recentTurns
         self.latencyRecorder = latencyRecorder
+        self.bargeInParams = bargeInParams
+        self.isUserEffectivelyLooking = isUserEffectivelyLooking
+        self.estimatedRemainingPlaybackDuration = estimatedRemainingPlaybackDuration
+        self.isResponseTextStreaming = isResponseTextStreaming
+        self.stopPhraseStatus = stopPhraseStatus
+        self.lastStopPhraseTranscript = lastStopPhraseTranscript
+        self.lastMatchedStopPhrase = lastMatchedStopPhrase
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
@@ -149,7 +187,12 @@ public protocol ConversationEngineDiagnostics: Sendable {
     func recordThinkingShown(at timestamp: TimeInterval) async
     func updateVoiceGateKind(_ kind: VoiceGateKind) async
     func updateVoiceGateParams(_ params: VoiceGateParams) async
+    func updateBargeInParams(_ params: BargeInParams) async
     func updatePlaybackGain(_ gain: Float) async
     func resetDiagnostics() async
     func reconnectNow() async
+}
+
+public extension ConversationEngineDiagnostics {
+    func updateBargeInParams(_ params: BargeInParams) async {}
 }

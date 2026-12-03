@@ -588,6 +588,122 @@ struct AvatarDebugPanel: View {
                     )
                 }
 
+                Divider()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("嘟嘴 · 撅嘴 (mouthPucker)")
+                            .font(.caption)
+                        Spacer()
+                        Text(String(format: "%.2f", scene.poutMouthPucker))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(scene.poutMouthPucker) },
+                            set: {
+                                scene.setPoutPresetTuning(
+                                    mouthPucker: Float($0),
+                                    cheekPuff: scene.poutCheekPuff,
+                                    browDown: scene.poutBrowDown,
+                                    browInnerUp: scene.poutBrowInnerUp
+                                )
+                            }
+                        ),
+                        in: 0...1
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("嘟嘴 · 鼓腮 (cheekPuff)")
+                            .font(.caption)
+                        Spacer()
+                        Text(String(format: "%.2f", scene.poutCheekPuff))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(scene.poutCheekPuff) },
+                            set: {
+                                scene.setPoutPresetTuning(
+                                    mouthPucker: scene.poutMouthPucker,
+                                    cheekPuff: Float($0),
+                                    browDown: scene.poutBrowDown,
+                                    browInnerUp: scene.poutBrowInnerUp
+                                )
+                            }
+                        ),
+                        in: 0...1
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("嘟嘴 · 轻皱眉 (browDown)")
+                            .font(.caption)
+                        Spacer()
+                        Text(String(format: "%.2f", scene.poutBrowDown))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(scene.poutBrowDown) },
+                            set: {
+                                scene.setPoutPresetTuning(
+                                    mouthPucker: scene.poutMouthPucker,
+                                    cheekPuff: scene.poutCheekPuff,
+                                    browDown: Float($0),
+                                    browInnerUp: scene.poutBrowInnerUp
+                                )
+                            }
+                        ),
+                        in: 0...1
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("嘟嘴 · 委屈抬眉 (browInnerUp)")
+                            .font(.caption)
+                        Spacer()
+                        Text(String(format: "%.2f", scene.poutBrowInnerUp))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(scene.poutBrowInnerUp) },
+                            set: {
+                                scene.setPoutPresetTuning(
+                                    mouthPucker: scene.poutMouthPucker,
+                                    cheekPuff: scene.poutCheekPuff,
+                                    browDown: scene.poutBrowDown,
+                                    browInnerUp: Float($0)
+                                )
+                            }
+                        ),
+                        in: 0...1
+                    )
+                }
+
+                HStack(spacing: 10) {
+                    Button("预览嘟嘴") {
+                        scene.applyPoutPresetToDebugWeights()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(scene.isPreviewingPout ? .accentColor : .secondary)
+
+                    Button("模拟打断嘟嘴") {
+                        scene.triggerDebugPout()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .controlSize(.small)
+
                 Button("重置微调为当前默认值", role: .destructive) {
                     scene.resetEyeTuning()
                 }

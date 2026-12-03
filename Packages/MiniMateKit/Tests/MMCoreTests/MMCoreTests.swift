@@ -132,4 +132,35 @@ struct MMCoreContractTests {
             #expect(try decoder.decode(GazeGateDecision.self, from: data) == decision)
         }
     }
+
+    @Test("BargeInReason 与 ConversationEvent.assistantSpeechInterrupted 契约")
+    func bargeInReasonAndInterruptedEventContract() throws {
+        #expect(BargeInReason.allCases == [.userBargeIn, .stopPhrase])
+        #expect(BargeInReason.userBargeIn.rawValue == "userBargeIn")
+        #expect(BargeInReason.stopPhrase.rawValue == "stopPhrase")
+
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        for reason in BargeInReason.allCases {
+            let data = try encoder.encode(reason)
+            #expect(try decoder.decode(BargeInReason.self, from: data) == reason)
+        }
+
+        #expect(
+            ConversationEvent.assistantSpeechInterrupted(.userBargeIn)
+                == .assistantSpeechInterrupted(.userBargeIn)
+        )
+        #expect(
+            ConversationEvent.assistantSpeechInterrupted(.userBargeIn)
+                != .assistantSpeechInterrupted(.stopPhrase)
+        )
+        #expect(
+            ConversationEvent.assistantSpeechInterrupted(.userBargeIn)
+                != .assistantSpeechEnded
+        )
+        #expect(
+            ConversationEvent.assistantSpeechInterrupted(.stopPhrase)
+                != .assistantSpeechEnded
+        )
+    }
 }

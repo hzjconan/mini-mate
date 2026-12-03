@@ -63,6 +63,11 @@ public enum GateDecision: Sendable, Equatable {
 public protocol VoiceActivityGate: Sendable {
     mutating func process(_ chunk: AudioChunk, threshold: GateThreshold) -> GateDecision
     mutating func reset()
+    mutating func forceOpen()
+}
+
+public extension VoiceActivityGate {
+    mutating func forceOpen() {}
 }
 
 /// 供 EnergyVoiceGate 与 SpeechDetectorGate 共用的纯逻辑定时/预缓冲状态机。
@@ -128,6 +133,14 @@ public struct VoiceGateStateMachine: Sendable {
         trailingSilence = 0
         preRoll.clear()
     }
+
+    /// 供 1a 声学打断后无缝进入开启态续传用户新话，随后按正常静音拖尾时长关闭。
+    public mutating func forceOpen() {
+        isOpen = true
+        consecutiveSpeech = 0
+        trailingSilence = 0
+        preRoll.clear()
+    }
 }
 
 /// 能量（RMS dBFS）+ 采样率无关过零率的确定性人声闸门。
@@ -160,6 +173,10 @@ public struct EnergyVoiceGate: VoiceActivityGate, Sendable {
         stateMachine.reset()
         lastMeasuredDBFS = -120.0
         lastEstimatedZCRHz = 0.0
+    }
+
+    public mutating func forceOpen() {
+        stateMachine.forceOpen()
     }
 
     /// 计算块 RMS 电平（dBFS，静音返 -120.0）与等效过零频率（Hz）。

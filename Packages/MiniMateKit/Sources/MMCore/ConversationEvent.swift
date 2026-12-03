@@ -1,3 +1,11 @@
+/// 助手说话被打断的触发来源（003 US4）。
+public enum BargeInReason: String, CaseIterable, Codable, Sendable {
+    /// 1a：注视小瓜期间插话或服务端打断，随后进入 Listening 开启新轮。
+    case userBargeIn
+    /// 1b：未注视期间命中端侧停口令，仅停播结束旧轮，不开启新轮。
+    case stopPhrase
+}
+
 /// 对话事件。M1 仅由调试面板注入，M2 由 ConversationEngine 产出。
 public enum ConversationEvent: Sendable, Equatable {
     case userSpeechStarted
@@ -9,6 +17,8 @@ public enum ConversationEvent: Sendable, Equatable {
     case assistantText(String)
     case assistantSpeechStarted
     case assistantSpeechEnded
+    /// 003 US4：助手正在说话时被用户打断（用于触发内部嘟嘴反馈，E-2 / 1b 均适用）。
+    case assistantSpeechInterrupted(BargeInReason)
     /// 0–1 音频电平，驱动口型。
     case assistantAudioLevel(Float)
     /// 005：模型输出的 App 指令，情绪状态机忽略。

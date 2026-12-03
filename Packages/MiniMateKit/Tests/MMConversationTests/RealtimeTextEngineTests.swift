@@ -117,17 +117,20 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     private let connectError: (any Error)?
     private let finishUserTurnError: (any Error)?
     private let suspendsClose: Bool
+    private let onAction: (@Sendable (String) -> Void)?
     private let state: OSAllocatedUnfairLock<State>
     let output: AsyncThrowingStream<RealtimeOutput, any Error>
 
     init(
         connectError: (any Error)? = nil,
         finishUserTurnError: (any Error)? = nil,
-        suspendsClose: Bool = false
+        suspendsClose: Bool = false,
+        onAction: (@Sendable (String) -> Void)? = nil
     ) {
         self.connectError = connectError
         self.finishUserTurnError = finishUserTurnError
         self.suspendsClose = suspendsClose
+        self.onAction = onAction
         let pair = AsyncThrowingStream<RealtimeOutput, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
         self.output = pair.0
         self.state = OSAllocatedUnfairLock(initialState: State(continuation: pair.1))
@@ -183,10 +186,12 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     }
 
     func cancelResponse() async {
+        onAction?("session.cancelResponse")
         state.withLock { $0.cancelCount += 1 }
     }
 
     func clearInputBuffer() async {
+        onAction?("session.clearInputBuffer")
         state.withLock { s in
             s.clearCount += 1
             s.sentChunkCountAtLastClear = s.sentChunkCount
@@ -380,11 +385,13 @@ private func makeSilenceChunk(duration: TimeInterval = 0.02, sampleRate: Int = 1
 }
 
 private func makeEngine(
-    audioIO: FakeAudioIO,
+    audioIO: any AudioIO,
     sessionFactory: SessionFactoryBox,
-    tts: FakeTTSProvider,
+    tts: any TTSProvider,
     clock: EngineManualClock,
-    reconnectDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
+    reconnectDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)],
+    stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
+    bargeInParams: BargeInParams = BargeInParams()
 ) -> RealtimeTextConversationEngine {
     RealtimeTextConversationEngine(
         audioIO: audioIO,
@@ -398,12 +405,14 @@ private func makeEngine(
                 return SpeechDetectorGate(params: params, enableSystemAnalyzer: false)
             }
         },
+        stopPhraseRecognizer: stopPhraseRecognizer,
         clock: clock,
         config: RealtimeTextConversationEngineConfig(
             driverID: "controlled-realtime",
             reconnectDelays: reconnectDelays,
             connectTimeout: .seconds(10),
-            voiceGateKind: .energy
+            voiceGateKind: .energy,
+            bargeInParams: bargeInParams
         )
     )
 }
@@ -1404,7 +1413,7 @@ struct RealtimeTextEngineTests {
         let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
         let session = ControlledRealtimeSession()
         let factory = SessionFactoryBox(sessions: [session])
-        let tts = FakeTTSProvider(millisecondsPerCharacter: 20, chunkDurationMilliseconds: 20, clock: clock)
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
         let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
         let recorder = EventRecorder(clock: clock)
         let eventTask = startEventRecorder(engine: engine, recorder: recorder)
@@ -1421,8 +1430,8 @@ struct RealtimeTextEngineTests {
         }
         #expect(turn1Speaking)
 
-        // 播放期间用户以足够大声（> playbackBoostDB）开口抢占开启 Turn 2
-        for index in 0..<6 {
+        // 播放期间用户以足够大声（> playbackBoostDB）连续开口 >= 250 ms（13 × 20 ms = 260 ms）抢占开启 Turn 2
+        for index in 0..<13 {
             audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(1000 + index)))
         }
         let turn2StartedAndOldEnded = await spinUntil {
@@ -1747,6 +1756,1200 @@ struct RealtimeTextEngineTests {
         let userStoppedAt = try #require(completedTurn.metrics.userStoppedAt)
         let firstTextAt = try #require(completedTurn.metrics.firstTextAt)
         #expect(firstTextAt >= userStoppedAt)
+        await engine.stop()
+    }
+
+    // MARK: - 003 Phase 6（US4 打断：T043 确定性测试矩阵）
+
+    private final class CallOrderSpy: @unchecked Sendable {
+        private let state = OSAllocatedUnfairLock(initialState: [String]())
+
+        func record(_ label: String) {
+            state.withLock { $0.append(label) }
+        }
+
+        var entries: [String] {
+            state.withLock { $0 }
+        }
+    }
+
+    private final class OrderRecordingAudioIO: AudioIO, @unchecked Sendable {
+        let base: FakeAudioIO
+        let spy: CallOrderSpy
+
+        init(base: FakeAudioIO, spy: CallOrderSpy) {
+            self.base = base
+            self.spy = spy
+        }
+
+        var input: AsyncStream<AudioChunk> { base.input }
+        var outputLevel: AsyncStream<Float> { base.outputLevel }
+        var sessionEvents: AsyncStream<AudioSessionEvent> { base.sessionEvents }
+        var isPlaying: Bool { get async { await base.isPlaying } }
+        var remainingInterruptiblePlaybackDuration: TimeInterval {
+            get async { await base.remainingInterruptiblePlaybackDuration }
+        }
+
+        func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool) async {
+            await base.enqueue(chunk, turnID: turnID, interruptible: interruptible)
+        }
+
+        func flush() async {
+            spy.record("audioIO.flush")
+            await base.flush()
+        }
+
+        func cancel(turnID: UUID) async {
+            await base.cancel(turnID: turnID)
+        }
+
+        func start() async throws { try await base.start() }
+        func stop() async { await base.stop() }
+        func waitForTurnPlaybackEnd(_ turnID: UUID) async { await base.waitForTurnPlaybackEnd(turnID) }
+        func setPlaybackGain(_ gain: Float) async { await base.setPlaybackGain(gain) }
+    }
+
+    private final class OrderRecordingTTSProvider: TTSProvider, @unchecked Sendable {
+        let base: FakeTTSProvider
+        let spy: CallOrderSpy
+
+        init(base: FakeTTSProvider, spy: CallOrderSpy) {
+            self.base = base
+            self.spy = spy
+        }
+
+        var outputFormat: AudioFormatDescription { base.outputFormat }
+
+        func synthesize(_ text: String, emotion: EmotionTag) -> AsyncThrowingStream<AudioChunk, Error> {
+            base.synthesize(text, emotion: emotion)
+        }
+
+        func cancelAll() async {
+            spy.record("tts.cancelAll")
+            await base.cancelAll()
+        }
+    }
+
+    @Test("T043 1a + B-4 + E-2：注视中插话严格遵守调用序、事件序、preRoll 续传与 M_bargein 记录")
+    func bargeIn1aStrictB4OrderE2EventsPreRollAndMBargeIn() async throws {
+        let clock = EngineManualClock()
+        let spy = CallOrderSpy()
+        let rawAudioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let audioIO = OrderRecordingAudioIO(base: rawAudioIO, spy: spy)
+        let session = ControlledRealtimeSession(onAction: { spy.record($0) })
+        let factory = SessionFactoryBox(sessions: [session])
+        let rawTTS = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let tts = OrderRecordingTTSProvider(base: rawTTS, spy: spy)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: rawAudioIO, recorder: recorder)
+
+        session.emit(.textDelta("<emo:happy>这是一段很长很长很长的测试回复内容用于验证打断。"))
+        session.emit(.responseDone)
+
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !rawAudioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 注视中喂 13 × 20 ms = 260 ms >= 250 ms 强人声触发 1a
+        for index in 0..<13 {
+            rawAudioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(5000 + index)))
+        }
+
+        let interrupted = await spinUntil {
+            recorder.count(of: .userSpeechStarted) == 2
+                && recorder.count(of: .assistantSpeechEnded) == 1
+                && recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+        }
+        #expect(interrupted)
+
+        // 1) B-4 严格调用序：audioIO.flush < tts.cancelAll < session.cancelResponse < session.clearInputBuffer
+        let entries = spy.entries
+        let flushIdx = try #require(entries.firstIndex(of: "audioIO.flush"))
+        let ttsCancelIdx = try #require(entries.firstIndex(of: "tts.cancelAll"))
+        let respCancelIdx = try #require(entries.firstIndex(of: "session.cancelResponse"))
+        let clearIdx = try #require(entries.firstIndex(of: "session.clearInputBuffer"))
+        #expect(flushIdx < ttsCancelIdx)
+        #expect(ttsCancelIdx < respCancelIdx)
+        #expect(respCancelIdx < clearIdx)
+
+        // 2) E-2 严格事件序：新轮 .userSpeechStarted < 旧轮 .assistantSpeechEnded < .assistantSpeechInterrupted(.userBargeIn)
+        let events = recorder.events
+        let secondUserStart = try #require(
+            events.enumerated().filter { $0.element == .userSpeechStarted }.map(\.offset).dropFirst().first
+        )
+        let firstEnded = try #require(events.firstIndex(of: .assistantSpeechEnded))
+        let interruptedIdx = try #require(events.firstIndex(of: .assistantSpeechInterrupted(.userBargeIn)))
+        #expect(secondUserStart < firstEnded)
+        #expect(firstEnded < interruptedIdx)
+
+        // 3) preRoll 在 clearInputBuffer 之后上传
+        let preRollUploaded = await spinUntil {
+            session.sentChunkCount > session.sentChunkCountAtLastClear
+        }
+        #expect(preRollUploaded)
+        #expect(session.clearCount >= 1)
+
+        // 4) M_bargein 已写入旧轮 TurnMetrics 与 LatencyRecorder
+        let diag = await engine.currentDiagnostics()
+        let oldTurn = try #require(diag.recentTurns.first { $0.bargeInTrigger == .userAcoustic })
+        let mBargeIn = try #require(oldTurn.metrics.mBargeIn)
+        #expect(mBargeIn >= 0)
+        #expect(diag.latencyRecorder.samples(for: TurnMetrics.bargeInMetricKey).count == 1)
+
+        await engine.stop()
+    }
+
+    @Test("T043 TTS-5：被打断后旧 turn 预取/迟到 TTS 块严禁再入队")
+    func bargeInTTS5OldTurnLateChunksNeverEnqueueAfterCancel() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(
+            millisecondsPerCharacter: 250,
+            chunkDurationMilliseconds: 20,
+            chunkDelay: .milliseconds(50),
+            clock: clock
+        )
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+
+        session.emit(.textDelta("<emo:gentle>第一句很长很长很长的话。第二句也很长很长。"))
+
+        let turn1Speaking = await spinUntil {
+            if recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty {
+                return true
+            }
+            clock.advance(by: 0.05)
+            return false
+        }
+        #expect(turn1Speaking)
+        let oldTurnID = try #require(audioIO.enqueuedItems.first?.turnID)
+
+        for index in 0..<13 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(6000 + index)))
+        }
+        let interrupted = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+        }
+        #expect(interrupted)
+
+        let oldTurnCountAtInterrupt = audioIO.enqueuedItems.filter { $0.turnID == oldTurnID }.count
+        // 模拟旧轮迟到 textDelta 与时钟推进让旧预取完成
+        session.emit(.textDelta("第三句迟到残余文本。"))
+        session.emit(.responseDone)
+        clock.advance(by: 1.0)
+        for _ in 0..<200 { await Task.yield() }
+
+        let oldTurnCountAfterLateEvents = audioIO.enqueuedItems.filter { $0.turnID == oldTurnID }.count
+        #expect(oldTurnCountAfterLateEvents == oldTurnCountAtInterrupt)
+        await engine.stop()
+    }
+
+    @Test("T043 剩余时长保护：responseDone 后剩余 < 2.0 s 忽略 1a/服务端/1b；responseDone 未到达始终允许打断")
+    func minRemainingPlaybackProtectionAndStreamingAllowance() async throws {
+        // 1) responseDone 已到达且剩余仅 1.5 s (< 2.0 s)：1a / 服务端 / 1b 均不触发
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = FakeTTSProvider(millisecondsPerCharacter: 100, chunkDurationMilliseconds: 20, clock: clock)
+            let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+            let engine = makeEngine(
+                audioIO: audioIO,
+                sessionFactory: factory,
+                tts: tts,
+                clock: clock,
+                stopPhraseRecognizer: stopRecognizer
+            )
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            engine.setUserLookingAtScreen(true)
+            await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+
+            // 10 字 × 0.1 s = 1.0 s，并覆盖 AudioIO 剩余时长为 1.5 s (< 2.0 s)
+            audioIO.setRemainingInterruptibleDurationOverride(1.5)
+            session.emit(.textDelta("<emo:neutral>短回答一二三四五六七。"))
+            session.emit(.responseDone)
+
+            let speaking = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+            }
+            #expect(speaking)
+            // 等待 playSentence 把当前句所有 chunk 入队并进入 waitForTurnPlaybackEnd（确保 activeSentenceRemaining 已清零）
+            let allEnqueued = await spinUntil { audioIO.enqueuedItems.count >= 50 }
+            #expect(allEnqueued)
+
+            // 1a：喂 400 ms (20 × 20 ms) 强人声，不触发打断
+            let beforeCount = await engine.processedInputChunkCount()
+            for index in 0..<20 {
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(7000 + index)))
+            }
+            _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeCount + 20 }
+            #expect(audioIO.flushCount == 0)
+            #expect(recorder.count(of: .userSpeechStarted) == 1)
+
+            // 服务端 speechStarted：同样被剩余时长保护忽略
+            session.emit(.speechStarted)
+            for _ in 0..<200 { await Task.yield() }
+            #expect(audioIO.flushCount == 0)
+            #expect(recorder.count(of: .userSpeechStarted) == 1)
+
+            // 1b：未注视超过宽限也不启动端侧停口令识别
+            engine.setUserLookingAtScreen(false)
+            clock.advance(by: 1.2)
+            let before1bCount = await engine.processedInputChunkCount()
+            for index in 0..<10 {
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(7100 + index)))
+            }
+            _ = await spinUntilAsync { await engine.processedInputChunkCount() >= before1bCount + 10 }
+            #expect(stopRecognizer.startListeningCount == 0)
+            #expect(audioIO.flushCount == 0)
+            await engine.stop()
+        }
+
+        // 2) responseDone 未到达时，即使已入队音频仅 0.5 s，依然允许 1a 打断
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = FakeTTSProvider(millisecondsPerCharacter: 50, chunkDurationMilliseconds: 20, clock: clock)
+            let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            engine.setUserLookingAtScreen(true)
+            await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+
+            audioIO.setRemainingInterruptibleDurationOverride(0.5)
+            // 不发 responseDone，模拟模型仍在流式输出（后续字触发首句切出，第二句仍在缓冲区）
+            session.emit(.textDelta("<emo:neutral>第一句短文本。还在继续输出"))
+            let speaking = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+            }
+            #expect(speaking)
+
+            for index in 0..<13 {
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(7200 + index)))
+            }
+            let interrupted = await spinUntil {
+                recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+            }
+            #expect(interrupted)
+            #expect(audioIO.flushCount >= 1)
+            await engine.stop()
+        }
+    }
+
+    @Test("T043 1b 停口令：未注视超宽限激活 1b、PV-1 零上传、命中停播不续轮与 0.8 s 尾音抑制")
+    func bargeIn1bStopPhrasePV1SilentStopAndPostSuppressionWindow() async throws {
+        let clock = EngineManualClock()
+        let spy = CallOrderSpy()
+        let rawAudioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let audioIO = OrderRecordingAudioIO(base: rawAudioIO, spy: spy)
+        let session = ControlledRealtimeSession(onAction: { spy.record($0) })
+        let factory = SessionFactoryBox(sessions: [session])
+        let rawTTS = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let tts = OrderRecordingTTSProvider(base: rawTTS, spy: spy)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        let prepared = await spinUntil { stopRecognizer.prepareCount == 1 }
+        #expect(prepared)
+
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: rawAudioIO, recorder: recorder)
+
+        session.emit(.textDelta("<emo:gentle>这是一段很长很长很长用于验证端侧停口令的回答内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !rawAudioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 移开视线并等待宽限期（1.0 s）过期
+        engine.setUserLookingAtScreen(false)
+        for _ in 0..<50 { await Task.yield() }
+        clock.advance(by: 1.1)
+        let gazeExpired = await spinUntilAsync {
+            await engine.currentDiagnostics().isUserEffectivelyLooking == false
+        }
+        #expect(gazeExpired)
+
+        // 1) 未注视超宽限后喂 400 ms 强人声：不触发 1a、不上传云端（PV-1）、1b 启动并收到音频块
+        let sentBefore1b = session.sentChunkCount
+        let finishTurnsBefore1b = session.finishUserTurnCount
+        let processedBefore = await engine.processedInputChunkCount()
+        for index in 0..<20 {
+            rawAudioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(8000 + index)))
+        }
+        let processed1b = await spinUntilAsync {
+            await engine.processedInputChunkCount() >= processedBefore + 20
+        }
+        #expect(processed1b)
+        #expect(session.sentChunkCount == sentBefore1b)
+        #expect(recorder.count(of: .userSpeechStarted) == 1)
+        #expect(stopRecognizer.startListeningCount == 1)
+        #expect(stopRecognizer.appendedChunkCount >= 20)
+
+        // 2) 端侧 partial 命中 "别说了"：严格 B-4、不发 .userSpeechStarted、不开启新轮、发 .assistantSpeechInterrupted(.stopPhrase)
+        stopRecognizer.emitTranscript("好了别说了", isFinal: false)
+        let stoppedByPhrase = await spinUntil {
+            recorder.count(of: .assistantSpeechEnded) == 1
+                && recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1
+        }
+        #expect(stoppedByPhrase)
+        #expect(recorder.count(of: .userSpeechStarted) == 1)
+        #expect(session.finishUserTurnCount == finishTurnsBefore1b)
+        #expect(stopRecognizer.stopListeningCount >= 1)
+
+        let entries = spy.entries
+        let flushIdx = try #require(entries.firstIndex(of: "audioIO.flush"))
+        let ttsCancelIdx = try #require(entries.firstIndex(of: "tts.cancelAll"))
+        let respCancelIdx = try #require(entries.firstIndex(of: "session.cancelResponse"))
+        let clearIdx = try #require(entries.firstIndex(of: "session.clearInputBuffer"))
+        #expect(flushIdx < ttsCancelIdx)
+        #expect(ttsCancelIdx < respCancelIdx)
+        #expect(respCancelIdx < clearIdx)
+
+        let diag = await engine.currentDiagnostics()
+        #expect(diag.lastMatchedStopPhrase == "别说了")
+        let stoppedTurn = try #require(diag.recentTurns.first { $0.bargeInTrigger == .stopPhrase("别说了") })
+        #expect(stoppedTurn.metrics.mBargeIn != nil)
+        #expect(diag.latencyRecorder.samples(for: TurnMetrics.bargeInMetricKey).count == 1)
+
+        // 3) 尾音抑制窗口（0.8 s）：0.3 s 内继续喂强人声被抑制，不开启新轮
+        clock.advance(by: 0.3)
+        let processedBeforeTail = await engine.processedInputChunkCount()
+        for index in 0..<10 {
+            rawAudioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(8100 + index)))
+        }
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= processedBeforeTail + 10 }
+        #expect(recorder.count(of: .userSpeechStarted) == 1)
+        #expect(session.sentChunkCount == sentBefore1b)
+
+        // 超过 0.8 s 后正常开口可开启下一轮
+        clock.advance(by: 0.6)
+        for index in 0..<6 {
+            rawAudioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(8200 + index)))
+        }
+        let nextTurnOpened = await spinUntil { recorder.count(of: .userSpeechStarted) == 2 }
+        #expect(nextTurnOpened)
+        await engine.stop()
+    }
+
+    @Test("T043 异常降级：1b 无权限或离线模型不可用时静默降级，仅 1a 正常生效")
+    func stopPhraseRecognizerSilentDegradationPreserves1a() async throws {
+        let degradedStatuses: [StopPhraseRecognizerStatus] = [
+            .permissionDenied,
+            .unavailable(reason: "离线模型未安装"),
+        ]
+
+        for degradedStatus in degradedStatuses {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+            let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: degradedStatus, clock: clock)
+            let engine = makeEngine(
+                audioIO: audioIO,
+                sessionFactory: factory,
+                tts: tts,
+                clock: clock,
+                stopPhraseRecognizer: stopRecognizer
+            )
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            let statusReflected = await spinUntilAsync {
+                await engine.currentDiagnostics().stopPhraseStatus == degradedStatus
+            }
+            #expect(statusReflected)
+
+            engine.setUserLookingAtScreen(true)
+            await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+            session.emit(.textDelta("<emo:gentle>这是一段很长很长的回答用于验证降级。"))
+            session.emit(.responseDone)
+            let speaking = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+            }
+            #expect(speaking)
+
+            // 未注视超宽限期间喂强人声：不崩、不误触 1a
+            engine.setUserLookingAtScreen(false)
+            for _ in 0..<50 { await Task.yield() }
+            clock.advance(by: 1.2)
+            let gazeExpired = await spinUntilAsync {
+                await engine.currentDiagnostics().isUserEffectivelyLooking == false
+            }
+            #expect(gazeExpired)
+            let beforeUnseen = await engine.processedInputChunkCount()
+            for index in 0..<15 {
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(9000 + index)))
+            }
+            _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeUnseen + 15 }
+            #expect(recorder.count(of: .userSpeechStarted) == 1)
+            #expect(stopRecognizer.startListeningCount == 0)
+
+            // 恢复注视后 1a 正常触发
+            engine.setUserLookingAtScreen(true)
+            for index in 0..<13 {
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(9100 + index)))
+            }
+            let bargeIn1aWorked = await spinUntil {
+                recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+            }
+            #expect(bargeIn1aWorked)
+            await engine.stop()
+        }
+    }
+
+    @Test("T043 回归：正常播完、stop、网络断线、手动 interrupt 与抢占 thinking 均不发 assistantSpeechInterrupted")
+    func nonBargeInExitsNeverEmitAssistantSpeechInterrupted() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session1, session2])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+
+        // 1) 手动 interrupt() 不发 assistantSpeechInterrupted
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session1.emit(.textDelta("<emo:gentle>手动打断测试长文本内容一二三四。"))
+        session1.emit(.responseDone)
+        let speaking1 = await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 }
+        #expect(speaking1)
+        engine.interrupt()
+        let ended1 = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+        #expect(ended1)
+
+        // 2) 抢占 .thinking 不发 assistantSpeechInterrupted
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        let thinking2 = await spinUntil { recorder.count(of: .userSpeechEnded) == 2 }
+        #expect(thinking2)
+        for index in 0..<6 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(9500 + index)))
+        }
+        let preempted = await spinUntil { recorder.count(of: .userSpeechStarted) == 3 }
+        #expect(preempted)
+
+        // 3) 网络断线不发 assistantSpeechInterrupted
+        session1.finishOutput(throwing: RealtimeError.network(underlying: "drop"))
+        let reconnecting = await spinUntilAsync {
+            await engine.currentDiagnostics().connectionState == .reconnecting(attempt: 1)
+        }
+        #expect(reconnecting)
+        for _ in 0..<50 { await Task.yield() }
+        clock.advance(by: 0.6)
+        let reconnected = await spinUntil { session2.connectCount == 1 }
+        #expect(reconnected)
+
+        // 4) 正常播完 + stop() 不发 assistantSpeechInterrupted
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session2.emit(.textDelta("<emo:neutral>正常播完。"))
+        session2.emit(.responseDone)
+        let speaking2 = await spinUntil { recorder.count(of: .assistantSpeechStarted) >= 2 }
+        #expect(speaking2)
+        for _ in 0..<5 {
+            clock.advance(by: 5.0)
+            await Task.yield()
+        }
+        await engine.stop()
+
+        let hasInterrupted = recorder.events.contains { event in
+            if case .assistantSpeechInterrupted = event { return true }
+            return false
+        }
+        #expect(hasInterrupted == false)
+    }
+
+    private final class SuspendingStopPhraseRecognizer: StopPhraseRecognizer, @unchecked Sendable {
+        private struct State {
+            var status: StopPhraseRecognizerStatus = .idle
+            var lastTranscript: String?
+            var startListeningCount = 0
+            var stopListeningCount = 0
+            var appendedChunkCount = 0
+            var startSuspended = false
+            var startContinuation: CheckedContinuation<Void, Never>?
+            var continuation: AsyncStream<StopPhraseMatch>.Continuation?
+        }
+
+        private let state: OSAllocatedUnfairLock<State>
+        let matches: AsyncStream<StopPhraseMatch>
+
+        init() {
+            let pair = AsyncStream<StopPhraseMatch>.makeStream(bufferingPolicy: .bufferingNewest(8))
+            self.matches = pair.0
+            self.state = OSAllocatedUnfairLock(initialState: State(continuation: pair.1))
+        }
+
+        var status: StopPhraseRecognizerStatus {
+            get async { state.withLock { $0.status } }
+        }
+
+        var lastTranscript: String? {
+            get async { state.withLock { $0.lastTranscript } }
+        }
+
+        var isStartSuspended: Bool { state.withLock { $0.startSuspended } }
+        var startListeningCount: Int { state.withLock { $0.startListeningCount } }
+        var stopListeningCount: Int { state.withLock { $0.stopListeningCount } }
+        var appendedChunkCount: Int { state.withLock { $0.appendedChunkCount } }
+
+        func prepare() async {}
+
+        func startListening(stopPhrases: [String]) async {
+            await withCheckedContinuation { continuation in
+                state.withLock { s in
+                    s.startListeningCount += 1
+                    s.startSuspended = true
+                    s.startContinuation = continuation
+                }
+            }
+            state.withLock { s in
+                s.startSuspended = false
+                s.status = .listening
+            }
+        }
+
+        func releaseStart() {
+            let continuation = state.withLock { s -> CheckedContinuation<Void, Never>? in
+                let c = s.startContinuation
+                s.startContinuation = nil
+                return c
+            }
+            continuation?.resume()
+        }
+
+        func append(_ chunk: AudioChunk) async {
+            state.withLock { s in
+                s.appendedChunkCount += 1
+            }
+        }
+
+        func stopListening() async {
+            state.withLock { s in
+                s.stopListeningCount += 1
+                s.status = .idle
+            }
+        }
+
+        deinit {
+            let conts = state.withLock { s -> (CheckedContinuation<Void, Never>?, AsyncStream<StopPhraseMatch>.Continuation?) in
+                let sc = s.startContinuation
+                let mc = s.continuation
+                s.startContinuation = nil
+                s.continuation = nil
+                return (sc, mc)
+            }
+            conts.0?.resume()
+            conts.1?.finish()
+        }
+    }
+
+    @Test("回归 #2：1b 识别器中途因瞬态错误/isFinal 退回 .idle 后自动重启监听并命中停口令")
+    func bargeIn1bRecoversAfterTransientDropToIdle() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session.emit(.textDelta("<emo:gentle>这是一段很长很长用于验证端侧停口令自愈的长回复内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        engine.setUserLookingAtScreen(false)
+        for _ in 0..<50 { await Task.yield() }
+        clock.advance(by: 1.1)
+        let gazeExpired = await spinUntilAsync {
+            await engine.currentDiagnostics().isUserEffectivelyLooking == false
+        }
+        #expect(gazeExpired)
+
+        // 首帧启动 1b
+        let before1 = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 9600))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= before1 + 1 }
+        #expect(stopRecognizer.startListeningCount == 1)
+
+        // 模拟底层瞬态错误（如 1110）/ isFinal 退回 .idle
+        stopRecognizer.simulateTransientDropToIdle()
+
+        // 后续音频块应先观测到 .idle 并自动重启监听（startListeningCount == 2）
+        let before2 = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 9601))
+        audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 9602))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= before2 + 2 }
+        #expect(stopRecognizer.startListeningCount == 2)
+        #expect(await stopRecognizer.status == .listening)
+
+        // 重启后命中停口令正常静默停播
+        stopRecognizer.emitTranscript("停一下", isFinal: false)
+        let stopped = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1
+        }
+        #expect(stopped)
+        #expect(recorder.count(of: .userSpeechStarted) == 1)
+        await engine.stop()
+    }
+
+    @Test("回归 #3：startListening 挂起期间触发 setMuted(true) 或 stop()，底层识别器回到 .idle 且零泄漏 append")
+    func bargeIn1bSuspendedStartListeningCancelledByMuteAndStopWithoutLeak() async throws {
+        // 1) 挂起期间 setMuted(true)
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+            let stopRecognizer = SuspendingStopPhraseRecognizer()
+            let engine = makeEngine(
+                audioIO: audioIO,
+                sessionFactory: factory,
+                tts: tts,
+                clock: clock,
+                stopPhraseRecognizer: stopRecognizer
+            )
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            engine.setUserLookingAtScreen(true)
+            await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+            session.emit(.textDelta("<emo:gentle>这是一段很长很长用于测试挂起静音竞态的回答。"))
+            session.emit(.responseDone)
+            let speaking = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+            }
+            #expect(speaking)
+
+            engine.setUserLookingAtScreen(false)
+            for _ in 0..<50 { await Task.yield() }
+            clock.advance(by: 1.1)
+            let gazeExpired = await spinUntilAsync {
+                await engine.currentDiagnostics().isUserEffectivelyLooking == false
+            }
+            #expect(gazeExpired)
+
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 9700))
+            let suspended = await spinUntil { stopRecognizer.isStartSuspended }
+            #expect(suspended)
+
+            // 在 startListening 挂起期间触发静音
+            engine.setMuted(true)
+            let muted = await spinUntilAsync { await engine.currentDiagnostics().gateState == .muted }
+            #expect(muted)
+
+            // 释放挂起的 startListening，确认自动立即 stopListening 回到 .idle 且零 append
+            stopRecognizer.releaseStart()
+            let settledIdle = await spinUntilAsync {
+                await stopRecognizer.status == .idle && stopRecognizer.stopListeningCount >= 2
+            }
+            #expect(settledIdle)
+            #expect(stopRecognizer.appendedChunkCount == 0)
+            await engine.stop()
+        }
+
+        // 2) 挂起期间 stop()
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+            let stopRecognizer = SuspendingStopPhraseRecognizer()
+            let engine = makeEngine(
+                audioIO: audioIO,
+                sessionFactory: factory,
+                tts: tts,
+                clock: clock,
+                stopPhraseRecognizer: stopRecognizer
+            )
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            engine.setUserLookingAtScreen(true)
+            await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+            session.emit(.textDelta("<emo:gentle>这是一段很长很长用于测试挂起停机竞态的回答。"))
+            session.emit(.responseDone)
+            let speaking = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+            }
+            #expect(speaking)
+
+            engine.setUserLookingAtScreen(false)
+            for _ in 0..<50 { await Task.yield() }
+            clock.advance(by: 1.1)
+            let gazeExpired = await spinUntilAsync {
+                await engine.currentDiagnostics().isUserEffectivelyLooking == false
+            }
+            #expect(gazeExpired)
+
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 9800))
+            let suspended = await spinUntil { stopRecognizer.isStartSuspended }
+            #expect(suspended)
+
+            let stopTask = Task { await engine.stop() }
+            let stoppedOnce = await spinUntil { stopRecognizer.stopListeningCount >= 1 }
+            #expect(stoppedOnce)
+
+            stopRecognizer.releaseStart()
+            await stopTask.value
+
+            let settledIdle = await spinUntilAsync {
+                await stopRecognizer.status == .idle
+            }
+            #expect(settledIdle)
+            #expect(stopRecognizer.appendedChunkCount == 0)
+        }
+    }
+
+    @Test("修复 1a：注视 1a 打断后整句为纯停口令（安静，安静。）→ 立即停播嘟嘴、拦截 finishUserTurn、clearInputBuffer 且不触发云端回复")
+    func bargeIn1aPureStopPhraseInterceptsFinishUserTurnAndClearsBuffer() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        // 第一轮正常对话并进入长回复播报
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(session.finishUserTurnCount == 1)
+        let initialUserSpeechEndedCount = recorder.count(of: .userSpeechEnded)
+        #expect(initialUserSpeechEndedCount == 1)
+
+        session.emit(.textDelta("<emo:gentle>这是一段足够长用于测试注视打断纯停口令拦截的助手回复内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 注视期间连续人声 >= 250 ms 触发 1a 极速停播与嘟嘴
+        for idx in 0..<15 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(10_000 + idx)))
+        }
+        let bargedIn = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+                && stopRecognizer.startListeningCount == 1
+        }
+        #expect(bargedIn)
+        let clearCountAfter1a = session.clearCount
+
+        // 1a 后的 Listening 期间用户说“安静，安静。”（即使 recognizer.matches 发射，也不能触发 1b 二次打断）
+        let beforeForward = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: 10_100))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeForward + 1 }
+        stopRecognizer.emitTranscript("安静，安静。", isFinal: false)
+        for _ in 0..<20 { await Task.yield() }
+        // 尚未关闭 voiceGate 时不触发 .stopPhrase
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 0)
+
+        // 喂入静音使 voiceGate 关闭（800 ms = 40 × 20 ms + 余量）
+        let beforeSilence = await engine.processedInputChunkCount()
+        for _ in 0..<45 {
+            audioIO.emitInput(makeSilenceChunk())
+        }
+        let intercepted = await spinUntilAsync {
+            await engine.processedInputChunkCount() >= beforeSilence + 45
+                && recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1
+        }
+        #expect(intercepted)
+
+        // 关键断言：未调用新一轮 finishUserTurn，已调用 clearInputBuffer，未发新一轮 userSpeechEnded，不触发云端回复，且 playbackTask 已彻底清理零泄漏
+        #expect(session.finishUserTurnCount == 1)
+        #expect(session.clearCount == clearCountAfter1a + 1)
+        #expect(recorder.count(of: .userSpeechEnded) == initialUserSpeechEndedCount)
+        #expect(await stopRecognizer.status == .idle)
+        #expect(await engine.activePlaybackTaskCount() == 0)
+        let diag = await engine.currentDiagnostics()
+        #expect(diag.lastMatchedStopPhrase == "安静")
+
+        // 拦截后继续新一轮正常对话与停机均无挂起残留
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        let resumedSubmitted = await spinUntil {
+            session.finishUserTurnCount == 2 && recorder.count(of: .userSpeechEnded) == 2
+        }
+        #expect(resumedSubmitted)
+        session.emit(.textDelta("<emo:happy>好哒，我回来啦！"))
+        session.emit(.responseDone)
+        let resumedReply = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 2
+        }
+        #expect(resumedReply)
+        await engine.stop()
+        #expect(await engine.activePlaybackTaskCount() == 0)
+    }
+
+    @Test("修复 1b：注视 1a 打断后说新话题（换个笑话吧）→ 正常 finishUserTurn 并触发云端回复")
+    func bargeIn1aNormalUtteranceSubmitsFinishUserTurnAndGetsCloudReply() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(session.finishUserTurnCount == 1)
+
+        session.emit(.textDelta("<emo:gentle>这是一段足够长用于测试注视打断正常续聊的助手回复内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 1a 声学打断
+        for idx in 0..<15 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(11_000 + idx)))
+        }
+        let bargedIn = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+                && stopRecognizer.startListeningCount == 1
+        }
+        #expect(bargedIn)
+
+        // 1a 后说新话题“换个笑话吧”
+        let beforeForward = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: 11_100))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeForward + 1 }
+        stopRecognizer.emitTranscript("换个笑话吧", isFinal: true)
+
+        // 喂入静音关闭 voiceGate
+        let beforeSilence = await engine.processedInputChunkCount()
+        for _ in 0..<45 {
+            audioIO.emitInput(makeSilenceChunk())
+        }
+        let submitted = await spinUntilAsync {
+            await engine.processedInputChunkCount() >= beforeSilence + 45
+                && session.finishUserTurnCount == 2
+                && recorder.count(of: .userSpeechEnded) == 2
+        }
+        #expect(submitted)
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 0)
+        #expect(await stopRecognizer.status == .idle)
+
+        // 云端正常返回新回复并播放
+        session.emit(.textDelta("<emo:playful>好呀，给你换个冷笑话！"))
+        session.emit(.responseDone)
+        let replied = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 2
+        }
+        #expect(replied)
+        await engine.stop()
+    }
+
+    @Test("修复 2：1b 启动与瞬态重启时只读补喂 bargeInPreRoll 防吞首字")
+    func bargeIn1bBackfeedsPreRollOnStartAndRestart() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session.emit(.textDelta("<emo:gentle>这是一段很长很长用于验证 1b 启动补喂 preRoll 的回复内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 先在注视期内注入 3 块弱人声积累到 bargeInPreRoll（低于 playback 阈值，不触发 1a）
+        let beforePreRoll = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_001))
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_002))
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_003))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforePreRoll + 3 }
+        #expect(stopRecognizer.startListeningCount == 0)
+        #expect(stopRecognizer.appendedChunkCount == 0)
+
+        // 移开视线超 1.0 s 宽限，下一帧（12_004）启动 1b 并把先前 preRoll + 当前帧按 FIFO 全部补喂
+        engine.setUserLookingAtScreen(false)
+        for _ in 0..<50 { await Task.yield() }
+        clock.advance(by: 1.1)
+        let gazeExpired = await spinUntilAsync {
+            await engine.currentDiagnostics().isUserEffectivelyLooking == false
+        }
+        #expect(gazeExpired)
+
+        let beforeStart1b = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_004))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeStart1b + 1 }
+        #expect(stopRecognizer.startListeningCount == 1)
+        #expect(stopRecognizer.appendedHostTimes == [12_001, 12_002, 12_003, 12_004])
+
+        // 模拟瞬态退回 .idle 后再发一帧（12_005），重启时再次只读补喂 preRoll（防冷启动吞首字）
+        stopRecognizer.simulateTransientDropToIdle()
+        let beforeRestart = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_005))
+        audioIO.emitInput(makeSineChunk(dbfs: -40, hostTime: 12_006))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= beforeRestart + 2 }
+        #expect(stopRecognizer.startListeningCount == 2)
+        // 第二次启动（于 12_006）应补喂包含 12_005 与 12_006 的预缓冲快照
+        #expect(stopRecognizer.appendedHostTimes.suffix(2) == [12_005, 12_006])
+        #expect(stopRecognizer.appendedHostTimes.count > 6)
+
+        await engine.stop()
+    }
+
+    @Test("回归（阻断 #2a）：上一轮 1b 命中“安静”后，下一轮 1a 识别器不可用/降级时用户正常提问不被过期转写误杀")
+    func bargeIn1aDegradedWindowDoesNotReadStaleStopPhraseTranscript() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        // 第 1 轮：未注视触发 1b 命中“安静”，令 recognizer.lastTranscript 残留为“安静”
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(session.finishUserTurnCount == 1)
+        session.emit(.textDelta("<emo:gentle>这是一段很长很长用于触发第一轮 1b 停口令的回复内容。"))
+        session.emit(.responseDone)
+        let speaking1 = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking1)
+
+        engine.setUserLookingAtScreen(false)
+        for _ in 0..<50 { await Task.yield() }
+        clock.advance(by: 1.1)
+        _ = await spinUntilAsync { await engine.currentDiagnostics().isUserEffectivelyLooking == false }
+        let before1b = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -20, hostTime: 13_001))
+        _ = await spinUntilAsync { await engine.processedInputChunkCount() >= before1b + 1 }
+        stopRecognizer.emitTranscript("安静", isFinal: false)
+        let stopped1b = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1
+        }
+        #expect(stopped1b)
+        #expect(await stopRecognizer.lastTranscript == "安静")
+
+        // 跳过 0.8 s 尾音抑制窗口，模拟识别器进入 .unavailable（保留旧 lastTranscript == "安静"）
+        clock.advance(by: 1.0)
+        stopRecognizer.simulateUnavailable(reason: "模拟退避不可用")
+
+        // 第 2 轮：注视期间正常对话进入长回复，随后触发 1a 声学打断（此时 postBargeIn1a 启动降级失败）
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        let turn2Submitted = await spinUntil {
+            session.finishUserTurnCount == 2 && recorder.count(of: .userSpeechEnded) == 2
+        }
+        #expect(turn2Submitted)
+        session.emit(.textDelta("<emo:gentle>这是一段足够长用于测试第二轮 1a 识别器降级后正常提问不误杀的回复。"))
+        session.emit(.responseDone)
+        let speaking2 = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 2 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking2)
+
+        for idx in 0..<15 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(13_100 + idx)))
+        }
+        let bargedIn = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+        }
+        #expect(bargedIn)
+
+        // 用户继续说正常提问并闭麦：不得被上一轮残留的 "安静" 误杀，finishUserTurnCount 必须推进至 3
+        let beforeClose = await engine.processedInputChunkCount()
+        audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: 13_200))
+        for _ in 0..<45 {
+            audioIO.emitInput(makeSilenceChunk())
+        }
+        let submitted = await spinUntilAsync {
+            await engine.processedInputChunkCount() >= beforeClose + 46
+                && session.finishUserTurnCount == 3
+        }
+        #expect(submitted)
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1)
+        await engine.stop()
+    }
+
+    @Test("回归（阻断 #2b）：1a 监听期间识别器中途退回 .idle 后用户继续说话，不基于残缺前半句“安静”误杀整句提问")
+    func bargeIn1aMidUtteranceDropToIdleWithContinuedSpeechDoesNotFalselyIntercept() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+
+        engine.setUserLookingAtScreen(true)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(session.finishUserTurnCount == 1)
+        session.emit(.textDelta("<emo:gentle>这是一段足够长用于测试 1a 中途退回 idle 后继续说话不误杀的回复内容。"))
+        session.emit(.responseDone)
+        let speaking = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty
+        }
+        #expect(speaking)
+
+        // 1a 触发，postBargeIn1a 成功启动
+        for idx in 0..<15 {
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(14_000 + idx)))
+        }
+        let bargedIn = await spinUntil {
+            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+                && stopRecognizer.startListeningCount == 1
+        }
+        #expect(bargedIn)
+
+        // 前半句产出 "安静" 后底层识别器中途退回 .idle（模拟短顿挫触发 isFinal）
+        stopRecognizer.emitTranscript("安静", isFinal: true)
+        stopRecognizer.simulateTransientDropToIdle()
+
+        // 用户在 800 ms 内继续说出后续人声（“……我问你个事”），随后静音闭麦
+        let beforeContinued = await engine.processedInputChunkCount()
+        for idx in 0..<5 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(14_100 + idx)))
+        }
+        for _ in 0..<45 {
+            audioIO.emitInput(makeSilenceChunk())
+        }
+        let submitted = await spinUntilAsync {
+            await engine.processedInputChunkCount() >= beforeContinued + 50
+                && session.finishUserTurnCount == 2
+                && recorder.count(of: .userSpeechEnded) == 2
+        }
+        #expect(submitted)
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 0)
         await engine.stop()
     }
 }

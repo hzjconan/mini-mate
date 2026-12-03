@@ -18,6 +18,8 @@ public protocol AudioIO: Sendable {
     var outputLevel: AsyncStream<Float> { get }
     /// 当前是否正在播放。
     var isPlaying: Bool { get async }
+    /// 当前可打断 lane 已入队待播音频的精确剩余时长（秒，默认扩展返回 0）。
+    var remainingInterruptiblePlaybackDuration: TimeInterval { get async }
     func start() async throws
     func stop() async
 }
@@ -40,6 +42,9 @@ public protocol AudioIO: Sendable {
 ```swift
 public protocol VoiceActivityGate: Sendable {
     mutating func process(_ chunk: AudioChunk, threshold: GateThreshold) -> GateDecision
+    mutating func reset()
+    /// 供 1a 声学打断后无缝进入开启态续传用户新话（默认扩展为空操作）。
+    mutating func forceOpen()
 }
 
 public enum GateDecision: Sendable {
@@ -66,14 +71,37 @@ public enum GateDecision: Sendable {
 | 无人脸 ≥ 30 s | `paused`（引擎断开会话） |
 | `paused` 后人脸出现且看屏幕 ≥ 200 ms | `normal`（引擎重建会话） |
 
-## BargeInDetector（纯逻辑）
+## BargeInDetector、BargeInGazeTracker 与 StopPhraseRecognizer（US4）
+
+```swift
+public struct BargeInParams: Sendable, Equatable {
+    public var minRemainingPlaybackDuration: TimeInterval       // 默认 2.0 s（<= 0 关闭保护）
+    public var consecutiveSpeechDuration: TimeInterval          // 默认 0.25 s
+    public var gazeGraceDuration: TimeInterval                  // 默认 1.0 s
+    public var postStopPhraseSuppressionDuration: TimeInterval  // 默认 0.8 s
+    public var estimatedSecondsPerCharacter: TimeInterval       // 默认 0.22 s/字
+    public var stopPhrases: [String]                            // 默认 18 条中文停口令（含简短/近音口语）
+}
+
+public protocol StopPhraseRecognizer: Sendable {
+    var status: StopPhraseRecognizerStatus { get async }
+    var lastTranscript: String? { get async }
+    var matches: AsyncStream<StopPhraseMatch> { get }
+    func prepare() async
+    func startListening(stopPhrases: [String]) async
+    func append(_ chunk: AudioChunk) async
+    func stopListening() async
+}
+```
 
 | 编号 | 约定 |
 |---|---|
-| B-1 | 仅在 `isPlaying == true` 时工作 |
-| B-2 | 使用 `playback` 阈值，连续人声 ≥ 250 ms 判定打断 |
+| B-1 | `BargeInDetector` 仅在 `isPlaying == true` 时工作；`isPlaying == false` 时清空累计与锁存并返回 `.none` |
+| B-2 | 使用 `playback` 阈值与 ZCR 区间（复用 `EnergyVoiceGate.measureSignal`），连续人声 ≥ 250 ms 判定 1a 打断 |
 | B-3 | 若厂商仍提供服务端 `speechStarted` 事件，播放期间到达同样判定打断；本地检测与服务端事件取先到者，同一次插话只触发一次。当前 Manual 配置不得依赖服务端事件才能打断 |
-| B-4 | 判定后引擎依次执行：`AudioIO.flush()`（只清可打断缓冲，AF-2）→ `TTSProvider.cancelAll()` → `RealtimeTextSession.cancelResponse()` → `RealtimeTextSession.clearInputBuffer()`（丢弃未 commit 残音）→ 取消旧 turn → 新一轮开始 |
+| B-4 | 判定后引擎依次执行：`AudioIO.flush()`（只清可打断缓冲，AF-2，并立即记录 `playbackStoppedAt`）→ `TTSProvider.cancelAll()` → `RealtimeTextSession.cancelResponse()` → `RealtimeTextSession.clearInputBuffer()`（丢弃未 commit 残音）→ 取消旧 turn；1a 经 `voiceGate.forceOpen()` 续传预缓冲并开启新轮，1b 静默停播不开启新轮并启用 `0.8 s` 尾音抑制 |
+| B-5 | 最小剩余播放时长保护（默认 `2.0 s`）：`responseDone` 未到达时默认允许打断；到达后综合 `AudioIO.remainingInterruptiblePlaybackDuration` 与待播文本/预取音频估算，`< 阈值` 时一律忽略 1a/1b/服务端打断 |
+| B-6 | `BargeInGazeTracker` 提供 `1.0 s` 注视离开宽限（无摄像头/感知 `nil` 时默认回退允许 1a）；未注视超宽限且满足剩余时长窗口时才启动 `OnDeviceStopPhraseRecognizer`（iOS `SFSpeechRecognizer(locale: "zh-CN")`，强制 `requiresOnDeviceRecognition = true`，`taskHint = .dictation`，仅对端侧识别副本施加轻量远场软限幅增益 `StopPhraseAudioGain` 并在启动/重启时只读补喂 `bargeInPreRoll`，共享 `AudioIO.input` PCM，绝不另开引擎，无权限或离线模型缺失静默降级为仅 1a）；1a 打断后的 Listening 轮同步复用该端侧识别器，若整句经 `StopPhraseMatcher.isStopPhraseOnly` 判定仅为纯停口令，则在 `finishUserTurn()` 前拦截、调用 `clearInputBuffer()` 并平滑退出 Listening，不向云端提交 |
 
 ## 隐私不变式
 
