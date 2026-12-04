@@ -19,13 +19,14 @@
 | `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2 主力云端适配器：`TagParser`、`SentenceSplitter`、`ActionTimingResolver`（`<act>` 字级 `AudioTimeMark` 匹配/词内插值/字数比例回退与 `SentenceActionSchedule` 首句流式动态校准）、`Persona`（+ `Resources/persona.md`）、`ConversationEngine`/`RealtimeTextConversationEngine`（含 `outputLevel → assistantAudioLevel` 转发与 `latestOutputLevel`/`outputLevelHoldDuration` 诊断）、`TurnCoordinator`/`TurnMetrics`、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`（Manual commit/create）、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`，含半死连接安全重试）、`TTSNetworkProbe`（DEBUG 临时诊断）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
-| `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`），macOS 下 `swift test` 直接运行 |
+| `Packages/MiniMateKit/Sources/MMMemory/` | 跨会话记忆模块。T001 已建立可链接的 library product，业务类型由后续任务添加。 |
+| `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`，另有仅验证模块导入的 `MMMemoryTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
 | `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `007-avatar-thinking-pose`，索引见 `specs/README.md`） |
 | `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`issues/`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
 
-> 计划中尚未建立的 Package 模块（见 `AGENTS.md` / `specs/004` / `specs/005`）：`MMMemory`、`MMPhoto`。
+> 计划中尚未建立的 Package 模块（见 `AGENTS.md` / `specs/004` / `specs/005`）：`MMPhoto`。
 
 ## 2. 外部入口清单
 

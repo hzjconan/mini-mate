@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "MMAvatar", targets: ["MMAvatar"]),
         .library(name: "MMAudio", targets: ["MMAudio"]),
         .library(name: "MMConversation", targets: ["MMConversation"]),
+        .library(name: "MMMemory", targets: ["MMMemory"]),
         .executable(name: "mm-probe", targets: ["MMProbeCLI"]),
     ],
     targets: [
@@ -33,6 +34,7 @@ let package = Package(
             resources: [.process("Resources")],
             linkerSettings: [.linkedLibrary("z")]
         ),
+        .target(name: "MMMemory"),
         .target(
             name: "MMProbeCore",
             dependencies: ["MMCore", "MMAudio", "MMConversation", "MMSecurity"]
@@ -52,5 +54,6 @@ let package = Package(
             dependencies: ["MMConversation", "MMAudio", "MMCore", "MMSecurity", "MMProbeCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(name: "MMMemoryTests", dependencies: ["MMMemory"]),
     ]
 )

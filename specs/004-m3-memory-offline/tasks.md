@@ -16,7 +16,7 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 ## Phase 1: Setup
 
-- [ ] T001 `Kit/Package.swift` 新增 target `MMMemory` 与 `MMMemoryTests`；`MMConversation` 增加资源 `preset-phrases.json`、`offline-intents.json`
+- [x] T001 `Kit/Package.swift` 新增 target `MMMemory` 与 `MMMemoryTests`；`MMConversation` 增加资源 `preset-phrases.json`、`offline-intents.json`
 - [ ] T002 [P] `App/MiniMate/Info.plist` 增加 `NSSpeechRecognitionUsageDescription`（端侧转写）
 - [ ] T003 [P] 在 `AppComposition` 中创建 SwiftData `ModelContainer`
 
