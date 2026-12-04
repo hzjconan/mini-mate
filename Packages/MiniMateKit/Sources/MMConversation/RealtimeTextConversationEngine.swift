@@ -856,7 +856,7 @@ private actor EngineActor {
                     wake.hasUserSpeechEnded = true
                     wake.userStoppedAt = now
                     pendingWakeTurn = wake
-                    endUserSpeechLocally()
+                    endUserSpeechLocally(estimatedSpeechEndAt: estimatedSpeechEndAtForEnergyGateClose(closeEdge: now))
                 case .stayClosed, .open:
                     break
                 }
@@ -873,7 +873,7 @@ private actor EngineActor {
                     pendingWakeTurnTail.append(chunk)
                 case .close:
                     pendingWakeTurnClosedDuringFlush = true
-                    endUserSpeechLocally()
+                    endUserSpeechLocally(estimatedSpeechEndAt: estimatedSpeechEndAtForEnergyGateClose(closeEdge: now))
                 case .stayClosed, .open:
                     break
                 }
@@ -1036,7 +1036,7 @@ private actor EngineActor {
                 emitCurrentDiagnostics()
                 return
             }
-            endUserSpeechLocally()
+            endUserSpeechLocally(estimatedSpeechEndAt: estimatedSpeechEndAtForEnergyGateClose(closeEdge: now))
             await finishUserTurnIfConnected()
         }
         emitCurrentDiagnostics()
@@ -2027,14 +2027,27 @@ private actor EngineActor {
     private func finishUserTurnIfConnected() async {
         // Defensive boundary: a close edge left over from a discarded/reconnected gate must
         // never commit audio that no longer belongs to an active local turn.
-        guard turnCoordinator.activeTurnID != nil,
+        guard let turnID = turnCoordinator.activeTurnID,
               !isReconnecting,
               connectionState == .connected,
               let session
         else { return }
 
+        let commitStartedAt = clock.now.timeIntervalSince1970
+        mutateMetrics(turnID: turnID) { metrics in
+            if metrics.manualCommitStartedAt == nil {
+                metrics.manualCommitStartedAt = commitStartedAt
+            }
+        }
+
         do {
             try await session.finishUserTurn()
+            let commitFinishedAt = clock.now.timeIntervalSince1970
+            mutateMetrics(turnID: turnID) { metrics in
+                if metrics.manualCommitFinishedAt == nil {
+                    metrics.manualCommitFinishedAt = commitFinishedAt
+                }
+            }
         } catch {
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
             emitCurrentDiagnostics()
@@ -2133,12 +2146,22 @@ private actor EngineActor {
         archiveTurnIfNeeded(turnID)
     }
 
-    private func endUserSpeechLocally() {
+    private func estimatedSpeechEndAtForEnergyGateClose(closeEdge: TimeInterval) -> TimeInterval? {
+        guard config.voiceGateKind == .energy else { return nil }
+        let closeSilence = config.voiceGateParams.closeSilenceDuration
+        guard closeEdge.isFinite, closeSilence.isFinite, closeSilence >= 0 else { return nil }
+        return closeEdge - closeSilence
+    }
+
+    private func endUserSpeechLocally(estimatedSpeechEndAt: TimeInterval? = nil) {
         guard let turnID = turnCoordinator.activeTurnID else { return }
         let now = clock.now.timeIntervalSince1970
         mutateMetrics(turnID: turnID) { metrics in
             if metrics.userStoppedAt == nil {
                 metrics.userStoppedAt = now
+                if let estimatedSpeechEndAt, estimatedSpeechEndAt.isFinite {
+                    metrics.estimatedSpeechEndAt = estimatedSpeechEndAt
+                }
             }
         }
         if turnCoordinator.markUserSpeechEnded(for: turnID) {

@@ -7,13 +7,17 @@ public struct TurnMetrics: Sendable, Equatable {
     public static let answerMetricKey = "M_answer"
     public static let bargeInMetricKey = "M_bargein"
     public static let endpointMetricKey = "turn_endpoint"
+    public static let manualCommitMetricKey = "turn_manual_commit"
     public static let firstTextMetricKey = "turn_first_text"
     public static let firstSentenceMetricKey = "turn_first_sentence"
     public static let ttsFirstChunkMetricKey = "turn_tts_first_chunk"
 
     public let turnID: UUID
+    public var estimatedSpeechEndAt: TimeInterval?
     public var userStoppedAt: TimeInterval?
     public var thinkingShownAt: TimeInterval?
+    public var manualCommitStartedAt: TimeInterval?
+    public var manualCommitFinishedAt: TimeInterval?
     public var serverSpeechEndAt: TimeInterval?
     public var firstTextAt: TimeInterval?
     public var firstSentenceAt: TimeInterval?
@@ -35,15 +39,19 @@ public struct TurnMetrics: Sendable, Equatable {
     }
 
     public var mAnswer: TimeInterval? {
-        duration(from: userStoppedAt, to: firstAudioPlayedAt)
+        duration(from: estimatedSpeechEndAt ?? userStoppedAt, to: firstAudioPlayedAt)
     }
 
     public var endpointLatency: TimeInterval? {
-        duration(from: userStoppedAt, to: serverSpeechEndAt)
+        duration(from: estimatedSpeechEndAt, to: userStoppedAt)
+    }
+
+    public var manualCommitLatency: TimeInterval? {
+        duration(from: manualCommitStartedAt, to: manualCommitFinishedAt)
     }
 
     public var firstTextLatency: TimeInterval? {
-        duration(from: serverSpeechEndAt ?? userStoppedAt, to: firstTextAt)
+        duration(from: manualCommitStartedAt ?? serverSpeechEndAt ?? userStoppedAt, to: firstTextAt)
     }
 
     public var firstSentenceLatency: TimeInterval? {
@@ -68,6 +76,9 @@ public struct TurnMetrics: Sendable, Equatable {
         }
         if let value = valid(endpointLatency) {
             recorder.record(value, metric: Self.endpointMetricKey)
+        }
+        if let value = valid(manualCommitLatency) {
+            recorder.record(value, metric: Self.manualCommitMetricKey)
         }
         if let value = valid(firstTextLatency) {
             recorder.record(value, metric: Self.firstTextMetricKey)

@@ -161,18 +161,18 @@ description: "M2 语音对话的任务列表"
 
 ## Phase 9: User Story 7 - 方案 C（仅当 T024 结论为 C）(P3)
 
-- [ ] T056 [US7] `Kit/Sources/MMConversation/RealtimeVoiceConversationEngine.swift`：模型直接出语音；从回答转写推断情绪（本地关键词 / `NLEmbedding`）；口型取输出音频电平
-- [ ] T057 [US7] 复用 T026–T048 中与方案无关的测试；新增情绪推断测试
-- [ ] T058 [US7] 真机重跑 quickstart 第三–六节
+- [ ] T056 [US7] `Kit/Sources/MMConversation/RealtimeVoiceConversationEngine.swift`：模型直接出语音；从回答转写推断情绪（本地关键词 / `NLEmbedding`）；口型取输出音频电平（不适用：T024 已确认方案 B，方案 C 跳过）
+- [ ] T057 [US7] 复用 T026–T048 中与方案无关的测试；新增情绪推断测试（不适用：T024 已确认方案 B，方案 C 跳过）
+- [ ] T058 [US7] 真机重跑 quickstart 第三–六节（不适用：T024 已确认方案 B，方案 C 跳过）
 
 ---
 
 ## Phase 10: Polish
 
-- [ ] T059 晚间高峰时段补测 20 轮（quickstart 第七节），完成 `research.md` M2b 指标表
-- [ ] T060 若 M_answer p50 > 1.5 s：按 tech-selection 4.3.2 尝试缩短首句下限、评估本地闸门 800 ms 关闭拖尾与 Manual commit 耗时，记录前后对比
-- [ ] T061 [P] 检查日志与夹具中无 Key（`git grep` + 运行时日志抽查）
-- [ ] T062 [P] 实测结论回写 `docs/tech-selection.md`（厂商、方案、指标、V4–V9）
+- [x] T059 晚间高峰时段补测 20 轮（quickstart 第七节），完成 `research.md` M2b 指标表（2026-12-04 完成 N0/N1/N2/N3/P1 全矩阵实测；P1 为 23:00–23:12 晚间对比场 n=27，用户确认按此收口）
+- [x] T060 若 M_answer p50 > 1.5 s：按 tech-selection 4.3.2 尝试缩短首句下限、评估本地闸门 800 ms 关闭拖尾与 Manual commit 耗时，记录前后对比（2026-12-04 实测常态 1541.4 ms / 晚间对比 1532.5 ms 略超 1.5 s，已定位 800 ms 拖尾占 >50%、Manual commit 1.8–2.0 ms 非瓶颈；用户确认本里程碑收口，调参优化留档 `docs/issues/003-m2b-latency-threshold-overshoot.md` 后续另立项）
+- [x] T061 [P] 检查日志与夹具中无 Key（`git grep` + 运行时日志抽查）（2026-12-04 全量静态扫描 + 5 份真机 CSV + Debug TTS 网络探针扫描 `candidate_hits=0`）
+- [x] T062 [P] 实测结论回写 `docs/tech-selection.md`（厂商、方案、指标、V4–V9）（已升至 `v3.10`）
 
 ---
 

@@ -98,15 +98,18 @@
 
 ### TurnMetrics
 
-| 字段 | 说明 |
+| 字段 / 指标 | 说明 |
 |---|---|
-| `turnID` | |
-| `userStoppedAt` | 本地闸门检测到停止发声（指标起点） |
-| `thinkingShownAt` | 状态机进入 Thinking → M_feedback |
-| `serverSpeechEndAt` | 服务端语音边界事件（若厂商提供；Manual 模式下通常缺省，指标计算回退 `userStoppedAt`） |
-| `firstTextAt` | 首个文字增量 |
-| `firstSentenceAt` | 首句完成分句 |
-| `firstAudioChunkAt` | TTS 首包到达 |
-| `firstAudioPlayedAt` | 首包开始播放 → M_answer |
-| `bargeInDetectedAt` / `playbackStoppedAt` | → M_bargein |
-| `driverID` / `isPeakHour` | 对比用 |
+| `turnID` | 单轮唯一标识 |
+| `estimatedSpeechEndAt` | 估算用户实际停止发声时刻；仅 `Energy` 闸门本地 close 路径写 `close edge - closeSilenceDuration`（存在约一个输入缓冲 ~20–25 ms 量化误差）；唤醒上限截断、`SpeechDetector` 路径、服务端兼容边界等无法可靠推断场景保持 `nil` |
+| `userStoppedAt` | 本地端点确认并发出 E-1 `userSpeechEnded` 的时刻（普通路径在 gate close 后端侧指令核查完成之后；`M_feedback` 起点） |
+| `thinkingShownAt` | 状态机首次实际进入 Thinking → `M_feedback`（`userStoppedAt → thinkingShownAt`，SC-004 本地端点确认口径） |
+| `manualCommitStartedAt` / `manualCommitFinishedAt` | 客户端调用 `finishUserTurn()` 前后时刻 → `turn_manual_commit`（抛错时不写完成时间） |
+| `serverSpeechEndAt` | 服务端语音边界事件（若厂商提供；Manual 模式下通常缺省，不再用于 `turn_endpoint`，仅作 `turn_first_text` 中间回退） |
+| `firstTextAt` | 首个文字增量 → `turn_first_text`（`manualCommitStartedAt ?? serverSpeechEndAt ?? userStoppedAt → firstTextAt`，包含 `turn_manual_commit`） |
+| `firstSentenceAt` | 首句完成分句 → `turn_first_sentence` |
+| `firstAudioChunkAt` | TTS 首包到达 → `turn_tts_first_chunk` |
+| `firstAudioPlayedAt` | 首包开始播放 → `M_answer`（`estimatedSpeechEndAt ?? userStoppedAt → firstAudioPlayedAt`；Energy 测量轮包含本地静音拖尾与提交前核查） |
+| `endpointLatency`（`turn_endpoint`） | `estimatedSpeechEndAt → userStoppedAt`（Manual Energy 主路径 ≈ 本地静音拖尾 + close 后指令核查，非服务端端点；`estimatedSpeechEndAt == nil` 时为 `nil`，不写入 0） |
+| `bargeInDetectedAt` / `playbackStoppedAt` | → `M_bargein` |
+| `driverID` / `isPeakHour` | 对比用（晚间高峰本地时间 20:00–22:00，含 20:00 不含 22:00） |

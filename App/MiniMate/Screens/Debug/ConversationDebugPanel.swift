@@ -12,6 +12,7 @@ struct ConversationDebugPanel: View {
         TurnMetrics.answerMetricKey,
         TurnMetrics.bargeInMetricKey,
         TurnMetrics.endpointMetricKey,
+        TurnMetrics.manualCommitMetricKey,
         TurnMetrics.firstTextMetricKey,
         TurnMetrics.firstSentenceMetricKey,
         TurnMetrics.ttsFirstChunkMetricKey,
@@ -327,7 +328,8 @@ struct ConversationDebugPanel: View {
                                 detailRow("跳过句数", "\(turn.skippedSentenceCount)")
 
                                 Divider()
-                                detailRow("端点耗时", milliseconds(turn.metrics.endpointLatency))
+                                detailRow("端点拖尾/提交前", milliseconds(turn.metrics.endpointLatency))
+                                detailRow("Manual commit", milliseconds(turn.metrics.manualCommitLatency))
                                 detailRow("首字耗时", milliseconds(turn.metrics.firstTextLatency))
                                 detailRow("首句耗时", milliseconds(turn.metrics.firstSentenceLatency))
                                 detailRow("TTS 首包", milliseconds(turn.metrics.ttsFirstChunkLatency))

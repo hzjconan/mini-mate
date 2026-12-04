@@ -1,8 +1,8 @@
-# MiniMate 技术选型文档（v3.9）
+# MiniMate 技术选型文档（v3.10）
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | v3.9。已确定对话架构为方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 为备选；v3.9 回写 M2b 真机链路修订：阿里 realtime 改用 Manual turn commit，Doubao TTS 增加半死连接安全重试；v3.8 回写 M2a 主力云端组合实测结论；v3.3–v3.5 回写 M0 能力探测实测结论；v3.7 回写 M1（002）真机实测与 V10 验证结论；剩余未决项集中在第 9 章「待验证项」 |
+| 文档状态 | v3.10。已确定对话架构为方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 为备选；v3.10 回写 M2b 真机完整实测与 §6.1/§6.2 指标口径校准（V8/V9 已测通过，SC-003/006/007/008/009 通过，N1 `M_feedback` 108.4 ms 略超 100 ms，`M_answer` p50 约 1.53–1.54 s 触发 T060 优化立项）；v3.9 回写 M2b 真机链路修订（Manual turn commit 与 Doubao TTS 半死连接重试）；v3.8 回写 M2a 主力云端组合实测结论；v3.3–v3.5 回写 M0 能力探测实测结论；v3.7 回写 M1（002）真机实测与 V10 验证结论；剩余未决项集中在第 9 章「待验证项」 |
 | 适用阶段 | MVP / 个人自用 |
 | 目标平台 | iOS 26+（仅 iPhone） |
 | 参考设备 | iPhone 16 Pro Max（A18 Pro / 8GB / TrueDepth） |
@@ -144,7 +144,7 @@
 
 M2a 实测结论：阿里百炼 `qwen3.8-omni-flash-realtime` 可配置为只输出文字，且在强化“声学优先”的 instructions 后，9 条真人语气样本连续两轮达到 SC-002（3/3 组可区分）；火山豆包 `doubao-seed-tts-3.0` 支持同一音色的 inline 情绪控制与字级 alignment，长会话复用后首包 p50 达标。因此当前主力组合为**阿里百炼 realtime + 火山豆包 TTS** 的跨厂商方案 B。细分情绪识别仍非高置信分类，尤其 angry/happy 可能混淆；详见 `specs/003-m2-voice-conversation/research.md`。
 
-M2b 真机修订（2026-12-02 用户实测通过）：阿里 realtime 不再使用 `server_vad`，改为 `turn_detection = null` 的 Manual 模式。原因是 `server_vad` 适用于客户端持续发送音频的场景，而本项目 PV-1 本地人声闸门在闸门关闭后立即停发，服务端经常拿不到完整静音尾，真机曾出现长时间不 commit/不回答。当前本地闸门 800 ms 拖尾关闭后，由 App 显式 commit 输入并创建回答；commit 前 flush 重采样尾音，interrupt/route-change/reconnect 边界显式丢弃未提交输入。Doubao TTS 另增加半死长连接安全重试：仅当当前句尚未产出任何音频时，在同一 FIFO job 内最多重试一次；已产出音频后不重试，避免重复播报。
+M2b 真机修订与完整实测（2026-12-02 链路修订；2026-12-04 Release 分场实测）：阿里 realtime 不再使用 `server_vad`，改为 `turn_detection = null` 的 Manual 模式。原因是 `server_vad` 适用于客户端持续发送音频的场景，而本项目 PV-1 本地人声闸门在闸门关闭后立即停发，服务端经常拿不到完整静音尾，真机曾出现长时间不 commit/不回答。当前本地闸门 800 ms 拖尾关闭后，由 App 显式 commit 输入并创建回答；commit 前 flush 重采样尾音，interrupt/route-change/reconnect 边界显式丢弃未提交输入。Doubao TTS 另增加半死长连接安全重试：仅当当前句尚未产出任何音频时，在同一 FIFO job 内最多重试一次；已产出音频后不重试，避免重复播报。2026-12-04 Release 真机（iPhone 16 Pro Max / iOS 27.2.1，家庭 Wi-Fi 无代理，默认 `Energy` / `0.80 s` 拖尾）实测：N0 支架外放 12 轮自问自答 0 / 误打断 0（SC-003 通过）；N2 注视插话 10/10 停播且 `M_bargein` p50 `2.2 ms`（SC-006 通过）；N3 静默 1 分钟严格 `0 B` 上传（SC-008 通过）；N1 常态 `M_answer` p50 `1541.4 ms`（n=27）、P1 晚间对比场（23:00–23:12，非严格 20:00–22:00 高峰窗，含 1 次插话）`M_answer` p50 `1532.5 ms`（n=27），均略超 1.5 s 线已触发 T060（Manual commit 仅 `1.8–2.0 ms`，最大瓶颈为 800 ms 本地关闭拖尾），优化另行立项；详见第 6 章与 `specs/003-m2-voice-conversation/research.md`。
 
 **方案 C 的补偿措施**（若启用）
 
@@ -346,29 +346,30 @@ protocol AvatarRenderer {
 
 ## 6. 延迟指标与预算
 
-### 6.1 指标定义（起点均为用户实际停止发声的时刻）
+### 6.1 指标定义
 
-| 指标 | 含义 | 目标 |
+| 指标 | 起点与含义 | 目标 |
 |---|---|---|
-| **M_feedback** | 形象出现倾听/思考反应 | < 100 ms，每轮都有 |
-| **M_answer** | **实质回答**的第一个音节（不含垫场短句） | M2 测基准；p50 < 1.5 s 是 M4 是否启动的门槛 |
+| **M_feedback** | **本地端点确认 / E-1 `userSpeechEnded`** → 形象首次实际进入 Thinking | < 100 ms，每轮都有（SC-004 口径） |
+| **M_answer** | **估算用户实际停止发声**（Energy 闸门 `close edge - 0.80 s`）→ **实质回答**的第一个音节开始播放（不含垫场短句） | M2 测基准；p50 < 1.5 s 是 M4 是否启动的门槛 |
 | M_reflex | 用户表情/手势 → 形象开始回应 | 300–800 ms（刻意延迟，见 4.2） |
 | M_track | 视线跟随延迟 | < 100 ms |
 | M_bargein | 用户插话 → 形象停止发声 | < 300 ms |
 
-垫场短句不计入 M_answer，否则该指标形同虚设。
+> **口径澄清**：在 Manual + 固定 800 ms 本地静音拖尾架构下，**SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking**。`M_feedback` 衡量本地端点确认（E-1）到界面进入 Thinking 的链路反应，而用户实际感知的 ~0.8 s 本地静音拖尾与 close 后指令核查耗时由 `M_answer` 与 `turn_endpoint` 如实暴露。垫场短句不计入 `M_answer`，否则该指标形同虚设。
 
-### 6.2 预算（估算，需实测）
+### 6.2 预算与 M2b 真机实测校准（2026-12-04）
 
-| 环节 | 方案 B | 方案 C | 备注 |
-|---|---|---|---|
-| 本地端点拖尾 + Manual commit | 约 800 ms + commit 网络耗时 | 300–600 ms | 当前本地方案含固定 800 ms 关闭拖尾；方案 C 若持续上传音频可用服务端 VAD |
-| 模型首个输出 | 300–800 ms | 300–800 ms | 随会话内上下文增长；受厂商高峰波动影响 |
-| 攒够第一句 | 150–400 ms | — | 取决于输出速度与分句长度上限 |
-| TTS 首包 | 200–500 ms | — | 流式情感 TTS |
-| **M_answer 合计** | **≈ 1.3–2.5 s**（按当前 800 ms 本地拖尾估算） | **≈ 0.6–1.4 s** | 端点判定后各环节基本串行；M2b 需用真机指标重新校准 |
+| 环节 | 方案 B（原估算） | 方案 B（M2b 真机实测 p50 / p90） | 方案 C（估算） | 备注 |
+|---|---|---|---|---|
+| 本地端点拖尾 + 指令核查（`turn_endpoint`） | 约 800 ms | 常态 `800.2 / 801.5 ms` (n=27)；晚间对比 `800.3 / 800.7 ms` (n=28) | 300–600 ms | Manual Energy 主路径含固定 800 ms 静音关闭拖尾，占 `M_answer` > 50%，**非服务端端点** |
+| Manual commit（`turn_manual_commit`） | 含网络 commit 耗时 | 常态 `1.8 / 2.7 ms` (n=27)；晚间对比 `2.0 / 5.0 ms` (n=28) | — | 客户端 `finishUserTurn()` 写入返回，非延迟瓶颈 |
+| 模型首个输出（`turn_first_text`） | 300–800 ms | 常态 `367.6 / 419.9 ms` (n=27)；晚间对比 `354.7 / 410.8 ms` (n=27) | 300–800 ms | `manualCommitStartedAt → firstTextAt`（含 `turn_manual_commit`） |
+| 攒够第一句（`turn_first_sentence`） | 150–400 ms | 常态 `135.8 / 215.4 ms` (n=27)；晚间对比 `157.3 / 207.1 ms` (n=27) | — | 取决于输出速度与首句分句下限（当前 6 字） |
+| TTS 首包（`turn_tts_first_chunk`） | 200–500 ms | 常态 `230.2 / 306.8 ms` (n=27)；晚间对比 `207.3 / 363.5 ms` (n=27) | — | 豆包长会话流式情感 TTS |
+| **M_answer 合计** | **≈ 1.3–2.5 s** | **常态 `1541.4 / 1700.9 ms` (n=27)；晚间对比 `1532.5 / 1736.3 ms` (n=27)** | **≈ 0.6–1.4 s** | 实测两场 p50 均略超 `1.5 s` 门槛，已触发 T060（另立项优化） |
 
-方案 B 比 C 慢约 0.4–0.9 s，换来的是可控音色、情绪标签与预合成短句的一致性；Manual 模式还把端点控制权交给本地隐私闸门，但引入固定拖尾成本。若 B 的实测 p50 明显超过 1.5 s，可缩短分句长度上限（首句只攒几个字即送 TTS），并评估本地闸门拖尾是否可按噪声环境收紧。
+注：上述实测来自 2026-12-04 iPhone 16 Pro Max / iOS 27.2.1 Release build（Wi-Fi 无代理，Energy / 0.80 s）；晚间对比场（P1）测于 23:00–23:12（未落入严格 20:00–22:00 高峰窗，且场内含 1 次插话致端点/反馈/commit n=28、有效回答 n=27）。各分段分位数并非严格无重叠加总（`turn_first_text` 含 `turn_manual_commit`，且未覆盖 `userStoppedAt → manualCommitStartedAt` 与 `firstAudioChunkAt → firstAudioPlayedAt`），因此分段之和 ≠ `M_answer`。实测印证方案 B 的最大延迟来源是 800 ms 固定本地关闭拖尾（>50%），而非 Manual commit（~2 ms）；后续 T060 优化另行立项评估拖尾收紧与首句切分，并作为 M4 是否启动的判断依据。
 
 ---
 
@@ -379,7 +380,7 @@ protocol AvatarRenderer {
 | **M0** | 开发者账号签名、真机跑通空工程；一次性能力探测 | ① 安装到设备，并走通一次签名到期后的重签（可删除描述文件模拟）；② 打印并记录：`SystemLanguageModel.default.availability`、`SpeechTranscriber.supportedLocales` 是否含 zh-CN、`SpeechDetector` 是否可用、`NLEmbedding.sentenceEmbedding(for: .simplifiedChinese)` 是否非 nil |
 | **M1** | 感知层 + 情绪状态机 v0 + 形象渲染 | ① 素材管线打通：一个 52 blendShape 模型在 RealityKit 中可被逐个系数驱动，并能播放动作片段；② 状态机 6 个状态可切换，用户笑时形象以自己的方式回应（非复制）；③ M_track < 100 ms，主观"它在看我，且在回应我" |
 | **M2a**（M2 第一周） | 方案 B 厂商能力验证（不接形象，命令行/简单 UI 即可） | ① 至少一个实时/TTS 组合满足 4.3 的三个前提；② 语气测试：同一句话用不同语气说，`<user:…>` 与回答内容有可辨识差异；③ 输出 `<emo>` → TTS 情感映射表；不满足则切到方案 C |
-| **M2b** | 对话引擎全链路：两道收音闸门、回声消除、打断、标签解析、分句、情感 TTS、口型 | ① 支架外放连续 10 轮，无一轮把自己的声音当输入，无误打断；② 播放中插话可打断，M_bargein < 300 ms；③ 电视背景声下 5 分钟不看屏幕，不产生误触发对话；④ 产出 M_feedback / M_answer 的 p50/p90 基准与候选厂商对比，据此定厂商 |
+| **M2b** | 对话引擎全链路：两道收音闸门、回声消除、打断、标签解析、分句、情感 TTS、口型 | ① 支架外放连续 10 轮，无一轮把自己的声音当输入，无误打断（✅ N0 12 轮 0/0）；② 播放中插话可打断，M_bargein < 300 ms（✅ N2 10/10，p50 2.2 ms）；③ 电视背景声下 5 分钟不看屏幕，不产生误触发对话（✅ US5 / SC-007 0 次）；④ 产出 M_feedback / M_answer 基准（已产出：N1 M_feedback 108.4 ms 略超 100 ms、P1 23:00–23:12 晚间对比 98.9 ms；M_answer p50 1541.4 / 1532.5 ms > 1.5 s 已触发 T060 另立项） |
 | **M3** | 会话记忆 + 离线模式 + 预置短句 +（可选）本地快速指令 | ① 会话注入不超过 4.9 的上限，断线重连后人格与上下文延续；② 断网有兜底（本地指令 + 预置话术 + 系统 TTS）；③ 人格与音色跨轮一致 |
 | **M4** | 端侧小脑（条件启动，见 4.10） | 本地命中率 > 60%，命中时 M_answer < 1.0 s |
 
@@ -436,8 +437,8 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 | V5 | 只出文字时模型是否仍理解语气 | 真人 9 样本两轮；声学优先 instructions 后连续两轮 3/3 组可区分 | M2a（✅ 已测） | 方案 C（直接出语音时语气理解通常更充分）或方案 A |
 | V6 | 情感 TTS 是否有同一音色、支持哪些情感参数、是否返回时间戳 | 豆包 TTS 8 情绪实测：同一 voiceID，inline 情绪标签可辨，字级 marks 完整，首包 p50 < 500 ms | M2a（✅ 已测） | 换厂商组合（实时模型与 TTS 分属两家） |
 | V7 | 实时接口是否提供用户输入转写事件（用于记忆与离线一致性） | 阿里百炼实测有 transcription delta/completed，9/9 样本命中 | M2a（✅ 已测） | 端侧 `SpeechTranscriber` 并行转写 |
-| V8 | 外放下回声消除效果；误打断率 | 支架外放连续 10 轮 + 播放中插话测试 | M2b | 降低外放音量 / 半双工（播放时关闭闸门，只靠按钮打断） |
-| V9 | 视线软闸门对电视/旁人说话的过滤效果 | 电视背景声下 5 分钟不看屏幕 | M2b | 提高阈值 / M3 评估个人声纹确认 |
+| V8 | 外放下回声消除效果；误打断率 | N0 支架外放连续 12 轮（自问自答 0、误打断 0）+ N2 播放中注视插话 10/10 停播（`M_bargein` p50 `2.2 ms` / p90 `4.7 ms`） | M2b（✅ 已测） | 降低外放音量 / 半双工（无需启用） |
+| V9 | 视线软闸门对电视/旁人说话的过滤效果 | US5 / SC-007 真机验收（2026-12-04）：电视背景声下 5 分钟不看屏幕误触发 0 次，12/12 全部通过 | M2b（✅ 已测） | 提高阈值 / M3 评估个人声纹确认（无需启用） |
 | V10 | VRM → USDZ 后 52 个 blendShape 与动作能否在 RealityKit 中驱动 | 选一个 Perfect Sync 模型走完整管线 | M1（✅ 已测） | 自建简化模型 / Live2D（无需启用） |
 | V11 | `userFaceTrackingEnabled` 下前置人脸追踪的质量与帧率 | 与 `ARFaceTrackingConfiguration` 对比 | 进入看图功能前 | 看图时短暂切换 session |
 | V12 | 付费账号 `increased-memory-limit` 的实际可用内存上限（会员已购，前提解决） | 在 Xcode 中添加该能力并签名 | M4 启动时（仅走 MLX 时） | 只用 ≤ 1.7B 模型 |
@@ -456,6 +457,13 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 
 - **V10 ✅ 已测**：52/52 ARKit 形态键与 8/8 动作片段在真机全部验证通过（采用单条 `SkelAnimation` 时间线 + `actions.json` + 运行时 `trimmed` 裁剪、头部 `ModelEntity.jointTransforms` 直驱、PBR 灯光/贴图调优），无需启用自建模型或 Live2D 退路。
 - **M1 稳定性（SC-006）✅ 已测**：独立 `ARSession` + 12 Hz Vision 手势 + `RealityView` 连续运行 10 分钟（Release），实测 `avg 59.95 fps`、`max 518.2 MiB`、全程 `nominal` 零升温、`ARSession` 中断 `0` 次。详见 `specs/002-m1-presence/research.md`。
+
+**M2b 实测（2026-12-04，003 M2；iPhone 16 Pro Max / iOS 27.2.1 / Release，Wi-Fi 无代理，默认 `Energy` / `0.80 s`）**：
+
+- **V8 ✅ 已测**：N0 支架外放连续 12 轮对话自问自答 `0` 次、误打断 `0` 次（SC-003 通过）；N2 注视插话 `10/10` 全部成功停播，`M_bargein` p50 `2.2 ms` / p90 `4.7 ms`（SC-006 通过），无需启用半双工退路。
+- **V9 ✅ 已测**：沿用 2026-12-04 US5 / SC-007 12/12 真机验收证据，电视背景声下不看屏幕 5 分钟误触发 `0` 次。
+- **SC-008 ✅ 已测**：N3 在线待命注视屏幕静默 1 分钟，`已上传音频 = 0 B`（前置与结束后均确认 `已连接` + `Energy` + `关闭（normal）` 非 `paused`/`muted`）。
+- **延迟基准与 T060 / SC-004**：N1 常态（n=27）`M_answer` p50 `1541.4 ms` / p90 `1700.9 ms`、`M_feedback` p50 `108.4 ms` / p90 `133.7 ms`；P1 晚间对比场（23:00–23:12，非严格 20:00–22:00 高峰窗，含 1 次插话，有效回答 n=27、端点/反馈/commit n=28）`M_answer` p50 `1532.5 ms` / p90 `1736.3 ms`、`M_feedback` p50 `98.9 ms` / p90 `130.5 ms`。两场 `M_answer` p50 均 > `1500 ms`，已触发 T060（最大瓶颈为 800 ms 本地静音关闭拖尾，Manual commit 仅 `1.8–2.0 ms`），优化另行立项；N1 `M_feedback` 略超 100 ms 线（SC-004 未全面达标，且口径为 E-1 本地端点确认，不代表说完 100 ms 内见 Thinking）。仓库与 `debug/` 全部 6 份产物（含 Debug TTS 探针日志）密钥扫描 `candidate_hits=0`。详见 `specs/003-m2-voice-conversation/research.md`。
 
 ---
 
@@ -524,3 +532,5 @@ M1 与 M2 可以并行；M1 不应跳过，它是产品体验的地基。
 | v3.6 | 新增 005 语音拍照：在 4.12 注明前置自拍不属于"看图"（不上传、不进模型）；取帧方式待 005 US1 实测后回写 |
 | v3.7 | M1（002）收尾实测回写：修复 §9.2 表格断裂；回写 V10 通过与三项实测修正（单条时间线 + `actions.json`、`jointTransforms` 直驱、PBR 调优暂无需 `ShaderGraphMaterial`）；补充 ARKit `_L`/`_R` 键名规范化、手势规则法达标、D5/快速靠近调参、SC-006 10 分钟实测（59.95 fps / 518.2 MiB / 全程 `nominal`）与第 5 章现行契约指引 |
 | v3.8 | M2a 主力云端组合实测回写：方案 B 继续成立，但实时模型与 TTS 采用跨厂商组合（阿里百炼 realtime + 火山豆包 TTS）；V4–V7 标记为已测；明确 TTS 不要求与实时模型同厂商；记录细粒度情绪识别仍非高置信分类，angry/happy 等类别可能混淆 |
+| v3.9 | M2b 真机链路修订：阿里 realtime 改用 `turn_detection = null` 的 Manual turn commit（本地闸门 800 ms 拖尾关闭后显式 commit/create），Doubao TTS 增加未产出音频前的一次性半死连接安全重试；记录 V3 `SpeechDetector` 独立 worker 系统阻断并维持 `EnergyVoiceGate` 默认方案 |
+| v3.10 | M2b 真机完整分场实测回写（2026-12-04）：§6.1 拆清 `M_feedback`（本地端点确认/E-1）与 `M_answer`（估算实际停声）起点并明文注明“SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking”；§6.2 用 N1 常态与 P1 23:00–23:12 晚间对比场实测校准延迟预算（`M_answer` p50 `1541.4 / 1532.5 ms` > 1.5 s 触发 T060 另立项，确认 800 ms 本地拖尾占 >50% 且 Manual commit 仅 ~2 ms）；§9.2 标记 V8（N0+N2）与 V9（US5/SC-007）已测通过并记录 N1 `M_feedback` 108.4 ms 与 N3 0 B 事实 |

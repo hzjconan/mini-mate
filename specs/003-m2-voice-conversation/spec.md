@@ -37,7 +37,7 @@
 
 **Acceptance Scenarios**:
 
-1. **Given** 形象处于 Attending，**When** 我开口说话，**Then** 形象进入 Listening；我说完后 100 ms 内进入 Thinking（M_feedback）。
+1. **Given** 形象处于 Attending，**When** 我开口说话，**Then** 形象进入 Listening；本地端点确认并发出 E-1 `userSpeechEnded` 后 100 ms 内进入 Thinking（`M_feedback`；Manual 模式下本地静音拖尾与 close 后指令核查耗时由 `M_answer` 与 `turn_endpoint` 如实暴露，用户实际停声到回答首播由 `M_answer` 衡量）。
 2. **Given** 我说完一句话，**When** 回答到达，**Then** 形象用同一音色开口，M_answer 被记录。
 3. **Given** 外放播放回答，**When** 回答播放过程中我不说话，**Then** 它自己的声音不会被当成我的输入（不出现自问自答）。
 4. **Given** 连续 10 轮对话，**When** 每轮话题相关，**Then** 它能记住本次会话前面说过的内容。
@@ -197,7 +197,7 @@
 - **SC-001**：research.md 给出厂商与方案结论，包含主力国内厂商的 V4–V7 实测数据；备选厂商仅在用户后续拍板接入后补测。
 - **SC-002**：语气测试：3 组"同一句话 × 3 种语气"中，至少 2 组的 `<user:…>` 与回答内容可辨识地不同。
 - **SC-003**：支架外放连续 10 轮对话，自问自答 0 次、误打断 0 次。
-- **SC-004**：M_feedback p50 < 100 ms。
+- **SC-004**：M_feedback p50 < 100 ms（本地端点确认 / E-1 `userSpeechEnded` → Thinking 首次实际应用口径；SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking，本地 ~0.8 s 静音拖尾与指令核查耗时由 `M_answer` 与 `turn_endpoint` 暴露）。
 - **SC-005**：M_answer 基准已记录（p50 / p90，常态与高峰各 20 轮以上）。本 feature 不以具体数值为验收门槛；p50 > 1.5 s 时在 research.md 记录，作为 M4 判断依据。
 - **SC-006**：插话 10 次，M_bargein p50 < 300 ms，10 次全部成功停止。
 - **SC-007**：电视背景声下不看屏幕 5 分钟，误触发对话 0 次。

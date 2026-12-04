@@ -125,6 +125,9 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         var suspendedCloseCount = 0
         var closeReleased = false
         var closeContinuations: [CheckedContinuation<Void, Never>] = []
+        var finishUserTurnSuspended = false
+        var finishUserTurnReleased = false
+        var finishUserTurnContinuations: [CheckedContinuation<Void, Never>] = []
         var continuation: AsyncThrowingStream<RealtimeOutput, any Error>.Continuation
     }
 
@@ -132,6 +135,7 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     private let finishUserTurnError: (any Error)?
     private let suspendsConnect: Bool
     private let suspendsClose: Bool
+    private let suspendsFinishUserTurn: Bool
     private let onAction: (@Sendable (String) -> Void)?
     private let state: OSAllocatedUnfairLock<State>
     let output: AsyncThrowingStream<RealtimeOutput, any Error>
@@ -141,16 +145,24 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         finishUserTurnError: (any Error)? = nil,
         suspendsConnect: Bool = false,
         suspendsClose: Bool = false,
+        suspendsFinishUserTurn: Bool = false,
         onAction: (@Sendable (String) -> Void)? = nil
     ) {
         self.connectError = connectError
         self.finishUserTurnError = finishUserTurnError
         self.suspendsConnect = suspendsConnect
         self.suspendsClose = suspendsClose
+        self.suspendsFinishUserTurn = suspendsFinishUserTurn
         self.onAction = onAction
         let pair = AsyncThrowingStream<RealtimeOutput, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
         self.output = pair.0
         self.state = OSAllocatedUnfairLock(initialState: State(continuation: pair.1))
+    }
+
+    deinit {
+        releaseConnect()
+        releaseClose()
+        releaseFinishUserTurn()
     }
 
     var connectCount: Int { state.withLock { $0.connectCount } }
@@ -166,6 +178,20 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     var finishUserTurnCount: Int { state.withLock { $0.finishUserTurnCount } }
     var suspendedCloseCount: Int { state.withLock { $0.suspendedCloseCount } }
     var isConnectSuspended: Bool { state.withLock { $0.connectSuspended } }
+    var isFinishUserTurnSuspended: Bool { state.withLock { $0.finishUserTurnSuspended } }
+
+    func releaseFinishUserTurn() {
+        let continuations = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.finishUserTurnReleased = true
+            s.finishUserTurnSuspended = false
+            let list = s.finishUserTurnContinuations
+            s.finishUserTurnContinuations.removeAll()
+            return list
+        }
+        for c in continuations {
+            c.resume()
+        }
+    }
 
     func releaseConnect() {
         let continuations = state.withLock { s -> [CheckedContinuation<Void, Never>] in
@@ -226,6 +252,19 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
             return true
         }
         guard connected else { throw RealtimeError.notConnected }
+        if suspendsFinishUserTurn {
+            await withCheckedContinuation { continuation in
+                let shouldResumeNow = state.withLock { s -> Bool in
+                    if s.finishUserTurnReleased { return true }
+                    s.finishUserTurnSuspended = true
+                    s.finishUserTurnContinuations.append(continuation)
+                    return false
+                }
+                if shouldResumeNow {
+                    continuation.resume()
+                }
+            }
+        }
         if let finishUserTurnError {
             throw finishUserTurnError
         }
@@ -4622,6 +4661,234 @@ struct RealtimeTextEngineTests {
         await engine.setOutputLevelHoldDuration(.nan)
         #expect(audioIO.outputLevelHoldDuration == OutputLevelSmoother.defaultHoldDuration)
         #expect(await engine.currentDiagnostics().outputLevelHoldDuration == OutputLevelSmoother.defaultHoldDuration)
+
+        await engine.stop()
+    }
+
+    @Test("Energy gate close 捕获 closeEdge（不受指令核查挂起漂移）并精确测量 manualCommitLatency")
+    func energyGateCloseEdgeAndManualCommitLatency() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession(suspendsFinishUserTurn: true)
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(clock: clock)
+        let stopRecognizer = StopSuspendingPhraseRecognizer()
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer
+        )
+
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(true)
+
+        for idx in 0..<6 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(50_000 + idx)))
+        }
+        for _ in 0..<39 {
+            audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        }
+        let readyBeforeClose = await spinUntilAsync {
+            let count = await engine.processedInputChunkCount()
+            let status = await stopRecognizer.status
+            return count >= 45 && status == .listening
+        }
+        #expect(readyBeforeClose)
+
+        let closeEdge = clock.nowSeconds
+        audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+
+        let stopSuspended = await spinUntil { stopRecognizer.isStopSuspended }
+        #expect(stopSuspended)
+        clock.advance(by: 0.05)
+        stopRecognizer.releaseStop()
+
+        let commitSuspended = await spinUntil { session.isFinishUserTurnSuspended }
+        #expect(commitSuspended)
+        clock.advance(by: 0.12)
+        session.releaseFinishUserTurn()
+
+        let commitRecorded = await spinUntilAsync {
+            guard session.finishUserTurnCount == 1 else { return false }
+            return await engine.currentDiagnostics().recentTurns.first?.metrics.manualCommitFinishedAt != nil
+        }
+        #expect(commitRecorded)
+
+        session.emit(.responseDone)
+        let archived = await spinUntilAsync {
+            let diag = await engine.currentDiagnostics()
+            return diag.latencyRecorder.count(for: TurnMetrics.endpointMetricKey) == 1
+                && diag.latencyRecorder.count(for: TurnMetrics.manualCommitMetricKey) == 1
+        }
+        #expect(archived)
+
+        let diag = await engine.currentDiagnostics()
+        let metrics = try #require(diag.recentTurns.first?.metrics)
+        #expect(session.finishUserTurnCount == 1)
+        let estimated = try #require(metrics.estimatedSpeechEndAt)
+        let stopped = try #require(metrics.userStoppedAt)
+        #expect(abs(estimated - (closeEdge - 0.8)) < 1e-9)
+        // Date.timeIntervalSince1970 在 978_307_200 秒偏移下的 IEEE-754 ULP 约为 1.19e-7，同文件其余时间戳差值测试均用 1e-6 容差
+        #expect(abs(stopped - (closeEdge + 0.05)) < 1e-6)
+        let stopDelta = stopped - estimated
+        #expect(abs(stopDelta - 0.85) < 1e-6)
+        #expect(abs((metrics.endpointLatency ?? -1) - 0.85) < 1e-6)
+        let commitStarted = try #require(metrics.manualCommitStartedAt)
+        let commitFinished = try #require(metrics.manualCommitFinishedAt)
+        #expect(commitStarted <= commitFinished)
+        #expect(abs((metrics.manualCommitLatency ?? -1) - 0.12) < 1e-6)
+
+        await engine.stop()
+    }
+
+    @Test("finishUserTurn 抛错时写入 manualCommitStartedAt 且不写 manualCommitFinishedAt")
+    func finishUserTurnErrorOmitsManualCommitFinishedAt() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession(
+            finishUserTurnError: RealtimeError.server(code: "commit_failed", message: "failed")
+        )
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+
+        try await startStandardEngine(engine: engine)
+        for idx in 0..<6 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(51_000 + idx)))
+        }
+        for _ in 0..<40 {
+            audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        }
+
+        let failed = await spinUntilAsync {
+            guard session.finishUserTurnAttemptCount == 1 else { return false }
+            return await engine.currentDiagnostics().lastErrorMessage != nil
+        }
+        #expect(failed)
+
+        let diag = await engine.currentDiagnostics()
+        let metrics = try #require(diag.recentTurns.first?.metrics)
+        #expect(metrics.manualCommitStartedAt != nil)
+        #expect(metrics.manualCommitFinishedAt == nil)
+        #expect(metrics.manualCommitLatency == nil)
+
+        await engine.stop()
+    }
+
+    @Test("SpeechDetector 路径 close 不得写入 estimatedSpeechEndAt，turn_endpoint 计数为 0")
+    func speechDetectorCloseKeepsEstimatedSpeechEndNil() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+
+        try await startStandardEngine(engine: engine)
+        await engine.updateVoiceGateKind(.speechDetector)
+        #expect(await engine.currentDiagnostics().gateKind == .speechDetector)
+
+        for idx in 0..<6 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(52_000 + idx)))
+        }
+        for _ in 0..<40 {
+            audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        }
+
+        let committed = await spinUntil { session.finishUserTurnCount == 1 }
+        #expect(committed)
+        session.emit(.responseDone)
+        let archived = await spinUntilAsync {
+            await engine.currentDiagnostics().latencyRecorder.count(for: TurnMetrics.manualCommitMetricKey) == 1
+        }
+        #expect(archived)
+
+        let diag = await engine.currentDiagnostics()
+        let metrics = try #require(diag.recentTurns.first?.metrics)
+        #expect(metrics.estimatedSpeechEndAt == nil)
+        #expect(metrics.endpointLatency == nil)
+        #expect(diag.latencyRecorder.count(for: TurnMetrics.endpointMetricKey) == 0)
+
+        await engine.stop()
+    }
+
+    @Test("唤醒连说触达 maxWakeReplayDuration 上限时 estimatedSpeechEndAt 保持 nil 且 turn_endpoint 计数为 0")
+    func wakeReplayDurationCapKeepsEstimatedSpeechEndNil() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession(suspendsConnect: true)
+        let factory = SessionFactoryBox(sessions: [session1, session2])
+        let tts = FakeTTSProvider(clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let config = RealtimeTextConversationEngineConfig(
+            driverID: "controlled-realtime",
+            voiceGateKind: .energy,
+            voiceCommandParams: VoiceCommandParams(maxWakeReplayDuration: 0.20)
+        )
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            stopPhraseRecognizer: stopRecognizer,
+            clock: clock,
+            config: config
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        _ = await spinUntil { stopRecognizer.prepareCount == 1 }
+        await engine.setUserLookingAtScreenForTesting(true)
+        engine.setMuted(true)
+        let muted = await spinUntilAsync {
+            let d = await engine.currentDiagnostics()
+            return d.gateState == .muted && session1.closeCount == 1
+        }
+        #expect(muted)
+
+        let beforeWake = await engine.processedInputChunkCount()
+        for idx in 0..<5 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(53_000 + idx)))
+        }
+        let wakeListening = await spinUntilAsync {
+            let processed = await engine.processedInputChunkCount()
+            let status = await stopRecognizer.status
+            return processed >= beforeWake + 5 && status == .listening
+        }
+        #expect(wakeListening)
+
+        stopRecognizer.emitTranscript("小瓜", isFinal: false)
+        let connecting = await spinUntil {
+            recorder.count(of: .userSpeechStarted) == 1 && session2.isConnectSuspended
+        }
+        #expect(connecting)
+
+        // 持续送人声直到超过 maxWakeReplayDuration (0.20s)，触发上限截断而非静音 close
+        for idx in 0..<15 {
+            audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: UInt64(53_100 + idx)))
+        }
+        let capped = await spinUntil { recorder.count(of: .userSpeechEnded) == 1 }
+        #expect(capped)
+
+        session2.releaseConnect()
+        let committed = await spinUntil { session2.finishUserTurnCount == 1 }
+        #expect(committed)
+        session2.emit(.responseDone)
+        let archived = await spinUntilAsync {
+            await engine.currentDiagnostics().latencyRecorder.count(for: TurnMetrics.manualCommitMetricKey) == 1
+        }
+        #expect(archived)
+
+        let diag = await engine.currentDiagnostics()
+        let metrics = try #require(diag.recentTurns.first?.metrics)
+        #expect(metrics.estimatedSpeechEndAt == nil)
+        #expect(metrics.endpointLatency == nil)
+        #expect(diag.latencyRecorder.count(for: TurnMetrics.endpointMetricKey) == 0)
 
         await engine.stop()
     }

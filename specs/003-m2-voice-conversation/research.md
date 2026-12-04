@@ -92,13 +92,13 @@
 - **TTS 情绪映射**：最终采用 inline 控制标签为主；非 neutral 的 per-sentence speed/volume/pitch/instructions 在长会话架构下不可安全随句变化，已从 bundled mapping 中移除。shy 采用用户确认的保守版 `[trembling] [stammering]` + `hesitantEllipses`（只做长度保持的句中标点替换，不额外插入字符）；gentle 最终采用用户拍板的 round2 `[whispering]`。
 - **密钥与隐私**：个人语音样本不提交；协议夹具只记录脱敏后的服务端事件，不包含 outbound append、Bearer 或密钥明文。
 
-### M2b 真机链路修订（2026-12-02 初步真机验证；完整矩阵待补测）
+### M2b 真机链路修订（2026-12-02 初步真机验证；2026-12-04 已补齐 M2b 实测矩阵）
 
 - **Manual realtime 轮次链路**：阿里 realtime 改为 `turn_detection = null`。本地闸门 close 后，适配器先 flush PCM 重采样尾音并 append，再发送 `input_audio_buffer.commit` → `response.create`；空音频不 commit。interrupt/route-change/reconnect 边界显式 clear/reset，输入 append、commit/create、clear 通过 FIFO/epoch 线性化，避免残音、空 commit 与跨断线孤儿 commit。
 - **输入转写修正**：Qwen-Omni partial 使用 `text + stash` 累积快照，final 优先 `transcript` 再回退 `text`；修复了调试面板只保留第一个 partial 字的问题。
 - **Doubao TTS 半死连接**：真机曾出现 `Socket is not connected`。独立 TTS probe 显示网络/首包链路健康后，生产 provider 增加同一 FIFO job 内“未产出任何音频前的一次性安全重试”；已产出音频、fresh timeout、HTTP/server/protocol/cancel/alignment grace 不重试，避免重复播报。
 - **调试 UI**：语音状态胶囊从形象页顶部移至底部，并由调试面板“主界面语音状态胶囊”开关控制；默认关闭、会话内生效、不持久化。DEBUG TTS 网络探针仍是临时诊断功能，根因稳定后应移除。
-- **验收状态**：用户真机反馈对话整体明显改善、回答延迟可接受、最近轮次转写正常，并确认本轮实测通过；但 quickstart 第三节的完整 SC-003/SC-004/SC-008 矩阵、V8/V3 与高峰补测尚未完成，下表仍待填。
+- **验收状态**：2026-12-02 初步真机验证后，已于 2026-12-04 补齐 M2b 分场实测矩阵（N0/N1/N2/N3/P1 与 Debug TTS 探针脱敏扫描，见下节「M2b 真机指标」）；V3（`SpeechDetector` 独立用作人声闸门）因系统禁止纯 `SpeechDetector`-only worker 已安全阻断并维持 `EnergyVoiceGate` 默认主力方案。
 
 ### US3 语气真机验收（T041，2026-12-03）
 
@@ -128,22 +128,41 @@
 - **006 嘴部过渡与无嘴死区联合修复**：真机首轮验收发现开闭嘴瞬间嘴角双黑线、慢速数数反复 `ω ↔ O` 硬切及对话后偶发嘴巴消失（`jawOpen ∈ [0.045, 0.065]` 死区 + `baseEmotion` `0.3` 乘以 `happy.jawOpen` + `.assistantAudioLevel(> 0)` 缺状态守卫）；通过 Route 1 精确 BVH 皮肤采样 Z4b 配方（1,240 帧门禁 `max_dead=0, max_body_dead=0, whiskers=0, closed_leak=0`）、状态机 `.speaking || isCueActive` 守卫与 Step 1 底色过滤 `jawOpen`、以及 `OutputLevelSmoother` 350 ms 托底与调试滑杆彻底收敛，用户真机复验确认通过。
 - **SC-009**：10 轮多情绪连续对话中表情与语气一致性通过（不一致 `≤ 1` 句）。
 
-### M2b 真机指标
+### M2b 真机指标（2026-12-04）
 
-| 指标 | 常态 p50 / p90 | 高峰 p50 / p90 | 样本数 |
+- **测量环境与前置**：iPhone 16 Pro Max / iOS 27.2.1；Release build（基于 `main @ 9f48b83` + Phase 10 指标埋点修正）；家庭 Wi-Fi，无代理/无 VPN；人声闸门模式默认 `Energy`、`closeSilenceDuration = 0.80 s`（未拖动任何调参滑杆）；支架外放、日常音量、对话期间不打开全屏调试面板；每场开始前于稳定 `Attending` / `关闭（normal）` 态清空指标与字节计数。
+- **落盘产物（本地 `debug/`，已 gitignore，不提交）**：
+  - N0（SC-003 外放 12 轮）：`debug/m2b-N0-202601204-1.csv`
+  - N1（常态 baseline，约 22:29–22:35，27 轮全部有效无异常）：`debug/m2b-N1-202601204-1.csv`
+  - N2（注视插话 10 次）：`debug/m2b-N2-202601204-1.csv`
+  - N3（静默隐私 1 分钟）：`debug/m2b-N3-202601204-1.csv`
+  - P1（晚间对比场次，约 23:00–23:12，未落入严格 20:00–22:00 高峰窗；场内含 1 次插话 `M_bargein` 3.4 ms n=1，有效回答 n=27、端点/反馈/commit n=28；用户已明确拍板按此数据收口）：`debug/m2b-P1-202601204-1.csv`
+  - T061 运行时探针日志（Debug build 导出）：`debug/m2b-runtime-tts-probe-20261204.csv`
+
+| 指标 | 常态 N1 p50 / p90 (样本数) | 晚间对比 P1 p50 / p90 (样本数) | 口径与说明 |
 |---|---|---|---|
-| M_feedback | 待填 | | |
-| M_answer | 待填 | | |
-| 其中：端点判定 | 待填 | | |
-| 其中：首个文字 | 待填 | | |
-| 其中：首句完成 | 待填 | | |
-| 其中：TTS 首包 | 待填 | | |
-| M_bargein | 待填 | | |
+| `M_feedback` | 108.4 / 133.7 ms (n=27) | 98.9 / 130.5 ms (n=28) | 本地端点确认 / E-1 `userSpeechEnded` → Thinking 首次实际应用；N1 略超 100 ms 线（+8.4 ms），P1 低于 100 ms |
+| `M_answer` | 1541.4 / 1700.9 ms (n=27) | 1532.5 / 1736.3 ms (n=27) | 估算实际停声点（`close edge - 0.80 s`）→ 首个实质回答音频播放；两场 p50 均 > 1500 ms，触发 T060 |
+| 其中：端点拖尾/提交前（`turn_endpoint`） | 800.2 / 801.5 ms (n=27) | 800.3 / 800.7 ms (n=28) | Manual Energy 主路径 ≈ 本地 800 ms 静音拖尾 + close 后指令核查，**非服务端端点**；占 `M_answer` > 50% |
+| 其中：Manual commit（`turn_manual_commit`） | 1.8 / 2.7 ms (n=27) | 2.0 / 5.0 ms (n=28) | 客户端 `finishUserTurn()` flush/commit/create 调用耗时，非瓶颈 |
+| 其中：首个文字（`turn_first_text`） | 367.6 / 419.9 ms (n=27) | 354.7 / 410.8 ms (n=27) | `manualCommitStartedAt → firstTextAt`（包含 `turn_manual_commit`） |
+| 其中：首句完成（`turn_first_sentence`） | 135.8 / 215.4 ms (n=27) | 157.3 / 207.1 ms (n=27) | `firstTextAt → firstSentenceAt` |
+| 其中：TTS 首包（`turn_tts_first_chunk`） | 230.2 / 306.8 ms (n=27) | 207.3 / 363.5 ms (n=27) | `firstSentenceAt → firstAudioChunkAt` |
+| `M_bargein` | 2.2 / 4.7 ms (独立 N2, n=10) | —（P1 场内偶发 1 次：3.4 ms, n=1） | N2 独立 10 次注视插话，10/10 全部成功停播，远低于 300 ms 门槛 |
+
+> **表注**：
+> 1. **SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking**：`M_feedback` 起点为本地端点确认 / E-1 `userSpeechEnded`（非用户声学停声），用户实际感知的 ~0.8 s 本地静音拖尾与 close 后指令核查成本由 `M_answer` 与 `turn_endpoint` 如实暴露。同时如实记录：N1 常态场 `M_feedback p50 = 108.4 ms` 略高于 100 ms、P1 晚间对比场 `98.9 ms` 低于 100 ms，故 SC-004 未全面达标，不得写成全面通过。
+> 2. **分段指标非严格加总**：`turn_first_text` 已包含 `turn_manual_commit`，且分段未覆盖 `userStoppedAt → manualCommitStartedAt` 与 `firstAudioChunkAt → firstAudioPlayedAt` 两段（叠加独立分位数不可相加），因此各分段之和 ≠ `M_answer`。
+> 3. **P1 时段与样本说明**：P1 实测于 2026-12-04 约 23:00–23:12，未落入严格 20:00–22:00 晚间高峰窗，且场内含 1 次插话导致端点/反馈/commit 为 n=28、有效回答为 n=27；经用户明确拍板按此数据收口，本文档如实标注为“晚间对比场次”，不伪装为严格 20:00–22:00 零插话高峰。
 
 | 验收项 | 结果 |
 |---|---|
-| SC-003 自问自答 / 误打断 | 待填 |
+| SC-003 自问自答 / 误打断 | 通过（N0 `debug/m2b-N0-202601204-1.csv`，支架外放连续 12 轮前后相关对话，自问自答 0 次、误打断 0 次；不并入延迟 baseline；与 N2 共同构成 V8 通过证据） |
+| SC-004 M_feedback p50 < 100 ms | **未全面达标**（本地端点确认 / E-1 口径；N1 常态 `108.4 ms` n=27 略超 100 ms 线，P1 晚间对比 `98.9 ms` n=28 低于 100 ms） |
+| SC-005 M_answer 基准记录 | 已记录（N1 n=27、P1 晚间对比 23:00–23:12 n=27；P1 时段与 n=27/28 事实已如实注明） |
+| SC-006 插话 10/10 停止且 M_bargein p50 < 300 ms | 通过（N2 `debug/m2b-N2-202601204-1.csv`，10/10 成功停播，`M_bargein` 2.2 / 4.7 ms, n=10） |
 | SC-007 电视背景误触发 | 通过（2026-12-04 真机 US5 12/12 验收通过，V9 达成） |
-| SC-008 静默上传字节数 | 待填 |
+| SC-008 静默上传字节数 | 通过（N3 `debug/m2b-N3-202601204-1.csv`，前置与结束后均确认 `已连接` + `Energy` + `关闭（normal）` 非 `paused`/`muted` + 全程注视屏幕，静默 1 分钟 `已上传音频 = 0 B`，无 gate open） |
 | SC-009 表情与语气一致性 | 通过（2026-12-04 真机 US6 Case 1–10 及嘴部过渡联合复验通过） |
-| M_answer p50 是否 > 1.5 s（M4 判断依据） | 待填 |
+| M_answer p50 是否 > 1.5 s（M4 / T060 判断依据） | **是，T060 已触发**（N1 `1541.4 ms`、P1 晚间对比 `1532.5 ms`，均 > `1500 ms`）。最大瓶颈为 800 ms 固定本地静音拖尾（`turn_endpoint` p50 `800.2–800.3 ms`，占比 > 50%），其次为模型首字（`354.7–367.6 ms`）、TTS 首包（`207.3–230.2 ms`）与首句攒字（`135.8–157.3 ms`）；Manual commit 仅 `1.8–2.0 ms`，非瓶颈。按拍板策略 3A，本单不做参数优化，T060 保持未勾并另行立项，Phase 10 不完整收口。 |
+| T061 密钥与日志脱敏扫描 | 通过（仓库静态扫描 + `debug/` 全部 6 份产物含 `debug/m2b-runtime-tts-probe-20261204.csv`，安全扫描器输出 `candidate_hits=0`） |
