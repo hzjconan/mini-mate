@@ -11,6 +11,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
     public var voiceGateKind: VoiceGateKind
     public var voiceGateParams: VoiceGateParams
     public var playbackGain: Float
+    public var outputLevelHoldDuration: TimeInterval
     public var bargeInParams: BargeInParams
     public var voiceCommandParams: VoiceCommandParams
 
@@ -22,6 +23,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         voiceGateKind: VoiceGateKind = .energy,
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
         playbackGain: Float = 0.85,
+        outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams(),
         voiceCommandParams: VoiceCommandParams = VoiceCommandParams()
     ) {
@@ -32,6 +34,9 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         self.voiceGateKind = voiceGateKind
         self.voiceGateParams = voiceGateParams
         self.playbackGain = min(1.0, max(0.0, playbackGain))
+        self.outputLevelHoldDuration = outputLevelHoldDuration.isFinite
+            ? min(1.0, max(0.0, outputLevelHoldDuration))
+            : OutputLevelSmoother.defaultHoldDuration
         self.bargeInParams = bargeInParams
         self.voiceCommandParams = voiceCommandParams
     }
@@ -204,6 +209,10 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.updatePlaybackGain(gain)
     }
 
+    public func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
+        await actor.setOutputLevelHoldDuration(seconds)
+    }
+
     public func resetDiagnostics() async {
         await actor.resetDiagnostics()
     }
@@ -245,6 +254,10 @@ private actor EngineActor {
         var trailingActions: [ActionTag] = []
         var lastEmittedSentenceIndex: Int?
         var metricsRecorded = false
+        var actionSchedule: SentenceActionSchedule?
+        var actionScheduleTask: Task<Void, Never>?
+        var actionScheduleTargetTime: TimeInterval?
+        var actionScheduleGeneration: UInt64 = 0
 
         init(turnID: UUID) {
             self.splitter = SentenceSplitter(turnID: turnID)
@@ -267,6 +280,7 @@ private actor EngineActor {
     private var voiceGate: any VoiceActivityGate
 
     private var inputTask: Task<Void, Never>?
+    private var outputLevelTask: Task<Void, Never>?
     private var outputTask: Task<Void, Never>?
     private var sessionEventsTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
@@ -293,6 +307,7 @@ private actor EngineActor {
     private var turnOrder: [UUID] = []
 
     private var playbackActive = false
+    private var latestOutputLevel: Float = 0
     private var inputDiscardDepth = 0
     private var latestInputLevelDB = -120.0
     private var uploadedAudioBytes: Int64 = 0
@@ -396,6 +411,7 @@ private actor EngineActor {
         do {
             try await audioIO.start()
             await audioIO.setPlaybackGain(config.playbackGain)
+            await audioIO.setOutputLevelHoldDuration(config.outputLevelHoldDuration)
             if let detector = voiceGate as? SpeechDetectorGate {
                 await detector.start()
             }
@@ -405,6 +421,7 @@ private actor EngineActor {
                 updateGateState(resolvedClosedGateState())
                 if isStarted, !isStopping {
                     startInputLoop()
+                    startOutputLevelLoop()
                     startSessionEventsLoop()
                     startStopPhraseSupport()
                 }
@@ -420,6 +437,7 @@ private actor EngineActor {
                     emit(.connectionStateChanged(.lost))
                     updateGateState(resolvedClosedGateState())
                     startInputLoop()
+                    startOutputLevelLoop()
                     startSessionEventsLoop()
                     startStopPhraseSupport()
                     emitCurrentDiagnostics()
@@ -433,6 +451,7 @@ private actor EngineActor {
             emit(.connectionStateChanged(.connected))
             startOutputLoop(session: connectedSession, generation: sessionGeneration)
             startInputLoop()
+            startOutputLevelLoop()
             startSessionEventsLoop()
             startStopPhraseSupport()
             emitCurrentDiagnostics()
@@ -456,6 +475,8 @@ private actor EngineActor {
         isStarted = false
 
         inputTask?.cancel()
+        outputLevelTask?.cancel()
+        outputLevelTask = nil
         sessionEventsTask?.cancel()
         outputTask?.cancel()
         reconnectTask?.cancel()
@@ -463,6 +484,10 @@ private actor EngineActor {
         stopPhraseMatchTask = nil
         stopPhrasePrepareTask?.cancel()
         stopPhrasePrepareTask = nil
+        for turnID in runtimes.keys {
+            cancelActionSchedule(for: turnID)
+        }
+        deactivatePlayback(emitZeroIfNeeded: turnCoordinator.hasEmittedAssistantSpeechStarted)
         bargeInDetector.reset()
         bargeInPreRoll.clear()
         clearPendingWakeTurnState()
@@ -498,7 +523,7 @@ private actor EngineActor {
         session = nil
         await audioIO.stop()
 
-        playbackActive = false
+        deactivatePlayback(emitZeroIfNeeded: false)
         connectionState = .lost
         updateGateState(resolvedClosedGateState())
         emitCurrentDiagnostics()
@@ -519,6 +544,10 @@ private actor EngineActor {
             voiceGate.reset()
             bargeInDetector.reset()
             bargeInPreRoll.clear()
+            if let activeTurnID = turnCoordinator.activeTurnID {
+                cancelActionSchedule(for: activeTurnID)
+            }
+            deactivatePlayback(emitZeroIfNeeded: turnCoordinator.hasEmittedAssistantSpeechStarted)
             updateGateState(resolvedClosedGateState())
             await stopStopPhraseWindow()
             guard gazeDecision == .paused else {
@@ -570,6 +599,10 @@ private actor EngineActor {
             voiceGate.reset()
             bargeInDetector.reset()
             bargeInPreRoll.clear()
+            if let activeTurnID = turnCoordinator.activeTurnID {
+                cancelActionSchedule(for: activeTurnID)
+            }
+            deactivatePlayback(emitZeroIfNeeded: turnCoordinator.hasEmittedAssistantSpeechStarted)
             updateGateState(resolvedClosedGateState())
             await stopStopPhraseWindow()
             guard isMuted else {
@@ -691,6 +724,14 @@ private actor EngineActor {
     func updatePlaybackGain(_ gain: Float) async {
         config.playbackGain = min(1.0, max(0.0, gain))
         await audioIO.setPlaybackGain(config.playbackGain)
+        emitCurrentDiagnostics()
+    }
+
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
+        config.outputLevelHoldDuration = seconds.isFinite
+            ? min(1.0, max(0.0, seconds))
+            : OutputLevelSmoother.defaultHoldDuration
+        await audioIO.setOutputLevelHoldDuration(config.outputLevelHoldDuration)
         emitCurrentDiagnostics()
     }
 
@@ -1794,7 +1835,10 @@ private actor EngineActor {
         let oldTurnID = superseded.cancelledTurnID
         let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
 
-        playbackActive = false
+        if let oldTurnID {
+            cancelActionSchedule(for: oldTurnID)
+        }
+        deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         bargeInDetector.reset()
@@ -1902,7 +1946,8 @@ private actor EngineActor {
         let superseded = turnCoordinator.cancelActiveTurn()
         let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
 
-        playbackActive = false
+        cancelActionSchedule(for: oldTurnID)
+        deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         let suppression = config.bargeInParams.postStopPhraseSuppressionDuration
@@ -2067,6 +2112,10 @@ private actor EngineActor {
     }
 
     private func cleanupSupersededTurnResources(_ turnID: UUID) async {
+        cancelActionSchedule(for: turnID)
+        if turnCoordinator.phase != .speaking {
+            deactivatePlayback(emitZeroIfNeeded: false)
+        }
         bargeInDetector.reset()
         bargeInPreRoll.clear()
         await stopStopPhraseWindow()
@@ -2079,7 +2128,7 @@ private actor EngineActor {
         await session?.clearInputBuffer()
         await cancelRuntimeAndPlayback(turnID: turnID)
         if turnCoordinator.phase != .speaking {
-            playbackActive = false
+            deactivatePlayback(emitZeroIfNeeded: false)
         }
         archiveTurnIfNeeded(turnID)
     }
@@ -2467,21 +2516,37 @@ private actor EngineActor {
                 recordSkippedSentence(turnID: turnID, errorMessage: errorMessage)
                 return .skipped
             }
-            if prefetched.chunks.isEmpty {
+            let audioChunks = prefetched.chunks.filter { !$0.samples.isEmpty && $0.sampleRate > 0 }
+            let allMarks = prefetched.chunks.flatMap(\.marks)
+            if audioChunks.isEmpty {
                 runtimes[turnID]?.activeSentenceRemaining = nil
                 return .completed
             }
-            var remaining = prefetched.chunks.reduce(0.0) { acc, chunk in
+            let totalDuration = audioChunks.reduce(0.0) { acc, chunk in
                 acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
             }
+            var remaining = totalDuration
             runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
-            for chunk in prefetched.chunks {
+            var didStartSentence = false
+            for chunk in audioChunks {
                 guard turnCoordinator.isActive(turnID) else {
+                    cancelActionSchedule(for: turnID)
                     runtimes[turnID]?.activeSentenceRemaining = nil
                     return .cancelled
                 }
                 markFirstAudioChunkIfNeeded(turnID: turnID)
                 emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
+                if !didStartSentence {
+                    didStartSentence = true
+                    startSentenceActionSchedule(
+                        turnID: turnID,
+                        sentence: sentence,
+                        estimatedDuration: totalDuration,
+                        marks: allMarks,
+                        enqueuedDuration: totalDuration,
+                        isComplete: true
+                    )
+                }
                 await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
                 remaining = max(0, remaining - (chunk.duration.isFinite ? max(0, chunk.duration) : 0))
                 runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
@@ -2489,41 +2554,105 @@ private actor EngineActor {
             }
             runtimes[turnID]?.activeSentenceRemaining = nil
             await waitForTurnPlaybackEndCancellable(turnID: turnID)
-            return turnCoordinator.isActive(turnID) ? .completed : .cancelled
+            if turnCoordinator.isActive(turnID) {
+                completeSentenceActionSchedule(turnID: turnID)
+                return .completed
+            }
+            cancelActionSchedule(for: turnID)
+            return .cancelled
         }
 
-        let estimatedTotal = Double(Self.speakableCharacterCount(sentence.text))
-            * max(0, config.bargeInParams.estimatedSecondsPerCharacter)
+        let configuredSecondsPerChar = config.bargeInParams.estimatedSecondsPerCharacter
+        let secondsPerChar = (configuredSecondsPerChar.isFinite && configuredSecondsPerChar > 0) ? configuredSecondsPerChar : 0.22
+        let baseEstimatedTotal = Double(Self.speakableCharacterCount(sentence.text)) * secondsPerChar
         var enqueuedSoFar: TimeInterval = 0
+        var didStartAudio = false
+        var pendingEarlyMarks: [AudioTimeMark] = []
         runtimes[turnID]?.activeSentenceRemaining = .streaming(
-            estimatedTotal: estimatedTotal,
+            estimatedTotal: baseEstimatedTotal,
             enqueuedSoFar: 0
         )
 
         do {
-            var firstChunk = true
             for try await chunk in ttsProvider.synthesize(sentence.text, emotion: sentence.emotion) {
                 guard turnCoordinator.isActive(turnID), !Task.isCancelled else {
+                    cancelActionSchedule(for: turnID)
                     runtimes[turnID]?.activeSentenceRemaining = nil
                     return .cancelled
                 }
-                if firstChunk {
-                    markFirstAudioChunkIfNeeded(turnID: turnID)
-                    firstChunk = false
+                if chunk.samples.isEmpty || chunk.sampleRate <= 0 {
+                    if !chunk.marks.isEmpty {
+                        if didStartAudio {
+                            updateSentenceActionSchedule(
+                                turnID: turnID,
+                                marks: chunk.marks,
+                                enqueuedDuration: enqueuedSoFar,
+                                isComplete: false
+                            )
+                        } else {
+                            pendingEarlyMarks.append(contentsOf: chunk.marks)
+                        }
+                    }
+                    continue
                 }
-                emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
-                await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
-                enqueuedSoFar += chunk.duration.isFinite ? max(0, chunk.duration) : 0
+
+                let chunkDuration = chunk.duration.isFinite ? max(0, chunk.duration) : 0
+                if !didStartAudio {
+                    didStartAudio = true
+                    markFirstAudioChunkIfNeeded(turnID: turnID)
+                    emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
+                    let initialMarks = pendingEarlyMarks + chunk.marks
+                    pendingEarlyMarks.removeAll()
+                    let estimatedTotal = max(chunkDuration, baseEstimatedTotal)
+                    startSentenceActionSchedule(
+                        turnID: turnID,
+                        sentence: sentence,
+                        estimatedDuration: estimatedTotal,
+                        marks: initialMarks,
+                        enqueuedDuration: chunkDuration,
+                        isComplete: false
+                    )
+                    await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
+                    enqueuedSoFar += chunkDuration
+                } else {
+                    emitSentencePlaybackEventsIfNeeded(turnID: turnID, sentence: sentence)
+                    await audioIO.enqueue(chunk, turnID: turnID, interruptible: true)
+                    enqueuedSoFar += chunkDuration
+                    let currentEffective = runtimes[turnID]?.actionSchedule?.effectiveDuration ?? 0
+                    if !chunk.marks.isEmpty || enqueuedSoFar > currentEffective {
+                        updateSentenceActionSchedule(
+                            turnID: turnID,
+                            marks: chunk.marks,
+                            enqueuedDuration: enqueuedSoFar,
+                            isComplete: false
+                        )
+                    }
+                }
                 runtimes[turnID]?.activeSentenceRemaining = .streaming(
-                    estimatedTotal: estimatedTotal,
+                    estimatedTotal: max(baseEstimatedTotal, enqueuedSoFar),
                     enqueuedSoFar: enqueuedSoFar
                 )
                 markTurnHasPlayedAudio(turnID)
             }
             runtimes[turnID]?.activeSentenceRemaining = nil
-            await waitForTurnPlaybackEndCancellable(turnID: turnID)
+            if didStartAudio {
+                updateSentenceActionSchedule(
+                    turnID: turnID,
+                    marks: [],
+                    enqueuedDuration: enqueuedSoFar,
+                    isComplete: true
+                )
+                await waitForTurnPlaybackEndCancellable(turnID: turnID)
+                if turnCoordinator.isActive(turnID) {
+                    completeSentenceActionSchedule(turnID: turnID)
+                    return .completed
+                }
+                cancelActionSchedule(for: turnID)
+                return .cancelled
+            }
             return turnCoordinator.isActive(turnID) ? .completed : .cancelled
         } catch {
+            cancelActionSchedule(for: turnID)
             runtimes[turnID]?.activeSentenceRemaining = nil
             guard turnCoordinator.isActive(turnID) else { return .cancelled }
             recordSkippedSentence(
@@ -2576,12 +2705,180 @@ private actor EngineActor {
             }
         }
 
-        // E-3：每句仅在首个即将入队的音频块前发一次情绪与句内动作。
+        // E-3：每句仅在首个即将入队的非空音频块前发一次情绪；句内 `<act>` 由 `SentenceActionSchedule` 定时触发。
         guard isFirstChunkOfSentence else { return }
         emit(.assistantEmotion(sentence.emotion))
-        for action in sentence.actions {
-            emit(.assistantAction(action.action))
+    }
+
+    private func startOutputLevelLoop() {
+        outputLevelTask?.cancel()
+        outputLevelTask = Task { [weak self] in
+            guard let self else { return }
+            for await level in self.audioIO.outputLevel {
+                if Task.isCancelled { break }
+                await self.processOutputLevel(level)
+            }
         }
+    }
+
+    private func processOutputLevel(_ rawLevel: Float) {
+        guard isStarted, !isStopping, rawLevel.isFinite else { return }
+        let clamped = min(max(rawLevel, 0), 1)
+        guard playbackActive,
+              !repliesHeld,
+              !isMuted,
+              gazeDecision != .paused,
+              !isInterruptedBySystem,
+              turnCoordinator.hasEmittedAssistantSpeechStarted
+        else {
+            latestOutputLevel = 0
+            return
+        }
+        latestOutputLevel = clamped
+        emit(.assistantAudioLevel(clamped))
+    }
+
+    private func deactivatePlayback(emitZeroIfNeeded: Bool) {
+        playbackActive = false
+        if emitZeroIfNeeded, latestOutputLevel > 0 {
+            latestOutputLevel = 0
+            emit(.assistantAudioLevel(0))
+        } else {
+            latestOutputLevel = 0
+        }
+    }
+
+    private func cancelActionSchedule(for turnID: UUID) {
+        guard runtimes[turnID] != nil else { return }
+        runtimes[turnID]?.actionScheduleGeneration &+= 1
+        runtimes[turnID]?.actionScheduleTask?.cancel()
+        runtimes[turnID]?.actionScheduleTask = nil
+        runtimes[turnID]?.actionScheduleTargetTime = nil
+        runtimes[turnID]?.actionSchedule = nil
+    }
+
+    private var canEmitPlaybackSyncEvents: Bool {
+        isStarted
+            && !isStopping
+            && playbackActive
+            && !repliesHeld
+            && !isMuted
+            && gazeDecision != .paused
+            && !isInterruptedBySystem
+    }
+
+    private func startSentenceActionSchedule(
+        turnID: UUID,
+        sentence: Sentence,
+        estimatedDuration: TimeInterval,
+        marks: [AudioTimeMark],
+        enqueuedDuration: TimeInterval,
+        isComplete: Bool
+    ) {
+        cancelActionSchedule(for: turnID)
+        guard !sentence.actions.isEmpty, turnCoordinator.isActive(turnID), canEmitPlaybackSyncEvents else { return }
+        let now = clock.now.timeIntervalSince1970
+        var schedule = SentenceActionSchedule(
+            sentenceText: sentence.text,
+            actions: sentence.actions,
+            playbackStartedAt: now,
+            estimatedDuration: estimatedDuration,
+            marks: marks,
+            enqueuedDuration: enqueuedDuration,
+            isComplete: isComplete
+        )
+        let due = schedule.popDueActions(at: now)
+        runtimes[turnID]?.actionSchedule = schedule
+        for action in due {
+            emit(.assistantAction(action))
+        }
+        rescheduleActionWakeLocked(turnID: turnID, now: now)
+    }
+
+    private func updateSentenceActionSchedule(
+        turnID: UUID,
+        marks: [AudioTimeMark],
+        enqueuedDuration: TimeInterval,
+        isComplete: Bool
+    ) {
+        guard turnCoordinator.isActive(turnID),
+              canEmitPlaybackSyncEvents,
+              var schedule = runtimes[turnID]?.actionSchedule
+        else { return }
+        schedule.update(marks: marks, enqueuedDuration: enqueuedDuration, isComplete: isComplete)
+        let now = clock.now.timeIntervalSince1970
+        let due = schedule.popDueActions(at: now)
+        runtimes[turnID]?.actionSchedule = schedule
+        for action in due {
+            emit(.assistantAction(action))
+        }
+        rescheduleActionWakeLocked(turnID: turnID, now: now)
+    }
+
+    private func completeSentenceActionSchedule(turnID: UUID) {
+        guard runtimes[turnID] != nil else { return }
+        runtimes[turnID]?.actionScheduleGeneration &+= 1
+        runtimes[turnID]?.actionScheduleTask?.cancel()
+        runtimes[turnID]?.actionScheduleTask = nil
+        runtimes[turnID]?.actionScheduleTargetTime = nil
+        let remaining = runtimes[turnID]?.actionSchedule?.drainRemainingActions() ?? []
+        runtimes[turnID]?.actionSchedule = nil
+        guard turnCoordinator.isActive(turnID), canEmitPlaybackSyncEvents else { return }
+        for action in remaining {
+            emit(.assistantAction(action))
+        }
+    }
+
+    private func rescheduleActionWakeLocked(turnID: UUID, now: TimeInterval) {
+        guard runtimes[turnID] != nil else { return }
+        guard let delay = runtimes[turnID]?.actionSchedule?.nextWakeDelay(at: now) else {
+            runtimes[turnID]?.actionScheduleGeneration &+= 1
+            runtimes[turnID]?.actionScheduleTask?.cancel()
+            runtimes[turnID]?.actionScheduleTask = nil
+            runtimes[turnID]?.actionScheduleTargetTime = nil
+            return
+        }
+        let targetTime = now + delay
+        if runtimes[turnID]?.actionScheduleTask != nil,
+           let existingTarget = runtimes[turnID]?.actionScheduleTargetTime,
+           abs(existingTarget - targetTime) <= 1e-6
+        {
+            return
+        }
+        runtimes[turnID]?.actionScheduleGeneration &+= 1
+        runtimes[turnID]?.actionScheduleTask?.cancel()
+        runtimes[turnID]?.actionScheduleTask = nil
+        runtimes[turnID]?.actionScheduleTargetTime = targetTime
+        guard let generation = runtimes[turnID]?.actionScheduleGeneration else { return }
+        let clock = self.clock
+        runtimes[turnID]?.actionScheduleTask = Task { [weak self] in
+            if delay > 0 {
+                do {
+                    try await clock.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await self?.fireScheduledActionsIfDue(turnID: turnID, generation: generation)
+        }
+    }
+
+    private func fireScheduledActionsIfDue(turnID: UUID, generation: UInt64) {
+        guard canEmitPlaybackSyncEvents,
+              turnCoordinator.isActive(turnID),
+              runtimes[turnID]?.actionScheduleGeneration == generation,
+              var schedule = runtimes[turnID]?.actionSchedule
+        else { return }
+        runtimes[turnID]?.actionScheduleTask = nil
+        runtimes[turnID]?.actionScheduleTargetTime = nil
+        let now = clock.now.timeIntervalSince1970
+        let due = schedule.popDueActions(at: now)
+        runtimes[turnID]?.actionSchedule = schedule
+        for action in due {
+            emit(.assistantAction(action))
+        }
+        rescheduleActionWakeLocked(turnID: turnID, now: now)
     }
 
     private func markFirstAudioChunkIfNeeded(turnID: UUID) {
@@ -2624,7 +2921,7 @@ private actor EngineActor {
             }
         }
 
-        playbackActive = false
+        deactivatePlayback(emitZeroIfNeeded: true)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         bargeInDetector.reset()
@@ -2654,6 +2951,7 @@ private actor EngineActor {
     }
 
     private func cancelRuntimeAndPlayback(turnID: UUID) async {
+        cancelActionSchedule(for: turnID)
         guard let queue = runtimes[turnID]?.queue else { return }
         let playbackTask = runtimes[turnID]?.playbackTask
         await queue.finish()
@@ -2667,11 +2965,16 @@ private actor EngineActor {
             await playbackTask.value
         }
         // 不跨 await 整块写回 TurnRuntime，避免覆盖并发写入或把已清理的 runtime 写回（B-3）。
+        cancelActionSchedule(for: turnID)
         runtimes[turnID]?.playbackTask = nil
     }
 
     private func interruptActiveTurn(markPlaybackStopped: Bool) async {
         let active = turnCoordinator.cancelActiveTurn()
+        if let turnID = active.cancelledTurnID {
+            cancelActionSchedule(for: turnID)
+        }
+        deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
         // Close the local upload boundary before the first suspension point. Otherwise input
         // chunks interleaved with the async cleanup could keep entering the old open gate and
         // land after clearInputBuffer(), recreating the very uncommitted-residue bug this path
@@ -2692,7 +2995,7 @@ private actor EngineActor {
         inputDiscardDepth -= 1
 
         guard let turnID = active.cancelledTurnID else {
-            playbackActive = false
+            deactivatePlayback(emitZeroIfNeeded: false)
             latestEstimatedRemainingPlaybackDuration = nil
             latestIsResponseTextStreaming = false
             emitCurrentDiagnostics()
@@ -2706,7 +3009,7 @@ private actor EngineActor {
                 metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
             }
         }
-        playbackActive = false
+        deactivatePlayback(emitZeroIfNeeded: false)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded)
@@ -2900,10 +3203,13 @@ private actor EngineActor {
     private func cleanupTurnAfterConnectionLoss() async {
         bargeInDetector.reset()
         bargeInPreRoll.clear()
-        await stopStopPhraseWindow()
         let active = turnCoordinator.cancelActiveTurn()
+        if let turnID = active.cancelledTurnID {
+            cancelActionSchedule(for: turnID)
+        }
+        deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
+        await stopStopPhraseWindow()
         guard let turnID = active.cancelledTurnID else {
-            playbackActive = false
             latestEstimatedRemainingPlaybackDuration = nil
             latestIsResponseTextStreaming = false
             return
@@ -2913,7 +3219,7 @@ private actor EngineActor {
         await audioIO.flush()
         await ttsProvider.cancelAll()
         await cancelRuntimeAndPlayback(turnID: turnID)
-        playbackActive = false
+        deactivatePlayback(emitZeroIfNeeded: false)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded)
@@ -3138,7 +3444,9 @@ private actor EngineActor {
             onDeviceListeningMode: listeningMode,
             lastMatchedMutePhrase: lastMatchedMutePhrase,
             lastMatchedWakeWord: lastMatchedWakeWord,
-            isWakeTurnReplaying: pendingWakeTurn != nil || isFlushingWakeTurn
+            isWakeTurnReplaying: pendingWakeTurn != nil || isFlushingWakeTurn,
+            latestOutputLevel: latestOutputLevel,
+            outputLevelHoldDuration: config.outputLevelHoldDuration
         )
     }
 }

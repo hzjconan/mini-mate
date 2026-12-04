@@ -27,6 +27,10 @@ struct ConversationDebugPanel: View {
                     "实时输入电平",
                     value: String(format: "%.1f dBFS", scene.conversationDiagnostics.latestInputLevelDB)
                 )
+                LabeledContent(
+                    "实时输出电平",
+                    value: String(format: "%.2f", scene.conversationDiagnostics.latestOutputLevel)
+                )
                 LabeledContent("已上传音频", value: uploadedBytesLabel(scene.conversationDiagnostics.uploadedAudioBytes))
                 if let error = scene.conversationDiagnostics.lastErrorMessage, !error.isEmpty {
                     Text(error)
@@ -160,6 +164,17 @@ struct ConversationDebugPanel: View {
                     ),
                     range: 0.2...1.0,
                     format: "%.2f"
+                )
+
+                tuningSlider(
+                    title: "口型短停顿保持",
+                    value: Binding(
+                        get: { min(800.0, max(0.0, scene.conversationDiagnostics.outputLevelHoldDuration * 1000.0)) },
+                        set: { scene.setOutputLevelHoldDuration($0 / 1000.0) }
+                    ),
+                    range: 0.0...800.0,
+                    step: 25.0,
+                    format: "%.0f ms"
                 )
 
                 tuningSlider(
@@ -399,7 +414,13 @@ struct ConversationDebugPanel: View {
         }
     }
 
-    private func tuningSlider(title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String) -> some View {
+    private func tuningSlider(
+        title: String,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double? = nil,
+        format: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
                 Text(title)
@@ -409,7 +430,11 @@ struct ConversationDebugPanel: View {
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: range)
+            if let step {
+                Slider(value: value, in: range, step: step)
+            } else {
+                Slider(value: value, in: range)
+            }
         }
     }
 

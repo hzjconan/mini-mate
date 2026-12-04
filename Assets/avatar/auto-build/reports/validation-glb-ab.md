@@ -22,7 +22,8 @@
 | 方案 1 总面数预算 [48000, 50000) | ✅ | `total_tris=49614` |
 | 方案 1 拆分边界 52 键零位移 (<1e-5 m) | ✅ | `boundary_verts=226, max_boundary_disp=0.00e+00m` |
 | 方案 1 52 键零三角面翻转自交 | ✅ | `flipped={}` |
-| 方案 1 52 键无死键且核心位移达标 | ✅ | `dead=0, blinkL=35.1mm, jaw=23.4mm, smile=12.0mm` |
+| 方案 1 52 键无死键且核心位移达标 | ✅ | `dead=0, blinkL=35.1mm, jaw=54.2mm, smile=11.9mm` |
+| 方案 1 嘴部开合连续过渡无嘴角黑线与漏盘 | ✅ | `frames=1240, whiskers=0, covis_outer=0, rim_only=0, closed_leak=0, open_static_ok=True, max_float=8.82mm, max_dead=0, max_body_dead=0, ray_miss=0` |
 | 9 动作多帧防穿模与下摆稳定 | ✅ | `shyCover=3.7mm(>=2), heart=126.2mm(>=15), wave=51.3mm(>=5), hemLift=0.0mm(<25)` |
 | thinking 多帧防穿模与下摆稳定 | ✅ | `hand_face=13.9mm(>=2), hemLift=0.0mm(<25)` |
 | thinking 食指轻点下巴距离与手型辨识度 | ✅ | `index_chin=10.4mm(<=18), fingers=100.3deg(>=75), index=6.9deg(<=30)` |

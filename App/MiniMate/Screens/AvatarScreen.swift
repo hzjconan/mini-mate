@@ -53,9 +53,16 @@ final class AvatarScene {
     private(set) var currentBaseEmotion: EmotionTag = .neutral
     private(set) var currentHeldCue: AvatarCue?
     private(set) var debugAudioLevel: Float = 0
+    private(set) var liveAudioLevel: Float = 0
     private(set) var isSimulatingSpeechMouth: Bool = false
     /// 调试选项（2A）：主界面底部悬浮对话调试条，默认关闭。
-    var showConversationOverlay: Bool = false
+    var showConversationOverlay: Bool = false {
+        didSet {
+            if !showConversationOverlay, liveAudioLevel != 0 {
+                liveAudioLevel = 0
+            }
+        }
+    }
     /// 调试选项：主界面底部语音状态胶囊，默认关闭。
     var showConversationStatusCapsule: Bool = false
     private(set) var isFaceTracked: Bool = false
@@ -736,6 +743,7 @@ final class AvatarScene {
                 voiceGateKind: conversationDiagnostics.gateKind,
                 voiceGateParams: conversationDiagnostics.voiceGateParams,
                 playbackGain: conversationDiagnostics.playbackGain,
+                outputLevelHoldDuration: conversationDiagnostics.outputLevelHoldDuration,
                 bargeInParams: conversationDiagnostics.bargeInParams
             )
         } catch {
@@ -890,6 +898,14 @@ final class AvatarScene {
         Task { await engine.updatePlaybackGain(clamped) }
     }
 
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) {
+        guard seconds.isFinite else { return }
+        let clamped = min(max(seconds, 0.0), 1.0)
+        conversationDiagnostics.outputLevelHoldDuration = clamped
+        guard let engine = conversationEngine else { return }
+        Task { await engine.setOutputLevelHoldDuration(clamped) }
+    }
+
     func reconnectConversation() {
         guard let engine = conversationEngine else { return }
         Task { await engine.reconnectNow() }
@@ -1019,10 +1035,6 @@ final class AvatarScene {
         switch event {
         case .userSpeechStarted, .assistantSpeechEnded, .assistantCueEnded:
             stopMouthSimulationWithoutInjecting()
-            pendingConversationItems.removeAll { item in
-                if case .event(.assistantAudioLevel) = item { return true }
-                return false
-            }
         default:
             break
         }
@@ -1030,7 +1042,22 @@ final class AvatarScene {
     }
 
     private func enqueueConversationItem(_ item: ConversationQueueItem) {
-        pendingConversationItems.append(item)
+        switch item {
+        case .event(.userSpeechStarted), .event(.assistantSpeechEnded), .event(.assistantCueEnded):
+            pendingConversationItems.removeAll { existing in
+                if case .event(.assistantAudioLevel) = existing { return true }
+                return false
+            }
+            pendingConversationItems.append(item)
+        case .event(.assistantAudioLevel):
+            if let last = pendingConversationItems.last, case .event(.assistantAudioLevel) = last {
+                pendingConversationItems[pendingConversationItems.count - 1] = item
+            } else {
+                pendingConversationItems.append(item)
+            }
+        default:
+            pendingConversationItems.append(item)
+        }
         guard conversationEventTask == nil else { return }
         let generation = conversationQueueGeneration
         conversationEventTask = Task { [weak self] in
@@ -1063,6 +1090,13 @@ final class AvatarScene {
             )
         case .userSpeechStarted:
             feedbackLatencyTracker.reset()
+            if liveAudioLevel != 0 { liveAudioLevel = 0 }
+        case .assistantSpeechEnded, .assistantCueEnded:
+            if liveAudioLevel != 0 { liveAudioLevel = 0 }
+        case .assistantAudioLevel(let level):
+            if showConversationOverlay {
+                liveAudioLevel = level.isFinite ? min(max(level, 0), 1) : 0
+            }
         default:
             break
         }
@@ -1158,6 +1192,7 @@ final class AvatarScene {
 
     func resetConversationState() {
         stopMouthSimulationWithoutInjecting()
+        if liveAudioLevel != 0 { liveAudioLevel = 0 }
         conversationQueueGeneration &+= 1
         conversationEventTask?.cancel()
         conversationEventTask = nil
@@ -1862,6 +1897,18 @@ private struct ConversationDebugOverlay: View {
                 Text("底色:\(scene.currentBaseEmotion.rawValue)")
                     .font(.caption2.monospaced())
                     .foregroundStyle(.secondary)
+                if let action = scene.playingAction {
+                    Text("动作:\(action.rawValue)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.blue)
+                        .lineLimit(1)
+                }
+                if isSpeakingOrHasLiveLevel {
+                    Text("口型:\(String(format: "%.2f", scene.liveAudioLevel))")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if let held = scene.currentHeldCue {
                     Text("Cue:\(held.emotion.rawValue)\(held.hold ? "(H)" : "")")
                         .font(.caption2.monospaced())
@@ -1927,6 +1974,11 @@ private struct ConversationDebugOverlay: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.thinMaterial, in: .rect(cornerRadius: 12))
+    }
+
+    private var isSpeakingOrHasLiveLevel: Bool {
+        if case .speaking = scene.currentStateKind { return true }
+        return scene.liveAudioLevel > 0
     }
 
     private var shortStateLabel: String {

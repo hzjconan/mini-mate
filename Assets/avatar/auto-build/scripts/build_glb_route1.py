@@ -19,6 +19,8 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -433,14 +435,33 @@ def _surface_y_sampler(face_coords: np.ndarray):
     return sample
 
 
+def _make_exact_skin_y_sampler(
+    skin_coords: np.ndarray,
+    skin_tris: list[tuple[int, int, int]],
+    fallback_sampler,
+):
+    """Exact triangle-mesh BVH ray-cast Y(x, z) sampler for front-face skin surface."""
+    verts = [Vector((float(p[0]), float(p[1]), float(p[2]))) for p in skin_coords]
+    bvh = BVHTree.FromPolygons(verts, skin_tris)
+    ray_dir = Vector((0.0, 1.0, 0.0))
+
+    def sample(x: float, z: float) -> float:
+        loc, _norm, _idx, _dist = bvh.ray_cast(Vector((float(x), -0.5, float(z))), ray_dir, 1.0)
+        if loc is not None:
+            return float(loc.y)
+        return float(fallback_sampler(x, z))
+
+    return sample
+
+
 def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
     """Append ultra-light 2D-style cartoon 3D mouth overlays directly into Face mesh.
 
     Parts:
-      1) omega_ribbon: resting brown 'ω' line sitting 1.0mm in front of skin; morphs into
-         wide smile curve or sad downward arc (︵), and tucks behind skin when jawOpen >= 0.2.
+      1) omega_ribbon: resting brown 'ω' line sitting 0.6–0.8mm in front of exact skin; morphs into
+         wide smile curve or sad downward arc (︵), and tucks corners-first behind skin on jawOpen.
       2) open_mouth_disc: coral-pink mouth cavity + dark brown rim + soft pink tongue patch;
-         hidden 0.9mm behind skin at rest (0.22x scale), emerges cleanly on jawOpen >= 0.2
+         conforms 0.60–0.78mm behind exact skin at rest (0.22x scale), emerges cleanly on jawOpen
          into a cute 'o' (surprised/speaking) or wide crescent laugh (happy/playful).
     """
     mesh = face_obj.data
@@ -448,7 +469,18 @@ def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
     orig_co = np.empty(orig_n * 3, dtype=np.float64)
     mesh.vertices.foreach_get("co", orig_co)
     orig_co = orig_co.reshape((orig_n, 3))
+
+    # Fan-triangulate original skin shell polygons BEFORE appending any mouth/eyelid overlays
+    skin_tris: list[tuple[int, int, int]] = []
+    for p in mesh.polygons:
+        vs = list(p.vertices)
+        for i in range(1, len(vs) - 1):
+            skin_tris.append((int(vs[0]), int(vs[i]), int(vs[i + 1])))
+    if not skin_tris:
+        raise SystemExit("Face 皮肤三角面列表为空")
+
     surf_y = _surface_y_sampler(orig_co)
+    exact_skin_y = _make_exact_skin_y_sampler(orig_co, skin_tris, surf_y)
 
     mat_line = _create_solid_pbr_material("MouthLine", (107, 61, 50), roughness=0.88)
     mat_cavity = _create_solid_pbr_material("MouthCavity", (201, 102, 104), roughness=0.88)
@@ -489,13 +521,17 @@ def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
         z_center = 0.7036 + 0.0020 * math.cos(au * 2.0 * math.pi) - 0.0016 * (1.0 - (1.0 - au) ** 2)
         # Taper ribbon thickness smoothly at both outer tips
         half_w = 0.00125 * (0.35 + 0.65 * math.sin(math.pi * (i / n_seg)) ** 0.55)
-        y_base = surf_y(x, z_center) - 0.0010
-        vt = bm.verts.new((x, y_base, z_center + half_w))
-        vb = bm.verts.new((x, y_base, z_center - half_w))
+        rest_clear = 0.00096 - 0.00034 * (u * u)
+        z_t = z_center + half_w
+        z_b = z_center - half_w
+        ys_t = exact_skin_y(x, z_t)
+        ys_b = exact_skin_y(x, z_b)
+        vt = bm.verts.new((x, ys_t - rest_clear, z_t))
+        vb = bm.verts.new((x, ys_b - rest_clear, z_b))
         top_row.append(vt)
         bot_row.append(vb)
-        omega_meta.append({"u": u, "row": 1, "x": x, "y_surf": y_base + 0.0010, "z": z_center + half_w, "half_w": half_w})
-        omega_meta.append({"u": u, "row": -1, "x": x, "y_surf": y_base + 0.0010, "z": z_center - half_w, "half_w": half_w})
+        omega_meta.append({"u": u, "row": 1, "x": x, "y_surf": ys_t, "z": z_t, "half_w": half_w, "rest_clear": rest_clear})
+        omega_meta.append({"u": u, "row": -1, "x": x, "y_surf": ys_b, "z": z_b, "half_w": half_w, "rest_clear": rest_clear})
 
     # Re-order indices map cleanly after bm.verts.ensure_lookup_table()
     for i in range(n_seg):
@@ -504,32 +540,44 @@ def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
         make_tri(top_row[i], bot_row[i + 1], top_row[i + 1], slot_line)
 
     # --- Part 2: open_mouth_disc (coral cavity + brown outline rim + lower tongue crescent) ---
-    # At Basis, scaled down to 0.22x and tucked +0.6mm behind smoothed skin so completely hidden at rest,
-    # yet emerges cleanly as soon as jawOpen >= 0.18 (happy / surprised / speaking).
+    # Conforms strictly behind exact skin at Basis (0.22x scale), layered by part depth so
+    # tongue/cavity never poke at rest and brown outer rim never emerges ahead of coral cavity.
     cx, cz = 0.0, 0.7015
-    cy_surf = surf_y(cx, cz)
+    cy_surf = exact_skin_y(cx, cz)
     rest_scale = 0.22
-    rest_y = cy_surf + 0.0011
+    rest_depth_map = {
+        "tongue": 0.00058,
+        "tongue_c": 0.00058,
+        "center": 0.00062,
+        "inner": 0.00064,
+        "outer": 0.00070,
+    }
+    rest_y = cy_surf + rest_depth_map["center"]
 
     n_rad = 18
     disc_meta: list[dict] = []
 
-    v_center = bm.verts.new((cx, rest_y, cz))
-    disc_meta.append({"kind": "center", "ang": 0.0, "ring": 0, "rx": 0.0, "rz": 0.0})
+    rd_c = rest_depth_map["center"]
+    v_center = bm.verts.new((cx, exact_skin_y(cx, cz) + rd_c, cz))
+    disc_meta.append({"kind": "center", "ang": 0.0, "ring": 0, "rx": 0.0, "rz": 0.0, "rest_depth": rd_c})
 
     inner_ring = []
     outer_ring = []
+    rd_in = rest_depth_map["inner"]
+    rd_out = rest_depth_map["outer"]
     for i in range(n_rad):
         ang = 2.0 * math.pi * i / n_rad
         ca, sa = math.cos(ang), math.sin(ang)
         ix, iz = ca * 0.0115, sa * 0.0125
         ox, oz = ca * 0.0132, sa * 0.0142
-        vi = bm.verts.new((cx + ix * rest_scale, rest_y, cz + iz * rest_scale))
-        vo = bm.verts.new((cx + ox * rest_scale, rest_y + 0.0001, cz + oz * rest_scale))
+        xi_v, zi_v = cx + ix * rest_scale, cz + iz * rest_scale
+        xo_v, zo_v = cx + ox * rest_scale, cz + oz * rest_scale
+        vi = bm.verts.new((xi_v, exact_skin_y(xi_v, zi_v) + rd_in, zi_v))
+        vo = bm.verts.new((xo_v, exact_skin_y(xo_v, zo_v) + rd_out, zo_v))
         inner_ring.append(vi)
         outer_ring.append(vo)
-        disc_meta.append({"kind": "inner", "ang": ang, "ring": 1, "rx": ix, "rz": iz})
-        disc_meta.append({"kind": "outer", "ang": ang, "ring": 2, "rx": ox, "rz": oz})
+        disc_meta.append({"kind": "inner", "ang": ang, "ring": 1, "rx": ix, "rz": iz, "rest_depth": rd_in})
+        disc_meta.append({"kind": "outer", "ang": ang, "ring": 2, "rx": ox, "rz": oz, "rest_depth": rd_out})
 
     for i in range(n_rad):
         j = (i + 1) % n_rad
@@ -538,17 +586,21 @@ def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
         make_tri(inner_ring[i], outer_ring[j], inner_ring[j], slot_line)
 
     # Soft pink tongue patch on lower half of cavity
-    t_center = bm.verts.new((cx, rest_y - 0.00025, cz - 0.0064 * rest_scale))
-    disc_meta.append({"kind": "tongue_c", "ang": -math.pi * 0.5, "ring": 3, "rx": 0.0, "rz": -0.0064})
+    rd_tc = rest_depth_map["tongue_c"]
+    xtc_v, ztc_v = cx, cz - 0.0064 * rest_scale
+    t_center = bm.verts.new((xtc_v, exact_skin_y(xtc_v, ztc_v) + rd_tc, ztc_v))
+    disc_meta.append({"kind": "tongue_c", "ang": -math.pi * 0.5, "ring": 3, "rx": 0.0, "rz": -0.0064, "rest_depth": rd_tc})
     t_ring = []
     n_t = 10
+    rd_t = rest_depth_map["tongue"]
     for i in range(n_t + 1):
         ang = -0.92 * math.pi + (0.84 * math.pi) * i / n_t
         tx = math.cos(ang) * 0.0092
         tz = -0.0036 + math.sin(ang) * 0.0074
-        vt = bm.verts.new((cx + tx * rest_scale, rest_y - 0.00025, cz + tz * rest_scale))
+        xt_v, zt_v = cx + tx * rest_scale, cz + tz * rest_scale
+        vt = bm.verts.new((xt_v, exact_skin_y(xt_v, zt_v) + rd_t, zt_v))
         t_ring.append(vt)
-        disc_meta.append({"kind": "tongue", "ang": ang, "ring": 3, "rx": tx, "rz": tz})
+        disc_meta.append({"kind": "tongue", "ang": ang, "ring": 3, "rx": tx, "rz": tz, "rest_depth": rd_t})
     for i in range(n_t):
         make_tri(t_center, t_ring[i], t_ring[i + 1], slot_tongue)
 
@@ -628,6 +680,7 @@ def append_2d_mouth_rig_to_face(face_obj: bpy.types.Object) -> dict:
         "rest_scale": rest_scale,
         "rest_y": rest_y,
         "surf_y": surf_y,
+        "skin_tris": skin_tris,
     }
 
 
@@ -674,8 +727,8 @@ def build_procedural_arkit_52(face_obj: bpy.types.Object, skin_edge_fade: np.nda
     def mouth_center_g(sx: float = 0.030, sy: float = 0.030, sz: float = 0.020, dz: float = 0.0) -> np.ndarray:
         return _gauss3(base, (0.0, -0.172, 0.703 + dz), (sx, sy, sz))
 
-    def mouth_corner_g(s: float, sx: float = 0.024, sz: float = 0.018) -> np.ndarray:
-        return _gauss3(base, (s * 0.024, -0.170, 0.703), (sx, 0.030, sz))
+    def mouth_corner_g(s: float, sx: float = 0.024, sz: float = 0.018, cx_abs: float = 0.024) -> np.ndarray:
+        return _gauss3(base, (s * cx_abs, -0.170, 0.703), (sx, 0.030, sz))
 
     def cheek_g(s: float, dz: float = 0.0) -> np.ndarray:
         return _gauss3(base, (s * 0.085, -0.155, 0.688 + dz), (0.036, 0.036, 0.028))
@@ -692,6 +745,33 @@ def build_procedural_arkit_52(face_obj: bpy.types.Object, skin_edge_fade: np.nda
     cx, cz, cy_surf = mouth_rig["cx"], mouth_rig["cz"], mouth_rig["cy_surf"]
     rest_scale = mouth_rig["rest_scale"]
     surf_y = mouth_rig["surf_y"]
+    skin_tris = mouth_rig["skin_tris"]
+
+    # Precompute symmetric smile & frown raw skin deltas (pre-edge_fade) and exact deformed skin BVH samplers
+    d_sk_smile_raw: dict[float, np.ndarray] = {}
+    for _s in (1.0, -1.0):
+        _arr = np.zeros_like(base)
+        _g_sk = mouth_corner_g(_s, 0.024, 0.018, cx_abs=0.036) * skin_mask
+        _arr[:, 2] = _g_sk * 0.0055
+        _arr[:, 0] = _s * _g_sk * 0.0040
+        d_sk_smile_raw[_s] = _arr
+    skin_smile_both = (
+        base[:orig_n]
+        + (d_sk_smile_raw[1.0][:orig_n] + d_sk_smile_raw[-1.0][:orig_n]) * edge_fade[:orig_n, None]
+    )
+    y_skin_smile_both = _make_exact_skin_y_sampler(skin_smile_both, skin_tris, surf_y)
+
+    d_sk_frown_raw: dict[float, np.ndarray] = {}
+    for _s in (1.0, -1.0):
+        _arr = np.zeros_like(base)
+        _g_sk = mouth_corner_g(_s, 0.022, 0.018, cx_abs=0.034) * skin_mask
+        _arr[:, 2] = -_g_sk * 0.0045
+        d_sk_frown_raw[_s] = _arr
+    skin_frown_both = (
+        base[:orig_n]
+        + (d_sk_frown_raw[1.0][:orig_n] + d_sk_frown_raw[-1.0][:orig_n]) * edge_fade[:orig_n, None]
+    )
+    y_skin_frown_both = _make_exact_skin_y_sampler(skin_frown_both, skin_tris, surf_y)
 
     def compute_delta(name: str) -> np.ndarray:
         d = np.zeros_like(base)
@@ -793,22 +873,29 @@ def build_procedural_arkit_52(face_obj: bpy.types.Object, skin_edge_fade: np.nda
             # Gentle lower chin drop on skin only (no +Y dimple/dent!)
             g_chin = _gauss3(base, (0.0, -0.164, 0.672), (0.044, 0.040, 0.026)) * skin_mask
             d[:, 2] -= g_chin * 0.013
+            y_skin_jaw = _make_exact_skin_y_sampler(
+                base[:orig_n] + d[:orig_n] * edge_fade[:orig_n, None], skin_tris, surf_y
+            )
 
-            # Tuck omega_ribbon cleanly behind skin (+22mm so it vanishes completely by jawOpen >= 0.15)
+            # Z4b zero-deadzone tuck on omega_ribbon: slow center + steep Gaussian wings + monotonic quadratic tail
             for vi, meta in zip(omega_indices, omega_meta):
-                d[vi, 1] = 0.0220
-                d[vi, 0] = -meta["x"] * 0.35
+                au = abs(meta["u"])
+                wing = 1.0 - math.exp(-((au / 0.24) ** 2))
+                d[vi, 0] = -meta["x"] * 0.62
+                d[vi, 1] = 0.0124 + 0.0180 * wing + 0.0220 * (au * au)
 
-            # Emerge open_mouth_disc cleanly in front of smoothed skin (crosses skin by jawOpen=0.14)
+            # Emerge open_mouth_disc uniformly in front of exact deformed skin (3/4 anti-float)
             for vi, meta in zip(disc_indices, disc_meta):
                 rx, rz = meta["rx"], meta["rz"]
                 target_x = cx + rx * 1.12
                 target_z = cz + rz * 1.24 - 0.0020
-                local_surf = surf_y(target_x, target_z)
-                # Strong -Y emergence delta so even jawOpen=0.20 (happy) pops cleanly in front of skin
-                y_off = -0.0095 if meta["kind"] not in ("tongue", "tongue_c") else -0.0100
-                if meta["kind"] == "outer":
-                    y_off = -0.0092
+                local_surf = y_skin_jaw(target_x, target_z)
+                if meta["kind"] in ("tongue", "tongue_c"):
+                    y_off = -0.0109
+                elif meta["kind"] == "outer":
+                    y_off = -0.0105
+                else:
+                    y_off = -0.0107
                 target_y = local_surf + y_off
                 d[vi, 0] = target_x - base[vi, 0]
                 d[vi, 1] = target_y - base[vi, 1]
@@ -826,76 +913,105 @@ def build_procedural_arkit_52(face_obj: bpy.types.Object, skin_edge_fade: np.nda
         # --- Mouth Smile (wide crescent smile on omega_ribbon + wide laugh crescent on open_mouth_disc) ---
         elif name in ("mouthSmileLeft", "mouthSmileRight"):
             s = 1.0 if name.endswith("Left") else -1.0
-            # Subtle cheek lift on skin
-            g_sk = mouth_corner_g(s, 0.028, 0.020) * skin_mask
-            d[:, 2] += g_sk * 0.006
-            d[:, 0] += s * g_sk * 0.004
+            # Subtle cheek lift on skin (raw delta; edge_fade applied once at return)
+            d[:orig_n] = d_sk_smile_raw[s][:orig_n]
 
             # Widen & lift corresponding half of omega_ribbon into sweet crescent smile,
-            # following cheek curvature in +Y so tips never poke out when jawOpen tucks omega
+            # conforming strictly to exact symmetric deformed skin surface
             for vi, meta in zip(omega_indices, omega_meta):
                 u = meta["u"]
-                side_w = float(_smoothstep(np.array((u * s + 0.15) / 0.85)))
                 au = abs(u)
+                sw_l = float(_smoothstep(np.array((u + 0.15) / 0.85)))
+                sw_r = float(_smoothstep(np.array((-u + 0.15) / 0.85)))
+                side_w = sw_l if s > 0 else sw_r
                 dx = s * side_w * 0.0095
                 dz = side_w * (0.0072 * au * au) - (1.0 - au) * 0.0008
-                target_x = meta["x"] + dx
-                target_z = meta["z"] + dz
+                tx_both = meta["x"] + (sw_l - sw_r) * 0.0095
+                tz_both = meta["z"] + (sw_l + sw_r) * (0.0072 * au * au) - 2.0 * (1.0 - au) * 0.0008
+                ty_both = y_skin_smile_both(tx_both, tz_both) - meta["rest_clear"]
                 d[vi, 0] = dx
-                d[vi, 1] = surf_y(target_x, target_z) - meta["y_surf"]
+                d[vi, 1] = (ty_both - base[vi, 1]) * (side_w / max(sw_l + sw_r, 1e-9))
                 d[vi, 2] = dz
 
-            # Smoothly deform open_mouth_disc into reference 2D 'D'-shaped happy laugh (50% per side,
-            # strictly continuous across x=0 with positive Jacobian -> guaranteed zero triangle flips)
+            # Keep 'D'-shaped laugh geometry while staying 100% hidden behind skin when jawOpen == 0
             for vi, meta in zip(disc_indices, disc_meta):
                 rx, rz = meta["rx"], meta["rz"]
-                d[vi, 0] = rx * 0.52
-                if rz > 0.0:
-                    d[vi, 2] = -rz * 0.08
-                else:
-                    d[vi, 2] = rz * 0.28
+                dx_side = rx * 0.52
+                dz_side = (-rz * 0.08) if rz > 0.0 else (rz * 0.28)
+                tx_both = base[vi, 0] + 2.0 * dx_side
+                tz_both = base[vi, 2] + 2.0 * dz_side
+                ty_both = y_skin_smile_both(tx_both, tz_both) + meta["rest_depth"]
+                d[vi, 0] = dx_side
+                d[vi, 1] = 0.5 * (ty_both - base[vi, 1])
+                d[vi, 2] = dz_side
 
         # --- Mouth Frown (inverts omega_ribbon cleanly into sad downward arc ︵!) ---
         elif name in ("mouthFrownLeft", "mouthFrownRight"):
             s = 1.0 if name.endswith("Left") else -1.0
-            g_sk = mouth_corner_g(s, 0.026, 0.020) * skin_mask
-            d[:, 2] -= g_sk * 0.005
+            d[:orig_n] = d_sk_frown_raw[s][:orig_n]
 
             for vi, meta in zip(omega_indices, omega_meta):
                 u = meta["u"]
                 # Target sad downward arc: z_sad(u) = 0.7042 - 0.0052 * u^2 (inverted cute ︵)
                 z_sad = 0.7042 - 0.0052 * (u * u) + meta["row"] * meta["half_w"]
                 x_sad = meta["x"] * 0.62
-                side_w = 0.5 + 0.45 * float(np.clip(u * s, -1.0, 1.0))
+                sw_l = 0.5 + 0.45 * float(np.clip(u, -1.0, 1.0))
+                sw_r = 0.5 + 0.45 * float(np.clip(-u, -1.0, 1.0))
+                side_w = sw_l if s > 0 else sw_r
+                tx_both = meta["x"] + (x_sad - meta["x"]) * 0.65 * (sw_l + sw_r)
+                tz_both = meta["z"] + (z_sad - meta["z"]) * 1.00 * (sw_l + sw_r)
+                ty_both = y_skin_frown_both(tx_both, tz_both) - meta["rest_clear"]
                 d[vi, 0] = (x_sad - meta["x"]) * 0.65 * side_w
-                # Keep the frown arc cleanly flush in front of curved cheek surface (never buried)
-                d[vi, 1] = -0.0012 * side_w
+                d[vi, 1] = (ty_both - base[vi, 1]) * (side_w / max(sw_l + sw_r, 1e-9))
                 d[vi, 2] = (z_sad - meta["z"]) * 1.00 * side_w
+
+            # Track frown skin forward shift so open_mouth_disc never suffers a speaking dead-zone
+            for vi, meta in zip(disc_indices, disc_meta):
+                ty_both = y_skin_frown_both(base[vi, 0], base[vi, 2]) + meta["rest_depth"]
+                d[vi, 1] = 0.5 * (ty_both - base[vi, 1])
 
         elif name == "mouthFunnel":
             g = mouth_center_g(0.030, 0.030, 0.020) * skin_mask
-            d[:, 1] -= g * 0.0055
-            d[:, 0] -= x * g * 0.16
+            d[:, 1] -= g * 0.0015
+            d[:, 0] -= x * g * 0.14
+            y_skin_fun = _make_exact_skin_y_sampler(
+                base[:orig_n] + d[:orig_n] * edge_fade[:orig_n, None], skin_tris, surf_y
+            )
             for vi, meta in zip(omega_indices, omega_meta):
-                d[vi, 0] = -meta["x"] * 0.42
-                d[vi, 1] = -0.0075
+                tx = meta["x"] * 0.75
+                tz = meta["z"]
+                d[vi, 0] = tx - base[vi, 0]
+                d[vi, 1] = (y_skin_fun(tx, tz) - meta["rest_clear"]) - base[vi, 1]
+            for vi, meta in zip(disc_indices, disc_meta):
+                tx = base[vi, 0] - meta["rx"] * 0.12
+                tz = base[vi, 2]
+                d[vi, 0] = tx - base[vi, 0]
+                d[vi, 1] = (y_skin_fun(tx, tz) + meta["rest_depth"]) - base[vi, 1]
 
         elif name == "mouthPucker":
             g = mouth_center_g(0.028, 0.028, 0.018) * skin_mask
             d[:, 1] -= g * 0.0035
             d[:, 0] -= x * g * 0.16
-            # Tuck omega_ribbon behind skin and emerge a tiny pursed 'o' mouth (~42% of jawOpen)
+            y_skin_puck = _make_exact_skin_y_sampler(
+                base[:orig_n] + d[:orig_n] * edge_fade[:orig_n, None], skin_tris, surf_y
+            )
+            # Z4b zero-deadzone tuck on omega_ribbon and emerge tiny pursed 'o' mouth
             for vi, meta in zip(omega_indices, omega_meta):
-                d[vi, 0] = -meta["x"] * 0.50
-                d[vi, 1] = 0.0140
+                au = abs(meta["u"])
+                wing = 1.0 - math.exp(-((au / 0.24) ** 2))
+                d[vi, 0] = -meta["x"] * 0.62
+                d[vi, 1] = 0.0060 + 0.0170 * wing + 0.0180 * (au * au)
             for vi, meta in zip(disc_indices, disc_meta):
                 rx, rz = meta["rx"], meta["rz"]
                 target_x = cx + rx * 0.44
                 target_z = cz + rz * 0.48 + 0.0005
-                local_surf = surf_y(target_x, target_z)
-                y_off = -0.0052 if meta["kind"] not in ("tongue", "tongue_c") else -0.0054
-                if meta["kind"] == "outer":
-                    y_off = -0.0050
+                local_surf = y_skin_puck(target_x, target_z)
+                if meta["kind"] in ("tongue", "tongue_c"):
+                    y_off = -0.0076
+                elif meta["kind"] == "outer":
+                    y_off = -0.0072
+                else:
+                    y_off = -0.0074
                 target_y = local_surf + y_off
                 d[vi, 0] = target_x - base[vi, 0]
                 d[vi, 1] = target_y - base[vi, 1]

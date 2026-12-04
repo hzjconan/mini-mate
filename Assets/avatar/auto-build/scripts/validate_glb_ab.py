@@ -20,6 +20,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -178,6 +179,299 @@ def _evaluate_action_clearances(armature: bpy.types.Object) -> dict[str, float]:
     for pb in armature.pose.bones:
         pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
     return results
+
+
+def _evaluate_route1_mouth_transitions(face: bpy.types.Object) -> tuple[bool, str]:
+    """Deterministic BVH geometry gate for Route 1 continuous mouth open/close transitions."""
+    mesh = face.data
+    mat_slots = {m.name: idx for idx, m in enumerate(mesh.materials) if m is not None}
+    for req_mat in ("FaceMaterial_R1", "MouthCavity", "MouthTongue", "MouthLine"):
+        if req_mat not in mat_slots:
+            return False, f"missing_material={req_mat}"
+
+    slot_skin = mat_slots["FaceMaterial_R1"]
+    slot_cav = mat_slots["MouthCavity"]
+    slot_tongue = mat_slots["MouthTongue"]
+    slot_line = mat_slots["MouthLine"]
+
+    skin_tris: list[tuple[int, int, int]] = []
+    cav_counts: dict[int, int] = {}
+    tongue_set: set[int] = set()
+    line_polys: list[list[int]] = []
+
+    for p in mesh.polygons:
+        vs = [int(v) for v in p.vertices]
+        mi = p.material_index
+        if mi == slot_skin:
+            for i in range(1, len(vs) - 1):
+                skin_tris.append((vs[0], vs[i], vs[i + 1]))
+        elif mi == slot_cav:
+            for vi in vs:
+                cav_counts[vi] = cav_counts.get(vi, 0) + 1
+        elif mi == slot_tongue:
+            tongue_set.update(vs)
+        elif mi == slot_line:
+            line_polys.append(vs)
+
+    center_cands = [vi for vi, cnt in cav_counts.items() if cnt == 18]
+    disc_center = center_cands[0] if len(center_cands) == 1 else None
+    disc_inner_set = {vi for vi in cav_counts if vi != disc_center}
+
+    disc_outer_set: set[int] = set()
+    omega_set: set[int] = set()
+    for vs in line_polys:
+        if any(vi in disc_inner_set for vi in vs):
+            for vi in vs:
+                if vi not in disc_inner_set:
+                    disc_outer_set.add(vi)
+        else:
+            omega_set.update(vs)
+
+    omega_verts = sorted(omega_set)
+    disc_inner = sorted(disc_inner_set)
+    disc_outer = sorted(disc_outer_set)
+    disc_tongue = sorted(tongue_set)
+    disc_all = ([disc_center] if disc_center is not None else []) + disc_inner + disc_outer + disc_tongue
+    disc_all_unique = sorted(set(disc_all))
+
+    if (
+        disc_center is None
+        or not skin_tris
+        or len(omega_verts) != 50
+        or len(disc_inner) != 18
+        or len(disc_outer) != 18
+        or len(disc_tongue) != 12
+        or len(disc_all_unique) != 49
+    ):
+        return (
+            False,
+            f"topology_mismatch skin_tris={len(skin_tris)} center={disc_center} "
+            f"omega={len(omega_verts)} inner={len(disc_inner)} outer={len(disc_outer)} "
+            f"tongue={len(disc_tongue)} disc_all={len(disc_all_unique)}",
+        )
+
+    n_v = len(mesh.vertices)
+    basis = np.empty(n_v * 3, dtype=np.float64)
+    mesh.shape_keys.key_blocks["Basis"].data.foreach_get("co", basis)
+    basis = basis.reshape((n_v, 3))
+
+    deltas: dict[str, np.ndarray] = {}
+    for kb in mesh.shape_keys.key_blocks:
+        if kb.name == "Basis":
+            continue
+        co = np.empty(n_v * 3, dtype=np.float64)
+        kb.data.foreach_get("co", co)
+        deltas[kb.name] = co.reshape((n_v, 3)) - basis
+
+    # Group omega_verts into 25 (top, bot) pairs sorted by Basis x ascending (center index = 12)
+    omega_sorted = sorted(omega_verts, key=lambda vi: (round(float(basis[vi, 0]), 6), -float(basis[vi, 2])))
+    omega_pairs = [(omega_sorted[2 * i], omega_sorted[2 * i + 1]) for i in range(25)]
+    outer_wing_pairs = [i for i in range(25) if abs(-1.0 + 2.0 * i / 24.0) >= 0.25]
+
+    # Sort disc_inner / disc_outer 1-to-1 by polar angle around disc_center
+    cx, cz = float(basis[disc_center, 0]), float(basis[disc_center, 2])
+    disc_inner.sort(key=lambda vi: math.atan2(float(basis[vi, 2]) - cz, float(basis[vi, 0]) - cx))
+    disc_outer.sort(key=lambda vi: math.atan2(float(basis[vi, 2]) - cz, float(basis[vi, 0]) - cx))
+
+    disc_cav = [disc_center] + disc_inner
+    ray_dir = Vector((0.0, 1.0, 0.0))
+    check_verts = omega_verts + disc_all_unique
+
+    def eval_frame(weights: dict[str, float]) -> tuple[dict[int, float], int]:
+        pts = basis.copy()
+        for k, val in weights.items():
+            if val != 0.0 and k in deltas:
+                pts += val * deltas[k]
+        bvh_verts = [Vector((float(p[0]), float(p[1]), float(p[2]))) for p in pts]
+        bvh = BVHTree.FromPolygons(bvh_verts, skin_tris)
+        clr: dict[int, float] = {}
+        misses = 0
+        for vi in check_verts:
+            p = pts[vi]
+            loc, _n, _idx, _d = bvh.ray_cast(Vector((float(p[0]), -0.5, float(p[2]))), ray_dir, 1.0)
+            if loc is None:
+                misses += 1
+                clr[vi] = 0.0
+            else:
+                clr[vi] = float(p[1] - loc.y)
+        return clr, misses
+
+    presets = gc.load_expression_presets()
+    pout_weights = {"mouthPucker": 0.85, "cheekPuff": 0.35}
+
+    # Build deterministic trajectories and standalone keyframes
+    trajectories: list[tuple[str, list[dict[str, float]]]] = []
+    speak_jaws = sorted(
+        {round((i * 0.02) * 0.80, 6) for i in range(51)}
+        | {round(k * 0.004, 4) for k in range(31)}
+    )
+    # 1) 8 emotions speaking sweeps + cross-emotion midpoint speaking sweep
+    for emo, base_w in presets.items():
+        clean_w = {k: v for k, v in base_w.items() if k not in ("jawOpen", "mouthFunnel", "mouthClose")}
+        frames = []
+        for jaw in speak_jaws:
+            w = dict(clean_w)
+            w["jawOpen"] = jaw
+            w["mouthFunnel"] = jaw * 0.35 / 0.80
+            frames.append(w)
+        trajectories.append((f"speak:{emo}", frames))
+
+    mid_base = {"mouthSmileLeft": 0.4, "mouthSmileRight": 0.4, "mouthFrownLeft": 0.3, "mouthFrownRight": 0.3}
+    trajectories.append(
+        (
+            "speak:happy_sad_mid",
+            [{**mid_base, "jawOpen": jaw, "mouthFunnel": jaw * 0.35 / 0.80} for jaw in speak_jaws],
+        )
+    )
+
+    # 1b) 8 emotions pure jawOpen transition sweeps (no mouthFunnel)
+    pure_jaws = [round(k * 0.004, 4) for k in range(31)]
+    for emo, base_w in presets.items():
+        clean_w = {k: v for k, v in base_w.items() if k not in ("jawOpen", "mouthFunnel", "mouthClose")}
+        trajectories.append(
+            (f"purejaw:{emo}", [{**clean_w, "jawOpen": jaw} for jaw in pure_jaws])
+        )
+
+    # 2) 8 emotions fade-in ramps + fine pout fade-in ramp (step 0.01)
+    for emo, base_w in presets.items():
+        trajectories.append(
+            (f"fade:{emo}", [{k: v * (i * 0.04) for k, v in base_w.items()} for i in range(26)])
+        )
+    trajectories.append(
+        ("fade:pout", [{k: v * (i * 0.01) for k, v in pout_weights.items()} for i in range(101)])
+    )
+
+    # 3) Static, paused, and base-emotion/low-jaw regression keyframes
+    static_frames: list[tuple[str, dict[str, float]]] = [(f"static:{emo}", dict(w)) for emo, w in presets.items()]
+    static_frames.append(("static:pout", dict(pout_weights)))
+    for emo in ("happy", "playful"):
+        static_frames.append(
+            (
+                f"paused:{emo}",
+                {k: v for k, v in presets[emo].items() if k not in ("jawOpen", "mouthFunnel", "mouthClose")},
+            )
+        )
+    static_frames.extend(
+        [
+            ("base:happy_0.3", {k: v * 0.3 for k, v in presets["happy"].items()}),
+            ("base:happy_0.45", {k: v * 0.45 for k, v in presets["happy"].items()}),
+            ("base:playful_0.3", {k: v * 0.3 for k, v in presets["playful"].items()}),
+            ("base:playful_0.45", {k: v * 0.45 for k, v in presets["playful"].items()}),
+            ("base:surprised_0.3", {k: v * 0.3 for k, v in presets["surprised"].items()}),
+            (
+                "base:concerned_0.3_jaw006",
+                {**{k: v * 0.3 for k, v in presets["concerned"].items()}, "jawOpen": 0.06},
+            ),
+        ]
+    )
+
+    whiskers = 0
+    covis_outer = 0
+    rim_only = 0
+    closed_disc_leak = 0
+    ray_misses = 0
+    max_float_mm = 0.0
+    max_dead_frames = 0
+    max_body_dead_frames = 0
+    total_frames = 0
+
+    def inspect_frame(w: dict[str, float]) -> tuple[int, int, int, dict[int, float]]:
+        nonlocal whiskers, covis_outer, rim_only, closed_disc_leak, ray_misses, max_float_mm, total_frames
+        total_frames += 1
+        clr, misses = eval_frame(w)
+        ray_misses += misses
+
+        # Omega visibility per pair (0..24, center=12)
+        pair_vis = [clr[t] < 0.0 or clr[b] < 0.0 for t, b in omega_pairs]
+        vis_idx = [i for i, v in enumerate(pair_vis) if v]
+        omega_vis_cnt = sum(1 for vi in omega_verts if clr[vi] < 0.0)
+        disc_vis_cnt = sum(1 for vi in disc_all_unique if clr[vi] < 0.0)
+        cav_vis_cnt = sum(1 for vi in disc_cav if clr[vi] < 0.0)
+
+        # 1) whiskers == 0: if any omega pair is visible, must include center 12 and be contiguous
+        if vis_idx:
+            if 12 not in vis_idx or vis_idx != list(range(vis_idx[0], vis_idx[-1] + 1)):
+                whiskers += 1
+
+        # 2) covis_outer == 0: if any disc vertex is visible, omega outer wings |u| >= 0.25 must be hidden
+        if disc_vis_cnt > 0:
+            if any(clr[omega_pairs[i][0]] < 0.0 or clr[omega_pairs[i][1]] < 0.0 for i in outer_wing_pairs):
+                covis_outer += 1
+
+        # 3) rim_only == 0: outer rim never visible while paired inner cavity is hidden
+        if any(clr[disc_outer[k]] < 0.0 and clr[disc_inner[k]] >= 0.0 for k in range(18)):
+            rim_only += 1
+
+        # 4) closed_disc_leak == 0: when jawOpen == 0 and mouthPucker == 0
+        if w.get("jawOpen", 0.0) == 0.0 and w.get("mouthPucker", 0.0) == 0.0:
+            disc_min_clr = min(clr[vi] for vi in disc_all_unique)
+            omega_max_clr = max(clr[vi] for vi in omega_verts)
+            if disc_vis_cnt != 0 or disc_min_clr < 0.00040 or omega_vis_cnt != 50 or omega_max_clr > -0.00025:
+                closed_disc_leak += 1
+
+        # 6a) max forward float of open_mouth_disc
+        frame_float_mm = -min(clr[vi] for vi in disc_all_unique) * 1000.0
+        if frame_float_mm > max_float_mm:
+            max_float_mm = frame_float_mm
+
+        return omega_vis_cnt, disc_vis_cnt, cav_vis_cnt, clr
+
+    for _traj_name, frames in trajectories:
+        dead_in_traj = 0
+        body_dead_in_traj = 0
+        for w in frames:
+            o_vis, d_vis, cav_vis, _clr = inspect_frame(w)
+            if o_vis == 0 and d_vis == 0:
+                dead_in_traj += 1
+            if o_vis == 0 and cav_vis == 0:
+                body_dead_in_traj += 1
+        if dead_in_traj > max_dead_frames:
+            max_dead_frames = dead_in_traj
+        if body_dead_in_traj > max_body_dead_frames:
+            max_body_dead_frames = body_dead_in_traj
+
+    open_static_ok = True
+    open_static_bad: list[str] = []
+    open_static_names = {"static:happy", "static:playful", "static:surprised", "static:pout"}
+    static_dead = 0
+    static_body_dead = 0
+    for label, w in static_frames:
+        o_vis, d_vis, cav_vis, clr = inspect_frame(w)
+        if o_vis == 0 and d_vis == 0:
+            static_dead += 1
+        if o_vis == 0 and cav_vis == 0:
+            static_body_dead += 1
+        if label in open_static_names:
+            omega_min_clr = min(clr[vi] for vi in omega_verts)
+            disc_max_clr = max(clr[vi] for vi in disc_all_unique)
+            if o_vis != 0 or omega_min_clr < 0.0010 or d_vis != 49 or disc_max_clr > -0.00035:
+                open_static_ok = False
+                open_static_bad.append(
+                    f"{label}(o={o_vis},o_min={omega_min_clr*1000:.2f}mm,d={d_vis},d_max={disc_max_clr*1000:.2f}mm)"
+                )
+    if static_dead > max_dead_frames:
+        max_dead_frames = static_dead
+    if static_body_dead > max_body_dead_frames:
+        max_body_dead_frames = static_body_dead
+
+    ok = (
+        ray_misses == 0
+        and whiskers == 0
+        and covis_outer == 0
+        and rim_only == 0
+        and closed_disc_leak == 0
+        and open_static_ok
+        and max_float_mm <= 9.0
+        and max_dead_frames == 0
+        and max_body_dead_frames == 0
+    )
+    detail = (
+        f"frames={total_frames}, whiskers={whiskers}, covis_outer={covis_outer}, rim_only={rim_only}, "
+        f"closed_leak={closed_disc_leak}, open_static_ok={open_static_ok}"
+        + (f"[{','.join(open_static_bad)}]" if open_static_bad else "")
+        + f", max_float={max_float_mm:.2f}mm, max_dead={max_dead_frames}, max_body_dead={max_body_dead_frames}, ray_miss={ray_misses}"
+    )
+    return ok, detail
 
 
 def validate_route(
@@ -398,6 +692,8 @@ def validate_route(
             core_ok,
             f"dead={len(dead_keys)}, blinkL={disps['eyeBlinkLeft']*1000:.1f}mm, jaw={disps['jawOpen']*1000:.1f}mm, smile={disps['mouthSmileLeft']*1000:.1f}mm",
         )
+        mt_ok, mt_detail = _evaluate_route1_mouth_transitions(face)
+        rec("方案 1 嘴部开合连续过渡无嘴角黑线与漏盘", mt_ok, mt_detail)
 
     elif route == "route2" and has_face and body is not None:
         f_verts = len(face.data.vertices)

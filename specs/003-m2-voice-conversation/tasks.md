@@ -153,9 +153,9 @@ description: "M2 语音对话的任务列表"
 
 **Independent Test**：quickstart 第六节。
 
-- [ ] T053 [US6] 引擎：按句开始播放时发 `assistantEmotion`；按字符偏移估算 `<act>` 的播放时间点（字数比例 × 句音频时长；有时间戳时用时间戳）
-- [ ] T054 [US6] `AudioIO.outputLevel` → `assistantAudioLevel`（≥ 30 Hz）→ 状态机口型层
-- [ ] T055 [US6] 真机执行 quickstart 第六节，记录 SC-009
+- [x] T053 [US6] 引擎：按句开始播放时发 `assistantEmotion`；按字符偏移估算 `<act>` 的播放时间点（字数比例 × 句音频时长；有时间戳时用时间戳，含首句流式晚到 `marks` 动态校准）
+- [x] T054 [US6] `AudioIO.outputLevel` → `assistantAudioLevel`（40 Hz 预增益对数包络 + 短停顿保持）→ 状态机口型层
+- [x] T055 [US6] 真机执行 quickstart 第六节（含 006 嘴部开合过渡与零无嘴死区联合修复），记录 SC-009
 
 ---
 

@@ -64,6 +64,7 @@ final class AppComposition {
         voiceGateKind: VoiceGateKind = .energy,
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
         playbackGain: Float = 0.85,
+        outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams()
     ) throws -> (engine: any ConversationEngine & ConversationEngineDiagnostics, context: SessionContext) {
         guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
@@ -133,6 +134,7 @@ final class AppComposition {
                 voiceGateKind: voiceGateKind,
                 voiceGateParams: voiceGateParams,
                 playbackGain: playbackGain,
+                outputLevelHoldDuration: outputLevelHoldDuration,
                 bargeInParams: bargeInParams
             )
         )

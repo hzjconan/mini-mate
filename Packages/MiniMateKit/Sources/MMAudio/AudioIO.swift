@@ -63,13 +63,16 @@ struct PlaybackLaneTracker: Sendable {
     private struct QueuedBuffer: Sendable {
         let turnID: UUID
         let duration: TimeInterval
+        let envelope: OutputLevelEnvelope
     }
 
     private(set) var interruptibleGeneration: UInt64 = 0
     private(set) var nonInterruptibleGeneration: UInt64 = 0
     private var interruptibleOrder: [QueuedBuffer] = []
-    private var nonInterruptibleOrder: [UUID] = []
+    private var nonInterruptibleOrder: [QueuedBuffer] = []
     private var interruptibleHeadStartedAt: TimeInterval?
+    private var nonInterruptibleHeadStartedAt: TimeInterval?
+    private var pausedAt: TimeInterval?
     private(set) var turnInFlight: [UUID: Int] = [:]
 
     var isPlaying: Bool { !turnInFlight.isEmpty }
@@ -88,7 +91,7 @@ struct PlaybackLaneTracker: Sendable {
     func lanesContaining(turnID: UUID) -> (interruptible: Bool, nonInterruptible: Bool) {
         (
             interruptibleOrder.contains { $0.turnID == turnID },
-            nonInterruptibleOrder.contains(turnID)
+            nonInterruptibleOrder.contains { $0.turnID == turnID }
         )
     }
 
@@ -96,6 +99,7 @@ struct PlaybackLaneTracker: Sendable {
         turnID: UUID,
         lane: PlaybackLane,
         duration: TimeInterval = 0,
+        envelope: OutputLevelEnvelope = .empty,
         at now: TimeInterval = 0
     ) -> UInt64 {
         let safeDuration = duration.isFinite ? max(0, duration) : 0
@@ -106,10 +110,13 @@ struct PlaybackLaneTracker: Sendable {
             if interruptibleOrder.isEmpty {
                 interruptibleHeadStartedAt = safeNow
             }
-            interruptibleOrder.append(QueuedBuffer(turnID: turnID, duration: safeDuration))
+            interruptibleOrder.append(QueuedBuffer(turnID: turnID, duration: safeDuration, envelope: envelope))
             generation = interruptibleGeneration
         case .nonInterruptible:
-            nonInterruptibleOrder.append(turnID)
+            if nonInterruptibleOrder.isEmpty {
+                nonInterruptibleHeadStartedAt = safeNow
+            }
+            nonInterruptibleOrder.append(QueuedBuffer(turnID: turnID, duration: safeDuration, envelope: envelope))
             generation = nonInterruptibleGeneration
         }
         turnInFlight[turnID, default: 0] += 1
@@ -132,7 +139,8 @@ struct PlaybackLaneTracker: Sendable {
             interruptibleHeadStartedAt = interruptibleOrder.isEmpty ? nil : safeNow
         case .nonInterruptible:
             guard generation == nonInterruptibleGeneration else { return false }
-            turnID = nonInterruptibleOrder.isEmpty ? nil : nonInterruptibleOrder.removeFirst()
+            turnID = nonInterruptibleOrder.isEmpty ? nil : nonInterruptibleOrder.removeFirst().turnID
+            nonInterruptibleHeadStartedAt = nonInterruptibleOrder.isEmpty ? nil : safeNow
         }
         if let turnID {
             decrementTurn(turnID, by: 1)
@@ -140,14 +148,74 @@ struct PlaybackLaneTracker: Sendable {
         return true
     }
 
+    mutating func pause(at now: TimeInterval) {
+        guard pausedAt == nil else { return }
+        pausedAt = now.isFinite ? now : 0
+    }
+
+    mutating func resume(at now: TimeInterval) {
+        guard let paused = pausedAt else { return }
+        let safeNow = now.isFinite ? now : paused
+        let delta = max(0, safeNow - paused)
+        if let started = interruptibleHeadStartedAt {
+            interruptibleHeadStartedAt = started + delta
+        }
+        if let started = nonInterruptibleHeadStartedAt {
+            nonInterruptibleHeadStartedAt = started + delta
+        }
+        pausedAt = nil
+    }
+
     /// 当前可打断 lane 已入队待播音频的精确剩余时长（秒，>= 0）。
     func remainingInterruptibleDuration(at now: TimeInterval) -> TimeInterval {
         guard let head = interruptibleOrder.first else { return 0 }
-        let safeNow = now.isFinite ? now : (interruptibleHeadStartedAt ?? 0)
+        let effectiveNow = pausedAt ?? (now.isFinite ? now : (interruptibleHeadStartedAt ?? 0))
         let total = interruptibleOrder.reduce(0.0) { $0 + $1.duration }
-        let startedAt = interruptibleHeadStartedAt ?? safeNow
-        let elapsedInHead = min(head.duration, max(0, safeNow - startedAt))
+        let startedAt = interruptibleHeadStartedAt ?? effectiveNow
+        let elapsedInHead = min(head.duration, max(0, effectiveNow - startedAt))
         return max(0, total - elapsedInHead)
+    }
+
+    /// 求值双 lane 在 `now` 时刻的预增益包络电平最大值；中断暂停期返回 0。
+    func rawOutputLevel(at now: TimeInterval, tailGraceDuration: TimeInterval = 0.040) -> Float {
+        guard pausedAt == nil else { return 0 }
+        let safeGrace = tailGraceDuration.isFinite ? max(0, tailGraceDuration) : 0
+        let interruptibleLevel = Self.laneOutputLevel(
+            order: interruptibleOrder,
+            headStartedAt: interruptibleHeadStartedAt,
+            at: now,
+            tailGraceDuration: safeGrace
+        )
+        let nonInterruptibleLevel = Self.laneOutputLevel(
+            order: nonInterruptibleOrder,
+            headStartedAt: nonInterruptibleHeadStartedAt,
+            at: now,
+            tailGraceDuration: safeGrace
+        )
+        return max(interruptibleLevel, nonInterruptibleLevel)
+    }
+
+    private static func laneOutputLevel(
+        order: [QueuedBuffer],
+        headStartedAt: TimeInterval?,
+        at now: TimeInterval,
+        tailGraceDuration: TimeInterval
+    ) -> Float {
+        guard !order.isEmpty else { return 0 }
+        let safeNow = now.isFinite ? now : (headStartedAt ?? 0)
+        var remaining = max(0, safeNow - (headStartedAt ?? safeNow))
+        for buffer in order {
+            if buffer.duration > 0 {
+                if remaining < buffer.duration {
+                    return buffer.envelope.level(atOffset: remaining)
+                }
+                remaining -= buffer.duration
+            }
+        }
+        if remaining <= tailGraceDuration {
+            return order.last?.envelope.trailingLevel ?? 0
+        }
+        return 0
     }
 
     mutating func flushInterruptible() {
@@ -164,8 +232,9 @@ struct PlaybackLaneTracker: Sendable {
         }
         if nonInterruptible {
             nonInterruptibleGeneration &+= 1
-            let removed = nonInterruptibleOrder
+            let removed = nonInterruptibleOrder.map(\.turnID)
             nonInterruptibleOrder.removeAll()
+            nonInterruptibleHeadStartedAt = nil
             decrementBatch(removed)
         }
     }
@@ -176,6 +245,8 @@ struct PlaybackLaneTracker: Sendable {
         interruptibleOrder.removeAll()
         nonInterruptibleOrder.removeAll()
         interruptibleHeadStartedAt = nil
+        nonInterruptibleHeadStartedAt = nil
+        pausedAt = nil
         turnInFlight.removeAll()
     }
 
@@ -217,6 +288,8 @@ public protocol AudioIO: Sendable {
     func waitForTurnPlaybackEnd(_ turnID: UUID) async
     /// 动态调整 TTS 播放增益（0.0...1.0），用于 V8 回声调参。
     func setPlaybackGain(_ gain: Float) async
+    /// 动态调整口型短停顿保持时长（秒，0.0...1.0）。
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) async
     /// 当前可打断 lane 已入队待播音频的精确剩余时长（秒）。
     var remainingInterruptiblePlaybackDuration: TimeInterval { get async }
 }
@@ -233,6 +306,7 @@ public extension AudioIO {
 
     func waitForTurnPlaybackEnd(_ turnID: UUID) async {}
     func setPlaybackGain(_ gain: Float) async {}
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {}
     var remainingInterruptiblePlaybackDuration: TimeInterval {
         get async { 0 }
     }
@@ -268,6 +342,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         var startCount = 0
         var stopCount = 0
         var playbackGain: Float = 0.85
+        var outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
         var isStarted = false
         var remainingInterruptibleDurationOverride: TimeInterval?
     }
@@ -312,6 +387,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
     public var startCount: Int { state.withLock { $0.startCount } }
     public var stopCount: Int { state.withLock { $0.stopCount } }
     public var playbackGain: Float { state.withLock { $0.playbackGain } }
+    public var outputLevelHoldDuration: TimeInterval { state.withLock { $0.outputLevelHoldDuration } }
     /// 测试可观测性：当前阻塞在 `waitForTurnPlaybackEnd` 的 waiter 总数。
     public var playbackWaiterCount: Int {
         state.withLock { s in
@@ -486,6 +562,13 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         }
     }
 
+    public func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
+        let clamped = seconds.isFinite ? min(1.0, max(0.0, seconds)) : OutputLevelSmoother.defaultHoldDuration
+        state.withLock { s in
+            s.outputLevelHoldDuration = clamped
+        }
+    }
+
     private func completePendingItem(id: UUID) {
         state.withLock { s in
             guard s.pending.removeValue(forKey: id) != nil else { return }
@@ -537,8 +620,11 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         var tracker = PlaybackLaneTracker()
         var waiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
         var playbackGain: Float = 0.85
+        var outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
         var isStarted = false
-        var outputLevelThrottle = MachHostTimeThrottle.system(minimumIntervalNanoseconds: 25_000_000)
+        var outputLevelSmoother = OutputLevelSmoother()
+        var didEmitActiveOutputLevel = false
+        var isInterruptedPaused = false
     }
 
     private let engine = AVAudioEngine()
@@ -554,6 +640,8 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     private let outputLevelContinuation: AsyncStream<Float>.Continuation
     private let sessionEventsContinuation: AsyncStream<AudioSessionEvent>.Continuation
 
+    private let outputLevelQueue = DispatchQueue(label: "com.minimate.audioio.output-level", qos: .userInteractive)
+    private var outputLevelTimer: DispatchSourceTimer?
     private var configurationObserver: NSObjectProtocol?
     private var eventForwardingTask: Task<Void, Never>?
     /// 串行保护 `AVAudioEngine` 图、tap、启停、中断/路由重配置与 player 启停；锁序恒为 `lifecycleLock -> playbackState`。
@@ -610,9 +698,9 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 sessionActivated = true
                 try engine.inputNode.setVoiceProcessingEnabled(true)
                 try installInputTap()
-                try installOutputLevelTap()
                 engine.prepare()
                 try engine.start()
+                startOutputLevelTimerLocked()
                 sessionController.startObserving()
                 startEventForwardingLocked()
                 startObservingConfigurationChangesLocked()
@@ -627,7 +715,8 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     }
 
     public func stop() async {
-        lifecycleLock.withLock {
+        let shouldEmitZero: Bool = lifecycleLock.withLock {
+            stopOutputLevelTimerLocked()
             eventForwardingTask?.cancel()
             eventForwardingTask = nil
             if let observer = configurationObserver {
@@ -638,18 +727,25 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             interruptiblePlayerNode.stop()
             nonInterruptiblePlayerNode.stop()
             engine.inputNode.removeTap(onBus: 0)
-            playbackMixerNode.removeTap(onBus: 0)
             engine.stop()
             sessionController.stopObserving()
             sessionController.deactivate()
 
-            playbackState.withLock { s in
+            return playbackState.withLock { s in
                 s.isStarted = false
+                s.isInterruptedPaused = false
                 s.tracker.resetAll()
+                s.outputLevelSmoother.reset()
+                let emitZero = s.didEmitActiveOutputLevel
+                s.didEmitActiveOutputLevel = false
                 let waiters = s.waiters.values.flatMap { $0 }
                 s.waiters.removeAll()
                 for waiter in waiters { waiter.resume() }
+                return emitZero
             }
+        }
+        if shouldEmitZero {
+            scheduleZeroOutputLevelEmission()
         }
     }
 
@@ -657,13 +753,20 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         guard !chunk.samples.isEmpty, chunk.sampleRate > 0 else { return }
 
         let lane: PlaybackLane = interruptible ? .interruptible : .nonInterruptible
+        let envelope = OutputLevelEnvelope.build(from: chunk)
 
         lifecycleLock.withLock {
             guard let buffer = makePlaybackBuffer(from: chunk) else { return }
             let player = interruptible ? interruptiblePlayerNode : nonInterruptiblePlayerNode
             let now = ProcessInfo.processInfo.systemUptime
             let generation = playbackState.withLock { s in
-                s.tracker.enqueue(turnID: turnID, lane: lane, duration: chunk.duration, at: now)
+                s.tracker.enqueue(
+                    turnID: turnID,
+                    lane: lane,
+                    duration: chunk.duration,
+                    envelope: envelope,
+                    at: now
+                )
             }
             player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 self?.playbackBufferDidComplete(in: lane, generation: generation)
@@ -676,11 +779,17 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
 
     /// IO-5 / AF-2：仅清除可打断 lane；不可打断 lane 继续播放。
     public func flush() async {
-        lifecycleLock.withLock {
+        let shouldEmitZero: Bool = lifecycleLock.withLock {
             interruptiblePlayerNode.stop()
-            playbackState.withLock { s in
+            let emitZero = playbackState.withLock { s -> Bool in
                 s.tracker.flushInterruptible()
                 resumeFinishedWaitersLocked(&s)
+                if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
+                    s.outputLevelSmoother.reset()
+                    s.didEmitActiveOutputLevel = false
+                    return true
+                }
+                return false
             }
             if engine.isRunning,
                playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) }),
@@ -688,25 +797,38 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             {
                 interruptiblePlayerNode.play()
             }
+            return emitZero
+        }
+        if shouldEmitZero {
+            scheduleZeroOutputLevelEmission()
         }
     }
 
     /// IO-5 / AF-3：先停止包含该 turn 的 lane，再递增代际并清理队列与唤醒等待者。
     public func cancel(turnID: UUID) async {
-        lifecycleLock.withLock {
+        let shouldEmitZero: Bool = lifecycleLock.withLock {
             let lanes = playbackState.withLock { s in
                 s.tracker.lanesContaining(turnID: turnID)
             }
             if lanes.interruptible { interruptiblePlayerNode.stop() }
             if lanes.nonInterruptible { nonInterruptiblePlayerNode.stop() }
 
-            playbackState.withLock { s in
+            return playbackState.withLock { s -> Bool in
                 s.tracker.clearLanes(
                     interruptible: lanes.interruptible,
                     nonInterruptible: lanes.nonInterruptible
                 )
                 resumeFinishedWaitersLocked(&s)
+                if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
+                    s.outputLevelSmoother.reset()
+                    s.didEmitActiveOutputLevel = false
+                    return true
+                }
+                return false
             }
+        }
+        if shouldEmitZero {
+            scheduleZeroOutputLevelEmission()
         }
     }
 
@@ -747,7 +869,17 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         playbackMixerNode.outputVolume = clamped
     }
 
+    public func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
+        let clamped = seconds.isFinite ? min(1.0, max(0.0, seconds)) : OutputLevelSmoother.defaultHoldDuration
+        let frames = OutputLevelSmoother.holdFrames(forDurationSeconds: clamped)
+        playbackState.withLock { s in
+            s.outputLevelHoldDuration = clamped
+            s.outputLevelSmoother.setHoldFrames(frames)
+        }
+    }
+
     private func rollbackStartLocked(sessionActivated: Bool) {
+        stopOutputLevelTimerLocked()
         eventForwardingTask?.cancel()
         eventForwardingTask = nil
         if let observer = configurationObserver {
@@ -757,7 +889,6 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         interruptiblePlayerNode.stop()
         nonInterruptiblePlayerNode.stop()
         engine.inputNode.removeTap(onBus: 0)
-        playbackMixerNode.removeTap(onBus: 0)
         if engine.isRunning {
             engine.stop()
         }
@@ -767,7 +898,10 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
         playbackState.withLock { s in
             s.isStarted = false
+            s.isInterruptedPaused = false
             s.tracker.resetAll()
+            s.outputLevelSmoother.reset()
+            s.didEmitActiveOutputLevel = false
         }
     }
 
@@ -830,46 +964,70 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
     }
 
-    private func installOutputLevelTap() throws {
-        playbackMixerNode.removeTap(onBus: 0)
-        playbackMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, time in
-            guard let self, buffer.frameLength > 0 else { return }
+    private func startOutputLevelTimerLocked() {
+        stopOutputLevelTimerLocked()
+        let timer = DispatchSource.makeTimerSource(queue: outputLevelQueue)
+        timer.schedule(deadline: .now() + .milliseconds(25), repeating: .milliseconds(25), leeway: .milliseconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.sampleAndEmitOutputLevel()
+        }
+        outputLevelTimer = timer
+        timer.resume()
+    }
 
-            var sumSquares: Float = 0
-            let count = Int(buffer.frameLength)
-            if let floatChannels = buffer.floatChannelData {
-                let channel = floatChannels[0]
-                for index in 0..<count {
-                    let value = channel[index]
-                    sumSquares += value * value
-                }
-            } else if let intChannels = buffer.int16ChannelData {
-                let channel = intChannels[0]
-                for index in 0..<count {
-                    let value = Float(channel[index]) / 32768.0
-                    sumSquares += value * value
-                }
+    private func stopOutputLevelTimerLocked() {
+        outputLevelTimer?.setEventHandler {}
+        outputLevelTimer?.cancel()
+        outputLevelTimer = nil
+    }
+
+    private func sampleAndEmitOutputLevel() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let levelToEmit: Float? = playbackState.withLock { s in
+            if s.isStarted && s.tracker.isPlaying && !s.isInterruptedPaused {
+                let raw = s.tracker.rawOutputLevel(at: now)
+                let smoothed = s.outputLevelSmoother.process(raw)
+                s.didEmitActiveOutputLevel = true
+                return smoothed
             }
-
-            let playing = self.playbackState.withLock { $0.tracker.isPlaying }
-            let rms = playing ? sqrt(sumSquares / Float(max(1, count))) : 0
-            let level = max(0, min(1, rms * 2.0))
-
-            // mach host time 的单位由 mach_timebase_info 给定；这里比较的是已正确换算的 25 ms host-tick 阈值。
-            let shouldEmit = self.playbackState.withLock { s -> Bool in
-                s.outputLevelThrottle.shouldEmit(atHostTime: time.hostTime)
+            if s.didEmitActiveOutputLevel {
+                s.outputLevelSmoother.reset()
+                s.didEmitActiveOutputLevel = false
+                return 0
             }
-            if shouldEmit {
-                self.outputLevelContinuation.yield(level)
+            return nil
+        }
+        if let levelToEmit {
+            outputLevelContinuation.yield(levelToEmit)
+        }
+    }
+
+    private func scheduleZeroOutputLevelEmission() {
+        outputLevelQueue.async { [weak self] in
+            guard let self else { return }
+            let shouldYieldZero = self.playbackState.withLock { s -> Bool in
+                !(s.isStarted && s.tracker.isPlaying && !s.isInterruptedPaused)
+            }
+            if shouldYieldZero {
+                self.outputLevelContinuation.yield(0)
             }
         }
     }
 
     private func playbackBufferDidComplete(in lane: PlaybackLane, generation: UInt64) {
         let now = ProcessInfo.processInfo.systemUptime
-        playbackState.withLock { s in
-            guard s.tracker.completeBuffer(in: lane, generation: generation, at: now) else { return }
+        let shouldEmitZero = playbackState.withLock { s -> Bool in
+            guard s.tracker.completeBuffer(in: lane, generation: generation, at: now) else { return false }
             resumeFinishedWaitersLocked(&s)
+            if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
+                s.outputLevelSmoother.reset()
+                s.didEmitActiveOutputLevel = false
+                return true
+            }
+            return false
+        }
+        if shouldEmitZero {
+            scheduleZeroOutputLevelEmission()
         }
     }
 
@@ -892,9 +1050,23 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 self.sessionEventsContinuation.yield(event)
                 switch event {
                 case .interruptionBegan:
-                    self.lifecycleLock.withLock {
-                        guard self.playbackState.withLock({ $0.isStarted }) else { return }
+                    let shouldEmitZero: Bool = self.lifecycleLock.withLock {
+                        guard self.playbackState.withLock({ $0.isStarted }) else { return false }
                         self.engine.pause()
+                        let now = ProcessInfo.processInfo.systemUptime
+                        return self.playbackState.withLock { s -> Bool in
+                            s.isInterruptedPaused = true
+                            s.tracker.pause(at: now)
+                            if s.didEmitActiveOutputLevel {
+                                s.outputLevelSmoother.reset()
+                                s.didEmitActiveOutputLevel = false
+                                return true
+                            }
+                            return false
+                        }
+                    }
+                    if shouldEmitZero {
+                        self.scheduleZeroOutputLevelEmission()
                     }
                 case .interruptionEnded(let shouldResume):
                     if shouldResume {
@@ -933,6 +1105,11 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     try engine.start()
                 }
                 guard engine.isRunning else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                playbackState.withLock { s in
+                    s.isInterruptedPaused = false
+                    s.tracker.resume(at: now)
+                }
                 if playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) }),
                    !interruptiblePlayerNode.isPlaying
                 {
@@ -950,6 +1127,9 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     }
 
     deinit {
+        outputLevelTimer?.setEventHandler {}
+        outputLevelTimer?.cancel()
+        outputLevelTimer = nil
         eventForwardingTask?.cancel()
         if let observer = configurationObserver {
             NotificationCenter.default.removeObserver(observer)

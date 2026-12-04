@@ -920,4 +920,159 @@ struct ConversationTransitionTests {
         let nanQ = RealityKitAvatarRenderer.catEarDeltaRotation(isLeft: true, droop: .nan)
         #expect(abs(nanQ.real - 1.0) < 1e-6)
     }
+
+    // MARK: - 003-006 口型守卫与底色层过滤回归
+
+    @Test("Step 4 状态守卫：非说话/非 Cue 态忽略残余 assistantAudioLevel 并清零")
+    func nonSpeakingAndNonCueStatesIgnoreAssistantAudioLevel() async {
+        let clock = ManualClock(seconds: 2000.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.0 })
+
+        // 1. .idle
+        #expect(await sm.state.kind == .idle)
+        for level: Float in [0.075, 0.6] {
+            clock.advance(by: 0.05)
+            await sm.handle(ConversationEvent.assistantAudioLevel(level))
+            let pose = await sm.pose(at: clock.now.timeIntervalSinceReferenceDate)
+            #expect((pose.expressionWeights["jawOpen"] ?? 0) == 0)
+            #expect((pose.expressionWeights["mouthFunnel"] ?? 0) == 0)
+        }
+
+        // 2. .attending
+        clock.set(2005.0)
+        await enterAttending(sm, clock: clock, at: 2005.0)
+        #expect(await sm.state.kind == .attending)
+        for level: Float in [0.075, 0.6] {
+            clock.advance(by: 0.05)
+            await sm.handle(ConversationEvent.assistantAudioLevel(level))
+            let pose = await sm.pose(at: clock.now.timeIntervalSinceReferenceDate)
+            #expect((pose.expressionWeights["jawOpen"] ?? 0) == 0)
+            #expect((pose.expressionWeights["mouthFunnel"] ?? 0) == 0)
+        }
+
+        // 3. .listening
+        clock.set(2006.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        #expect(await sm.state.kind == .listening)
+        for level: Float in [0.075, 0.6] {
+            clock.advance(by: 0.05)
+            await sm.handle(ConversationEvent.assistantAudioLevel(level))
+            let pose = await sm.pose(at: clock.now.timeIntervalSinceReferenceDate)
+            #expect((pose.expressionWeights["jawOpen"] ?? 0) == 0)
+            #expect((pose.expressionWeights["mouthFunnel"] ?? 0) == 0)
+        }
+
+        // 4. .thinking
+        clock.set(2007.0)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        #expect(await sm.state.kind == .thinking)
+        for level: Float in [0.075, 0.6] {
+            clock.advance(by: 0.05)
+            await sm.handle(ConversationEvent.assistantAudioLevel(level))
+            let pose = await sm.pose(at: clock.now.timeIntervalSinceReferenceDate)
+            #expect((pose.expressionWeights["jawOpen"] ?? 0) == 0)
+            #expect((pose.expressionWeights["mouthFunnel"] ?? 0) == 0)
+        }
+
+        // 5. 普通感知 .reacting(.happy, isCue: false)：保持预设 jawOpen = 0.20，不被 0.075*0.80=0.06 或 0.6*0.80=0.48 覆写
+        let clock2 = ManualClock(seconds: 2100.0)
+        let sm2 = RuleBasedEmotionStateMachine(clock: clock2, random: { 0.0 })
+        await enterAttending(sm2, clock: clock2, at: 2100.0)
+        clock2.set(2101.0)
+        await sm2.handle(makeFaceFeature(at: 2101.0, activeExpression: .smiling))
+        clock2.set(2101.3)
+        _ = await sm2.pose(at: 2101.3)
+        guard case .reacting(let reaction) = await sm2.state.kind else {
+            Issue.record("微笑应进入普通感知 .reacting")
+            return
+        }
+        #expect(reaction.isCue == false)
+        #expect(reaction.expression == .happy)
+
+        // 充分渐入 happy 峰值期（enteredAt=2101.3, blendIn=0.25 -> 2101.8 满载）
+        for level: Float in [0.075, 0.6] {
+            clock2.advance(by: 0.05)
+            let t = 2101.8 + (level == 0.075 ? 0.0 : 0.05)
+            clock2.set(t)
+            await sm2.handle(ConversationEvent.assistantAudioLevel(level))
+            let pose = await sm2.pose(at: t)
+            #expect(abs((pose.expressionWeights["jawOpen"] ?? -1) - 0.20) < 1e-4)
+            #expect((pose.expressionWeights["mouthFunnel"] ?? 0) == 0)
+        }
+    }
+
+    @Test("Step 1 底色层过滤 jawOpen：userEmotion(.happy) 回落 .attending 与 .idle 保持闭合微笑 ω 嘴")
+    func baseEmotionHappyFiltersJawOpenInAttendingAndIdle() async {
+        let clock = ManualClock(seconds: 3000.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 3000.0)
+
+        clock.set(3001.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(3001.05)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        clock.set(3001.1)
+        await sm.handle(ConversationEvent.userEmotion(.happy))
+        clock.set(3001.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        clock.set(3001.5)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+
+        // 回到 .attending，baseEmotion == .happy
+        let attendingState = await sm.state
+        #expect(attendingState.kind == .attending)
+        #expect(attendingState.baseEmotion == .happy)
+
+        // 等待可能的过渡层完全淡出后检查 .attending 稳态底色
+        let attendingPose = await sm.pose(at: 3003.0)
+        #expect((attendingPose.expressionWeights["jawOpen"] ?? 0) == 0)
+        #expect(abs((attendingPose.expressionWeights["mouthSmileLeft"] ?? 0) - 0.8 * 0.3) < 1e-4)
+        #expect(abs((attendingPose.expressionWeights["cheekSquintLeft"] ?? 0) - 0.4 * 0.3) < 1e-4)
+
+        // 人脸离开超过 idleAfterFaceLost 回到 .idle，仍保留 baseEmotion == .happy 且 jawOpen == 0
+        clock.set(3003.5)
+        await sm.handle(makeFaceFeature(at: 3003.5, isTracked: false, isLooking: false, position: nil))
+        clock.set(3010.0)
+        let idlePose = await sm.pose(at: 3010.0)
+        let idleState = await sm.state
+        #expect(idleState.kind == .idle)
+        #expect(idleState.baseEmotion == .happy)
+        #expect((idlePose.expressionWeights["jawOpen"] ?? 0) == 0)
+        #expect(abs((idlePose.expressionWeights["mouthSmileLeft"] ?? 0) - 0.8 * 0.3) < 1e-4)
+        #expect(abs((idlePose.expressionWeights["cheekSquintLeft"] ?? 0) - 0.4 * 0.3) < 1e-4)
+    }
+
+    @Test("Step 1 冷却期柔和增强过滤 jawOpen：cooldownBoost(.happy) 保留笑意且不撑开嘴")
+    func cooldownBoostHappyFiltersJawOpen() async {
+        let clock = ManualClock(seconds: 4000.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.0 })
+        await enterAttending(sm, clock: clock, at: 4000.0)
+
+        // 首次微笑进入 .reacting(.happy)
+        clock.set(4001.0)
+        await sm.handle(makeFaceFeature(at: 4001.0, activeExpression: .smiling))
+        clock.set(4001.3)
+        _ = await sm.pose(at: 4001.3)
+        guard case .reacting = await sm.state.kind else {
+            Issue.record("首次微笑应进入 .reacting")
+            return
+        }
+
+        // 等首次反应结束并退出微笑回到 .attending
+        clock.set(4003.5)
+        await sm.handle(makeFaceFeature(at: 4003.5, activeExpression: nil))
+        _ = await sm.pose(at: 4003.5)
+        #expect(await sm.state.kind == .attending)
+
+        // 冷却期内再次微笑触发 cooldownBoost(.happy)
+        clock.set(4004.0)
+        await sm.handle(makeFaceFeature(at: 4004.0, activeExpression: .smiling))
+        #expect(await sm.state.kind == .attending)
+
+        // 增强峰值期（+0.4 s）：保留笑意且 jawOpen == 0
+        clock.set(4004.4)
+        let boostPose = await sm.pose(at: 4004.4)
+        #expect((boostPose.expressionWeights["jawOpen"] ?? 0) == 0)
+        #expect((boostPose.expressionWeights["mouthSmileLeft"] ?? 0) > 0)
+    }
 }

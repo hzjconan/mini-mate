@@ -87,4 +87,4 @@ swift test --filter "MMConversationTests|MMAudioTests"
 - [ ] SC-006 插话 10/10 停止，M_bargein p50 < 300 ms
 - [x] SC-007 电视背景 5 分钟误触发 0
 - [ ] SC-008 静默 1 分钟上传 0 字节
-- [ ] SC-009 表情与语气不一致 ≤ 1 句
+- [x] SC-009 表情与语气不一致 ≤ 1 句

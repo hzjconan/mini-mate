@@ -133,6 +133,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var lastMatchedMutePhrase: String?
     public var lastMatchedWakeWord: String?
     public var isWakeTurnReplaying: Bool
+    public var latestOutputLevel: Float
+    public var outputLevelHoldDuration: TimeInterval
 
     public init(
         connectionState: ConnectionState,
@@ -158,7 +160,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         onDeviceListeningMode: OnDeviceListeningMode = .inactive,
         lastMatchedMutePhrase: String? = nil,
         lastMatchedWakeWord: String? = nil,
-        isWakeTurnReplaying: Bool = false
+        isWakeTurnReplaying: Bool = false,
+        latestOutputLevel: Float = 0,
+        outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -184,6 +188,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.lastMatchedMutePhrase = lastMatchedMutePhrase
         self.lastMatchedWakeWord = lastMatchedWakeWord
         self.isWakeTurnReplaying = isWakeTurnReplaying
+        self.latestOutputLevel = latestOutputLevel
+        self.outputLevelHoldDuration = outputLevelHoldDuration
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
@@ -212,10 +218,12 @@ public protocol ConversationEngineDiagnostics: Sendable {
     func updateVoiceGateParams(_ params: VoiceGateParams) async
     func updateBargeInParams(_ params: BargeInParams) async
     func updatePlaybackGain(_ gain: Float) async
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) async
     func resetDiagnostics() async
     func reconnectNow() async
 }
 
 public extension ConversationEngineDiagnostics {
     func updateBargeInParams(_ params: BargeInParams) async {}
+    func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {}
 }

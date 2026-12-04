@@ -34,6 +34,16 @@ private final class EngineManualClock: MMCore.Clock, @unchecked Sendable {
         state.withLock { $0.sleepRequests }
     }
 
+    var activeWaiterCount: Int {
+        state.withLock { $0.waiters.count }
+    }
+
+    func hasWaiter(near target: TimeInterval, tolerance: TimeInterval = 1e-3) -> Bool {
+        state.withLock { s in
+            s.waiters.values.contains { abs($0.target - target) <= tolerance }
+        }
+    }
+
     func sleep(for duration: Duration) async throws {
         let seconds = Self.seconds(from: duration)
         guard seconds > 0 else { return }
@@ -3801,5 +3811,818 @@ struct RealtimeTextEngineTests {
             #expect(session2.finishUserTurnCount == 0)
             await engine.stop()
         }
+    }
+
+    // MARK: - 003 Phase 8（US6：口型、表情、动作联动 T053 / T054）
+
+    private final class ScriptedTTSProvider: TTSProvider, @unchecked Sendable {
+        struct Step: Sendable {
+            let delay: TimeInterval
+            let chunk: AudioChunk
+        }
+
+        private struct State {
+            var scripts: [[Step]]
+            var requestedTexts: [String] = []
+        }
+
+        private let clock: any MMCore.Clock
+        private let state: OSAllocatedUnfairLock<State>
+        let outputFormat: AudioFormatDescription = .pcm24kMono
+
+        init(scripts: [[Step]], clock: any MMCore.Clock) {
+            self.clock = clock
+            self.state = OSAllocatedUnfairLock(initialState: State(scripts: scripts))
+        }
+
+        var requestedTexts: [String] {
+            state.withLock { $0.requestedTexts }
+        }
+
+        func synthesize(_ text: String, emotion: EmotionTag) -> AsyncThrowingStream<AudioChunk, Error> {
+            let steps: [Step] = state.withLock { s in
+                s.requestedTexts.append(text)
+                return s.scripts.isEmpty ? [] : s.scripts.removeFirst()
+            }
+            let clock = self.clock
+            return AsyncThrowingStream { continuation in
+                let task = Task {
+                    for step in steps {
+                        if Task.isCancelled { break }
+                        if step.delay > 0 {
+                            do {
+                                try await clock.sleep(for: .seconds(step.delay))
+                            } catch {
+                                break
+                            }
+                        }
+                        if Task.isCancelled { break }
+                        continuation.yield(step.chunk)
+                    }
+                    continuation.finish()
+                }
+                continuation.onTermination = { _ in
+                    task.cancel()
+                }
+            }
+        }
+
+        func cancelAll() async {}
+    }
+
+    private func makeAudioChunk24k(duration: TimeInterval, marks: [AudioTimeMark] = []) -> AudioChunk {
+        let count = Int((24_000.0 * duration).rounded())
+        let samples = [Int16](repeating: 4000, count: max(1, count))
+        return AudioChunk(samples: samples, sampleRate: 24_000, marks: marks)
+    }
+
+    @Test("T053 预取句按时间戳精确定时、同句双动作有序分时、无时间戳按比例回退与多句 E-3 情绪切换")
+    func us6PrefetchedMarksAndRatioActionTimingAndMultiSentenceEmotion() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(1.2), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+
+        // 句 0（流式，无动作）播放 1.2 s；期间句 1（预取，含字级 marks 与双动作）与句 2（预取，无 marks 比例回退）完成预取
+        let sentence0Chunk = makeAudioChunk24k(duration: 1.2)
+        // 句 1 文本: "我给你转个圈再挥手！" (10 字), marks: charOffset 3 -> 0.40s, charOffset 7 -> 0.90s, 总长 1.2s
+        let sentence1Chunk = makeAudioChunk24k(
+            duration: 1.2,
+            marks: [
+                AudioTimeMark(text: "我给你", offsetSeconds: 0.05, charOffset: 0),
+                AudioTimeMark(text: "转个圈", offsetSeconds: 0.40, charOffset: 3),
+                AudioTimeMark(text: "再", offsetSeconds: 0.75, charOffset: 6),
+                AudioTimeMark(text: "挥手", offsetSeconds: 0.90, charOffset: 7),
+            ]
+        )
+        // 句 2 文本: "好的开心。" (5 字), 无 marks, charOffset 2 -> 2/5 * 1.2 = 0.48s
+        let sentence2Chunk = makeAudioChunk24k(duration: 1.2)
+
+        let tts = ScriptedTTSProvider(
+            scripts: [
+                [.init(delay: 0, chunk: sentence0Chunk)],
+                [.init(delay: 0, chunk: sentence1Chunk)],
+                [.init(delay: 0, chunk: sentence2Chunk)],
+            ],
+            clock: clock
+        )
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = Task {
+            for await event in engine.events {
+                recorder.append(event)
+            }
+        }
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.textDelta("<user:calm><emo:happy>先打个招呼。<emo:playful>我给你<act:spin>转个圈再<act:wave>挥手！<emo:gentle>好的<act:nod>开心。"))
+        session.emit(.responseDone)
+
+        // 等待句 0 开播且音频入队与 1.2 s 播放 waiter 注册完成
+        let s0Base = clock.nowSeconds
+        let started0 = await spinUntil {
+            recorder.count(of: .assistantEmotion(.happy)) == 1
+                && audioIO.enqueuedItems.count == 1
+                && clock.hasWaiter(near: s0Base + 1.2)
+        }
+        #expect(started0)
+        #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+        #expect(recorder.count(of: .assistantAction(.wave)) == 0)
+        #expect(recorder.count(of: .assistantEmotion(.playful)) == 0)
+
+        // 推进 1.2 s 结束句 0，进入句 1（预取句，应立刻切 .playful），等齐入队 + 播放 waiter + .spin(0.40s) 动作 waiter
+        clock.advance(by: 1.2)
+        let s1Base = clock.nowSeconds
+        let started1 = await spinUntil {
+            recorder.count(of: .assistantEmotion(.playful)) == 1
+                && audioIO.enqueuedItems.count == 2
+                && clock.hasWaiter(near: s1Base + 0.40)
+                && clock.hasWaiter(near: s1Base + 1.2)
+        }
+        #expect(started1)
+        let s1Start = try #require(recorder.timestamp(ofFirst: .assistantEmotion(.playful)))
+
+        // 推进至 0.39 s（目标 0.40 s 前 10 ms）：.spin 尚未触发
+        clock.advance(by: 0.39)
+        for _ in 0..<15 { await Task.yield() }
+        #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+
+        // 再推进 0.0100001 s 越过 0.40 s（避开 Date.timeIntervalSince1970 2.4e-8 舍入）：.spin 精确触发 1 次，并等 .wave(0.90s) waiter 注册
+        clock.advance(by: 0.0100001)
+        let spinFired = await spinUntil {
+            recorder.count(of: .assistantAction(.spin)) == 1
+                && clock.hasWaiter(near: s1Base + 0.90)
+        }
+        #expect(spinFired)
+        let spinTime = try #require(recorder.timestamp(ofFirst: .assistantAction(.spin)))
+        #expect(abs((spinTime - s1Start) - 0.40) < 1e-6)
+        #expect(recorder.count(of: .assistantAction(.wave)) == 0)
+
+        // 推进至 0.89 s（目标 0.90 s 前 10 ms）：.wave 尚未触发
+        clock.advance(by: 0.4899999)
+        for _ in 0..<15 { await Task.yield() }
+        #expect(recorder.count(of: .assistantAction(.wave)) == 0)
+
+        // 再推进 0.0100001 s 越过 0.90 s：.wave 精确触发 1 次
+        clock.advance(by: 0.0100001)
+        let waveFired = await spinUntil { recorder.count(of: .assistantAction(.wave)) == 1 }
+        #expect(waveFired)
+        let waveTime = try #require(recorder.timestamp(ofFirst: .assistantAction(.wave)))
+        #expect(abs((waveTime - s1Start) - 0.90) < 1e-6)
+
+        // 推进剩余 0.30 s 结束句 1，进入句 2（无 marks，比例回退: "好的开心。" 5 字, charOffset 2 -> 2/5 * 1.2 = 0.48 s）
+        clock.advance(by: 0.30)
+        let s2Base = clock.nowSeconds
+        let started2 = await spinUntil {
+            recorder.count(of: .assistantEmotion(.gentle)) == 1
+                && audioIO.enqueuedItems.count == 3
+                && clock.hasWaiter(near: s2Base + 0.48)
+                && clock.hasWaiter(near: s2Base + 1.2)
+        }
+        #expect(started2)
+        let s2Start = try #require(recorder.timestamp(ofFirst: .assistantEmotion(.gentle)))
+
+        clock.advance(by: 0.47)
+        for _ in 0..<15 { await Task.yield() }
+        #expect(recorder.count(of: .assistantAction(.nod)) == 0)
+
+        clock.advance(by: 0.0100001)
+        let nodFired = await spinUntil { recorder.count(of: .assistantAction(.nod)) == 1 }
+        #expect(nodFired)
+        let nodTime = try #require(recorder.timestamp(ofFirst: .assistantAction(.nod)))
+        #expect(abs((nodTime - s2Start) - 0.48) < 1e-6)
+
+        clock.advance(by: 0.75)
+        let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+        #expect(ended)
+        #expect(recorder.count(of: .assistantAction(.spin)) == 1)
+        #expect(recorder.count(of: .assistantAction(.wave)) == 1)
+        #expect(recorder.count(of: .assistantAction(.nod)) == 1)
+        await engine.stop()
+    }
+
+    @Test("T053 首句流式 + Doubao 尾块空样本 marks 动态校准且不阻塞首块播放")
+    func us6StreamingLateEmptySampleMarksCalibration() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(1.5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+
+        // 句 0: "我来转个圈啦！" (7 字), 初估 7 * 0.22 = 1.54 s -> charOffset 2 初估 ~0.44 s
+        // 首块 t=0 立刻入队（0.8 s），t=0.20 s 收到第二个音频块（0.7 s），t=0.25 s 收到空样本尾块把 charOffset 2 校准到 0.90 s
+        let chunk1 = makeAudioChunk24k(duration: 0.8)
+        let chunk2 = makeAudioChunk24k(duration: 0.7)
+        let emptyMetaChunk = AudioChunk(
+            samples: [],
+            sampleRate: 24_000,
+            marks: [
+                AudioTimeMark(text: "我来", offsetSeconds: 0.05, charOffset: 0),
+                AudioTimeMark(text: "转个圈", offsetSeconds: 0.90, charOffset: 2),
+                AudioTimeMark(text: "啦", offsetSeconds: 1.30, charOffset: 5),
+            ]
+        )
+
+        let tts = ScriptedTTSProvider(
+            scripts: [[
+                .init(delay: 0, chunk: chunk1),
+                .init(delay: 0.20, chunk: chunk2),
+                .init(delay: 0.05, chunk: emptyMetaChunk),
+            ]],
+            clock: clock
+        )
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = Task {
+            for await event in engine.events {
+                recorder.append(event)
+            }
+        }
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.textDelta("<user:calm><emo:happy>我来<act:spin>转个圈啦！"))
+        session.emit(.responseDone)
+
+        // 首块立即开播，等齐首块入队、第 2 块 0.20 s 延时 waiter 与 1.5 s 播放 waiter
+        let baseNow = clock.nowSeconds
+        let started = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1
+                && recorder.count(of: .assistantEmotion(.happy)) == 1
+                && audioIO.enqueuedItems.count == 1
+                && clock.hasWaiter(near: baseNow + 0.20)
+                && clock.hasWaiter(near: baseNow + 1.5)
+        }
+        #expect(started)
+        let startTime = try #require(recorder.timestamp(ofFirst: .assistantSpeechStarted))
+
+        // 推进 0.20 s：第二音频块入队，并等待空样本尾块的 0.05 s 延时 waiter 注册
+        clock.advance(by: 0.20)
+        let afterChunk2Now = clock.nowSeconds
+        let secondEnqueued = await spinUntil {
+            audioIO.enqueuedItems.count == 2 && clock.hasWaiter(near: afterChunk2Now + 0.05)
+        }
+        #expect(secondEnqueued)
+
+        // 推进 0.05 s：空样本元数据块到达并把 .spin 重排到 baseNow + 0.90，且不增加 audioIO.enqueuedItems
+        clock.advance(by: 0.05)
+        let rescheduled = await spinUntil {
+            clock.hasWaiter(near: baseNow + 0.90)
+        }
+        #expect(rescheduled)
+        #expect(audioIO.enqueuedItems.count == 2)
+
+        // 推进越过旧初估 0.44 s（到 0.60 s）：已被校准至 0.90 s，此时仍未触发
+        clock.advance(by: 0.35)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+
+        // 推进到 0.89 s：仍未触发
+        clock.advance(by: 0.29)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+
+        // 推进到 0.90 s：精确触发 1 次
+        clock.advance(by: 0.0100001)
+        let spinFired = await spinUntil { recorder.count(of: .assistantAction(.spin)) == 1 }
+        #expect(spinFired)
+        let spinTime = try #require(recorder.timestamp(ofFirst: .assistantAction(.spin)))
+        #expect(abs((spinTime - startTime) - 0.90) < 1e-6)
+
+        // 播完后不重复触发
+        clock.advance(by: 1.0)
+        let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+        #expect(ended)
+        #expect(recorder.count(of: .assistantAction(.spin)) == 1)
+        await engine.stop()
+    }
+
+    @Test("T054 outputLevel 40 Hz 透传、静音 0 闭嘴、越界夹紧/NaN 丢弃、收尾补 0 与非播放屏蔽")
+    func us6OutputLevel40HzPassthroughClampingAndNonPlayingSuppression() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(1.2), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = ScriptedTTSProvider(
+            scripts: [[.init(delay: 0, chunk: makeAudioChunk24k(duration: 1.2))]],
+            clock: clock
+        )
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = Task {
+            for await event in engine.events {
+                recorder.append(event)
+            }
+        }
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+
+        // 非播放态（Idle / Listening / Thinking）注入 outputLevel 必须全部屏蔽
+        audioIO.emitOutputLevel(0.8)
+        session.emit(.speechStarted)
+        audioIO.emitOutputLevel(0.7)
+        session.emit(.speechEnded)
+        audioIO.emitOutputLevel(0.6)
+        for _ in 0..<20 { await Task.yield() }
+        let levelsBeforeStart = recorder.events.compactMap { event -> Float? in
+            if case .assistantAudioLevel(let value) = event { return value }
+            return nil
+        }
+        #expect(levelsBeforeStart.isEmpty)
+
+        // 开播并等齐入队与 1.2 s 播放 waiter
+        session.emit(.textDelta("<user:calm><emo:happy>测试口型同步。"))
+        session.emit(.responseDone)
+        let startBase = clock.nowSeconds
+        let started = await spinUntil {
+            recorder.count(of: .assistantSpeechStarted) == 1
+                && audioIO.enqueuedItems.count == 1
+                && clock.hasWaiter(near: startBase + 1.2)
+        }
+        #expect(started)
+
+        // 1 s 内按 25 ms 步长逐帧注入 40 帧（含静音 0.0、越界 1.8 / -0.3、NaN / inf），逐有效帧确认消费避免 bufferingNewest(8) 溢出
+        var expectedValidCount = 0
+        for idx in 0..<40 {
+            let level: Float
+            let isValid: Bool
+            switch idx {
+            case 10: (level, isValid) = (0.0, true)
+            case 15: (level, isValid) = (1.8, true)
+            case 20: (level, isValid) = (-0.3, true)
+            case 25: (level, isValid) = (.nan, false)
+            case 26: (level, isValid) = (.infinity, false)
+            default: (level, isValid) = (0.55, true)
+            }
+            audioIO.emitOutputLevel(level)
+            if isValid {
+                expectedValidCount += 1
+                let targetCount = expectedValidCount
+                let consumed = await spinUntil {
+                    recorder.events.filter {
+                        if case .assistantAudioLevel = $0 { return true }
+                        return false
+                    }.count >= targetCount
+                }
+                #expect(consumed)
+            }
+            clock.advance(by: 0.025)
+        }
+
+        // 自然播完：末帧为 0.55 > 0，故在 assistantSpeechEnded 之前必须自动补 1 次 .assistantAudioLevel(0)
+        clock.advance(by: 0.5)
+        let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+        #expect(ended)
+
+        // 播完后继续注入非零电平，严禁在 assistantSpeechEnded 之后泄漏
+        audioIO.emitOutputLevel(0.9)
+        for _ in 0..<20 { await Task.yield() }
+
+        let events = recorder.events
+        let startIdx = try #require(events.firstIndex(of: .assistantSpeechStarted))
+        let endIdx = try #require(events.firstIndex(of: .assistantSpeechEnded))
+
+        let levelsInsideSpeech = events[(startIdx + 1)..<endIdx].compactMap { event -> Float? in
+            if case .assistantAudioLevel(let value) = event { return value }
+            return nil
+        }
+        #expect(levelsInsideSpeech.count == 39) // 38 有效帧 + 1 收尾补 0
+        #expect(levelsInsideSpeech.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 })
+        #expect(levelsInsideSpeech.contains(1.0)) // 1.8 夹紧为 1.0
+        #expect(levelsInsideSpeech.contains(0.0)) // 0.0 与 -0.3 夹紧为 0.0
+        #expect(levelsInsideSpeech.last == 0.0)   // 收尾前必见归零
+
+        let levelsAfterEnd = events[(endIdx + 1)...].compactMap { event -> Float? in
+            if case .assistantAudioLevel(let value) = event { return value }
+            return nil
+        }
+        #expect(levelsAfterEnd.isEmpty)
+        await engine.stop()
+    }
+
+    @Test("T053/T054 中途打断与静音：未到点动作永久作废且退场后口型零泄漏")
+    func us6InterruptAndMuteCancelPendingActionsAndPreventLevelLeak() async throws {
+        // 场景 A：interrupt() 打断
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(2.0), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = ScriptedTTSProvider(
+                scripts: [[.init(
+                    delay: 0,
+                    chunk: makeAudioChunk24k(
+                        duration: 2.0,
+                        marks: [
+                            AudioTimeMark(text: "慢慢", offsetSeconds: 0.05, charOffset: 0),
+                            AudioTimeMark(text: "转圈", offsetSeconds: 1.00, charOffset: 2),
+                        ]
+                    )
+                )]],
+                clock: clock
+            )
+            let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = Task {
+                for await event in engine.events { recorder.append(event) }
+            }
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.textDelta("<user:calm><emo:happy>慢慢<act:spin>转圈。"))
+            session.emit(.responseDone)
+
+            let started = await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 }
+            #expect(started)
+            audioIO.emitOutputLevel(0.75)
+            let gotLevel = await spinUntil {
+                recorder.events.contains(.assistantAudioLevel(0.75))
+            }
+            #expect(gotLevel)
+
+            // 在 t=0.20 s（远早于 1.00 s 动作点）主动打断
+            clock.advance(by: 0.20)
+            engine.interrupt()
+            let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+            #expect(ended)
+
+            // 推进时钟跨过原动作点 1.00 s 并继续注入非零口型电平
+            clock.advance(by: 1.50)
+            audioIO.emitOutputLevel(0.9)
+            for _ in 0..<25 { await Task.yield() }
+
+            #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+            let events = recorder.events
+            let endIdx = try #require(events.firstIndex(of: .assistantSpeechEnded))
+            let leakedLevels = events[(endIdx + 1)...].filter {
+                if case .assistantAudioLevel = $0 { return true }
+                return false
+            }
+            #expect(leakedLevels.isEmpty)
+            await engine.stop()
+        }
+
+        // 场景 B：setMuted(true) 中断
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(2.0), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = ScriptedTTSProvider(
+                scripts: [[.init(
+                    delay: 0,
+                    chunk: makeAudioChunk24k(
+                        duration: 2.0,
+                        marks: [
+                            AudioTimeMark(text: "慢慢", offsetSeconds: 0.05, charOffset: 0),
+                            AudioTimeMark(text: "挥手", offsetSeconds: 1.00, charOffset: 2),
+                        ]
+                    )
+                )]],
+                clock: clock
+            )
+            let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = Task {
+                for await event in engine.events { recorder.append(event) }
+            }
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.textDelta("<user:calm><emo:happy>慢慢<act:wave>挥手。"))
+            session.emit(.responseDone)
+
+            let started = await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 }
+            #expect(started)
+            audioIO.emitOutputLevel(0.65)
+            _ = await spinUntil { recorder.events.contains(.assistantAudioLevel(0.65)) }
+
+            engine.setMuted(true)
+            let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+            #expect(ended)
+
+            clock.advance(by: 1.50)
+            audioIO.emitOutputLevel(0.85)
+            for _ in 0..<25 { await Task.yield() }
+
+            #expect(recorder.count(of: .assistantAction(.wave)) == 0)
+            let events = recorder.events
+            let endIdx = try #require(events.firstIndex(of: .assistantSpeechEnded))
+            let leakedLevels = events[(endIdx + 1)...].filter {
+                if case .assistantAudioLevel = $0 { return true }
+                return false
+            }
+            #expect(leakedLevels.isEmpty)
+            await engine.stop()
+        }
+
+        // 场景 C：1a 声学打断（注视中插话）
+        do {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5.0), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = ScriptedTTSProvider(
+                scripts: [[.init(
+                    delay: 0,
+                    chunk: makeAudioChunk24k(
+                        duration: 5.0,
+                        marks: [
+                            AudioTimeMark(text: "慢慢", offsetSeconds: 0.05, charOffset: 0),
+                            AudioTimeMark(text: "转圈", offsetSeconds: 1.20, charOffset: 2),
+                        ]
+                    )
+                )]],
+                clock: clock
+            )
+            let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = Task {
+                for await event in engine.events { recorder.append(event) }
+            }
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            await engine.setUserLookingAtScreenForTesting(true)
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.textDelta("<user:calm><emo:happy>慢慢<act:spin>转圈。"))
+            session.emit(.responseDone)
+
+            let startBase = clock.nowSeconds
+            let started = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1
+                    && audioIO.enqueuedItems.count == 1
+                    && clock.hasWaiter(near: startBase + 1.20)
+            }
+            #expect(started)
+            audioIO.emitOutputLevel(0.80)
+            let gotLevel = await spinUntil { recorder.events.contains(.assistantAudioLevel(0.80)) }
+            #expect(gotLevel)
+
+            // 连续注入 260 ms 高能量人声触发 1a 声学打断（远早于 1.20 s 动作点）
+            for idx in 0..<15 {
+                audioIO.emitInput(makeSineChunk(dbfs: -12, hostTime: UInt64(50_001 + idx)))
+            }
+            let interrupted = await spinUntil {
+                recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
+            }
+            #expect(interrupted)
+
+            clock.advance(by: 2.0)
+            audioIO.emitOutputLevel(0.95)
+            for _ in 0..<25 { await Task.yield() }
+
+            #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+            let events = recorder.events
+            let endIdx = try #require(events.firstIndex(of: .assistantSpeechEnded))
+            let leakedLevels = events[(endIdx + 1)...].filter {
+                if case .assistantAudioLevel = $0 { return true }
+                return false
+            }
+            #expect(leakedLevels.isEmpty)
+            await engine.stop()
+        }
+    }
+
+    private final class StopSuspendingPhraseRecognizer: StopPhraseRecognizer, @unchecked Sendable {
+        private struct State {
+            var status: StopPhraseRecognizerStatus = .idle
+            var stopSuspended = false
+            var stopReleased = false
+            var stopContinuations: [CheckedContinuation<Void, Never>] = []
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State())
+        let matches: AsyncStream<StopPhraseMatch>
+        private let continuation: AsyncStream<StopPhraseMatch>.Continuation
+
+        init() {
+            let pair = AsyncStream<StopPhraseMatch>.makeStream(bufferingPolicy: .bufferingNewest(8))
+            self.matches = pair.0
+            self.continuation = pair.1
+        }
+
+        var status: StopPhraseRecognizerStatus {
+            get async { state.withLock { $0.status } }
+        }
+
+        var lastTranscript: String? {
+            get async { nil }
+        }
+
+        var isStopSuspended: Bool {
+            state.withLock { $0.stopSuspended }
+        }
+
+        func prepare() async {}
+
+        func startListening(stopPhrases: [String]) async {
+            state.withLock { $0.status = .listening }
+        }
+
+        func append(_ chunk: AudioChunk) async {}
+
+        func stopListening() async {
+            await withCheckedContinuation { continuation in
+                let resumeImmediately = state.withLock { s -> Bool in
+                    if s.stopReleased { return true }
+                    s.stopSuspended = true
+                    s.stopContinuations.append(continuation)
+                    return false
+                }
+                if resumeImmediately {
+                    continuation.resume()
+                }
+            }
+            state.withLock { $0.status = .idle }
+        }
+
+        func releaseStop() {
+            let continuations = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+                s.stopReleased = true
+                s.stopSuspended = false
+                let pending = s.stopContinuations
+                s.stopContinuations.removeAll()
+                return pending
+            }
+            for continuation in continuations {
+                continuation.resume()
+            }
+        }
+
+        deinit {
+            releaseStop()
+            continuation.finish()
+        }
+    }
+
+    @Test("T053/T054 回归（阻断 #2）：setMuted(true) 与 setGazeDecision(.paused) 在 stopStopPhraseWindow 挂起期间同步作废动作与归零电平")
+    func us6MuteAndPauseCancelPendingActionAndZeroLevelDuringSuspendedStopPhraseWindow() async throws {
+        enum Trigger { case mute, pause }
+
+        for trigger in [Trigger.mute, Trigger.pause] {
+            let clock = EngineManualClock()
+            let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5.0), clock: clock)
+            let session = ControlledRealtimeSession()
+            let factory = SessionFactoryBox(sessions: [session])
+            let tts = ScriptedTTSProvider(
+                scripts: [[.init(
+                    delay: 0,
+                    chunk: makeAudioChunk24k(
+                        duration: 5.0,
+                        marks: [
+                            AudioTimeMark(text: "慢慢", offsetSeconds: 0.05, charOffset: 0),
+                            AudioTimeMark(text: "转圈", offsetSeconds: 1.80, charOffset: 2),
+                        ]
+                    )
+                )]],
+                clock: clock
+            )
+            let stopRecognizer = StopSuspendingPhraseRecognizer()
+            let engine = makeEngine(
+                audioIO: audioIO,
+                sessionFactory: factory,
+                tts: tts,
+                clock: clock,
+                stopPhraseRecognizer: stopRecognizer
+            )
+            let recorder = EventRecorder(clock: clock)
+            let eventTask = Task {
+                for await event in engine.events { recorder.append(event) }
+            }
+            defer { eventTask.cancel() }
+
+            try await startStandardEngine(engine: engine)
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.textDelta("<user:calm><emo:happy>慢慢<act:spin>转圈。"))
+            session.emit(.responseDone)
+
+            let startBase = clock.nowSeconds
+            let started = await spinUntil {
+                recorder.count(of: .assistantSpeechStarted) == 1
+                    && audioIO.enqueuedItems.count == 1
+                    && clock.hasWaiter(near: startBase + 1.80)
+            }
+            #expect(started)
+
+            // 启动 1b 监听窗口，确保后续 setMuted(true) / setGazeDecision(.paused) 真实进入 stopStopPhraseWindow() 的异步挂起点
+            await engine.setUserLookingAtScreenForTesting(false)
+            for _ in 0..<20 { await Task.yield() }
+            clock.advance(by: 1.20)
+            let notLooking = await spinUntilAsync {
+                await engine.currentDiagnostics().isUserEffectivelyLooking == false
+            }
+            #expect(notLooking)
+            audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 60_001))
+            let listening1b = await spinUntilAsync { await stopRecognizer.status == .listening }
+            #expect(listening1b)
+
+            audioIO.emitOutputLevel(0.70)
+            let gotLevel = await spinUntil { recorder.events.contains(.assistantAudioLevel(0.70)) }
+            #expect(gotLevel)
+
+            // 触发静音/暂停（当前 elapsed = 1.20 s，早于 1.80 s 动作点），在 stopStopPhraseWindow -> stopListening 处挂起
+            switch trigger {
+            case .mute:
+                engine.setMuted(true)
+            case .pause:
+                engine.setGazeDecision(.paused)
+            }
+
+            let suspended = await spinUntil { stopRecognizer.isStopSuspended }
+            #expect(suspended)
+
+            // 挂起窗口内：必须已经同步归零（.assistantAudioLevel(0)），且推进时钟越过 1.80 s 动作点与注入非零电平均零泄漏
+            let zeroEmittedWhileSuspended = await spinUntil {
+                recorder.events.contains(.assistantAudioLevel(0))
+            }
+            #expect(zeroEmittedWhileSuspended)
+            #expect(stopRecognizer.isStopSuspended)
+            audioIO.emitOutputLevel(0.85)
+            clock.advance(by: 1.00)
+            for _ in 0..<25 { await Task.yield() }
+            #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+
+            // 释放 stopListening 完成退场
+            stopRecognizer.releaseStop()
+            let ended = await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 }
+            #expect(ended)
+
+            #expect(recorder.count(of: .assistantAction(.spin)) == 0)
+            let events = recorder.events
+            let endIdx = try #require(events.firstIndex(of: .assistantSpeechEnded))
+            let levelsBeforeEnd = events[..<endIdx].compactMap { event -> Float? in
+                if case .assistantAudioLevel(let value) = event { return value }
+                return nil
+            }
+            #expect(levelsBeforeEnd.last == 0.0)
+            let leakedAfterEnd = events[(endIdx + 1)...].filter {
+                if case .assistantAudioLevel = $0 { return true }
+                return false
+            }
+            #expect(leakedAfterEnd.isEmpty)
+            await engine.stop()
+        }
+    }
+
+    @Test("setOutputLevelHoldDuration 实时透传至 FakeAudioIO 并反映在 ConversationDiagnosticsSnapshot")
+    func setOutputLevelHoldDurationForwardsToAudioIOAndDiagnostics() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(clock: clock)
+        let config = RealtimeTextConversationEngineConfig(
+            driverID: "controlled-realtime",
+            voiceGateKind: .energy,
+            voiceGateParams: VoiceGateParams(),
+            outputLevelHoldDuration: 0.425
+        )
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            config: config
+        )
+
+        #expect(ConversationDiagnosticsSnapshot.initial.outputLevelHoldDuration == OutputLevelSmoother.defaultHoldDuration)
+
+        // 启动时自动把 config.outputLevelHoldDuration 同步至 AudioIO
+        try await startStandardEngine(engine: engine)
+        #expect(audioIO.outputLevelHoldDuration == 0.425)
+        #expect(await engine.currentDiagnostics().outputLevelHoldDuration == 0.425)
+
+        // 运行时调节实时透传至 AudioIO 并刷新诊断快照
+        await engine.setOutputLevelHoldDuration(0.600)
+        #expect(audioIO.outputLevelHoldDuration == 0.600)
+        #expect(await engine.currentDiagnostics().outputLevelHoldDuration == 0.600)
+
+        // 越界与非有限值夹紧/回退
+        await engine.setOutputLevelHoldDuration(-0.2)
+        #expect(audioIO.outputLevelHoldDuration == 0.0)
+        #expect(await engine.currentDiagnostics().outputLevelHoldDuration == 0.0)
+
+        await engine.setOutputLevelHoldDuration(1.5)
+        #expect(audioIO.outputLevelHoldDuration == 1.0)
+        #expect(await engine.currentDiagnostics().outputLevelHoldDuration == 1.0)
+
+        await engine.setOutputLevelHoldDuration(.nan)
+        #expect(audioIO.outputLevelHoldDuration == OutputLevelSmoother.defaultHoldDuration)
+        #expect(await engine.currentDiagnostics().outputLevelHoldDuration == OutputLevelSmoother.defaultHoldDuration)
+
+        await engine.stop()
     }
 }

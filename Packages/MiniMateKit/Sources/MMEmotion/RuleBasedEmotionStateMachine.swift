@@ -378,14 +378,13 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         case .assistantAudioLevel(let rawLevel):
             guard rawLevel.isFinite else { return }
             let clamped = min(max(rawLevel, 0), 1)
-            if clamped > 0 {
+            switch currentState.kind {
+            case .speaking:
                 activeAudioLevel = clamped
-            } else {
-                if case .speaking = currentState.kind {
-                    activeAudioLevel = 0
-                } else {
-                    activeAudioLevel = nil
-                }
+            case .reacting(let reaction) where reaction.isCue:
+                activeAudioLevel = clamped > 0 ? clamped : nil
+            default:
+                activeAudioLevel = nil
             }
 
         case .assistantCue(let cue):
@@ -738,6 +737,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
            let basePreset = presets[currentState.baseEmotion] {
             let baseStrength: Float = 0.3 + 0.15 * boostFactor
             for (name, value) in basePreset.weights {
+                guard name != "jawOpen" else { continue }
                 weights[name] = value * baseStrength
             }
         } else if let boost = cooldownBoost,
@@ -745,6 +745,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                   let boostPreset = presets[boost.emotion] {
             let strength: Float = 0.25 * boostFactor
             for (name, value) in boostPreset.weights {
+                guard name != "jawOpen" else { continue }
                 weights[name] = max(weights[name] ?? 0, value * strength)
             }
         }
@@ -859,8 +860,14 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             }
         }
 
-        // Step 4：口型层（assistantAudioLevel 严格覆盖 jawOpen / mouthFunnel 并移除 mouthClose）
-        if let level = activeAudioLevel {
+        // Step 4：口型层（仅 Speaking / assistantCue 生效；严格覆盖 jawOpen / mouthFunnel 并移除 mouthClose）
+        let allowsLipSync: Bool
+        if case .speaking = currentState.kind {
+            allowsLipSync = true
+        } else {
+            allowsLipSync = isCueActive
+        }
+        if allowsLipSync, let level = activeAudioLevel {
             weights["jawOpen"] = level * Self.lipSyncJawOpenScale
             weights["mouthFunnel"] = level * Self.lipSyncMouthFunnelScale
             weights.removeValue(forKey: "mouthClose")

@@ -232,6 +232,34 @@ def render_route(route: str, quick: bool, use_usdrecord: bool) -> None:
         if act_imgs:
             gc.write_rgb_png(out_dir / "actions_contact_sheet.png", gc.compose_grid(act_imgs, cols=3))
 
+        # 5b. Route 1 mouth open/close continuous transition closeup grid (4 emotions × 6 audio levels)
+        if route == "route1":
+            mt_rows = (
+                ("neutral", {}),
+                ("gentle", {"mouthSmileLeft": 0.5, "mouthSmileRight": 0.5}),
+                ("happy", {"mouthSmileLeft": 0.8, "mouthSmileRight": 0.8, "cheekSquintLeft": 0.4, "cheekSquintRight": 0.4}),
+                ("sad", {"mouthFrownLeft": 0.6, "mouthFrownRight": 0.6}),
+            )
+            mt_levels = (0.00, 0.04, 0.08, 0.12, 0.25, 0.60)
+            mt_imgs = []
+            prev_samples = scene.cycles.samples
+            try:
+                scene.cycles.samples = 12
+                for emo_tag, base_w in mt_rows:
+                    for lvl in mt_levels:
+                        _reset_face_and_pose(armature, face)
+                        if face is not None:
+                            w = dict(base_w)
+                            w["jawOpen"] = lvl * 0.80
+                            w["mouthFunnel"] = lvl * 0.35
+                            _apply_weights(face, w)
+                        p = out_dir / "mouth_transition" / f"{emo_tag}_{int(round(lvl * 100)):03d}.png"
+                        _render_ortho(cam, (0.0, -0.06, 0.725), (0.0, -2.5, 0.0), 0.22, 256, 256, p)
+                        mt_imgs.append(gc.read_image_rgb_u8(p))
+            finally:
+                scene.cycles.samples = prev_samples
+            gc.write_rgb_png(out_dir / "mouth_transition_grid.png", gc.compose_grid(mt_imgs, cols=6))
+
     # 6. USDZ PBR round-trip preview
     _render_usd_preview(route, out_dir, samples=samples, use_usdrecord=use_usdrecord)
     print(f"RENDER_ROUTE_OK route={route} quick={quick}")
@@ -285,6 +313,11 @@ def generate_review_html(quick: bool) -> Path:
   </div>
 </div>"""
         )
+
+    mouth_transition_figure = ""
+    if not quick:
+        mouth_transition_figure = """
+<figure style="margin-top:14px"><img src="route1/mouth_transition_grid.png" alt="r1 mouth transition"><figcaption>方案 1：口型开合连续过渡特写（行：neutral / gentle / happy / sad；列：level 0.00 / 0.04 / 0.08 / 0.12 / 0.25 / 0.60）</figcaption></figure>"""
 
     smoke_section = ""
     if not quick:
@@ -419,7 +452,7 @@ def generate_review_html(quick: bool) -> Path:
 <figure style="margin-bottom:14px"><img src="../../../reference/expression-sheet.jpg" alt="ref expr"><figcaption>原画表情参考 expression-sheet.jpg</figcaption></figure>
 <div class="pairs-2col">
 {''.join(emo_rows)}
-</div>
+</div>{mouth_transition_figure}
 </section>
 {smoke_section}
 {actions_section}
