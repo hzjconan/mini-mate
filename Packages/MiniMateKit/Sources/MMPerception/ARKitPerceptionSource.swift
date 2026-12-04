@@ -39,6 +39,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         var lastVisionDispatchedAt: TimeInterval?
         var pendingGesture: GestureEvent?
         var lastDetectedHandCount: Int = 0
+        var lastVisionFaceBox: NormalizedFaceBox? = nil
+        var lastVisionFaceBoxAt: TimeInterval? = nil
+        var isFaceCurrentlyTracked: Bool = false
         var sessionInterruptionCount: Int = 0
         var thermalSessionInterruptionCount: Int = 0
     }
@@ -138,6 +141,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                 s.gestureResetGeneration &+= 1
                 s.gestureClassifier.reset()
                 s.lastDetectedHandCount = 0
+                s.lastVisionFaceBox = nil
+                s.lastVisionFaceBoxAt = nil
+                s.isFaceCurrentlyTracked = false
                 s.pendingGesture = nil
                 for id in s.continuations.keys {
                     s.continuations[id]?.recoveredGesture = nil
@@ -187,6 +193,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                     s.gestureResetGeneration &+= 1
                     s.gestureClassifier.reset()
                     s.lastDetectedHandCount = 0
+                    s.lastVisionFaceBox = nil
+                    s.lastVisionFaceBoxAt = nil
+                    s.isFaceCurrentlyTracked = false
                     s.pendingGesture = nil
                     for id in s.continuations.keys {
                         s.continuations[id]?.recoveredGesture = nil
@@ -217,6 +226,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastVisionDispatchedAt = nil
             s.pendingGesture = nil
             s.lastDetectedHandCount = 0
+            s.lastVisionFaceBox = nil
+            s.lastVisionFaceBoxAt = nil
+            s.isFaceCurrentlyTracked = false
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
             for id in s.continuations.keys {
@@ -254,6 +266,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastVisionDispatchedAt = nil
             s.pendingGesture = nil
             s.lastDetectedHandCount = 0
+            s.lastVisionFaceBox = nil
+            s.lastVisionFaceBoxAt = nil
+            s.isFaceCurrentlyTracked = false
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
             let active = s.continuations.values.map(\.continuation)
@@ -332,6 +347,11 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             }
             s.lastTimestamp = timestamp
             let currentGens = (run: s.runGeneration, gestureReset: s.gestureResetGeneration)
+            s.isFaceCurrentlyTracked = (extractedFace != nil)
+            if !s.isFaceCurrentlyTracked {
+                s.lastVisionFaceBox = nil
+                s.lastVisionFaceBoxAt = nil
+            }
 
             // 1. 统一消费待发射手势（无论人脸是否追踪，避免比心遮脸漏触发）
             let gestureToEmit = s.pendingGesture
@@ -412,22 +432,25 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                     }
                 }
 
-                let handFrames: [HandPoseFrame]? = autoreleasepool {
-                    let request = VNDetectHumanHandPoseRequest()
-                    request.maximumHandCount = 2
+                let visionResult: (hands: [HandPoseFrame], faceBox: NormalizedFaceBox?)? = autoreleasepool {
+                    let handRequest = VNDetectHumanHandPoseRequest()
+                    handRequest.maximumHandCount = 2
+                    let faceRequest = VNDetectFaceRectanglesRequest()
                     let handler = VNImageRequestHandler(
                         cvPixelBuffer: boxedPixelBuffer.value,
                         orientation: orientation,
                         options: [:]
                     )
                     do {
-                        try handler.perform([request])
+                        try handler.perform([handRequest, faceRequest])
                     } catch {
                         return nil
                     }
-                    return Self.extractHandFrames(from: request.results ?? [])
+                    let hands = Self.extractHandFrames(from: handRequest.results ?? [])
+                    let faceBox = Self.extractPrimaryFaceBox(from: faceRequest.results ?? [])
+                    return (hands, faceBox)
                 }
-                guard let handFrames else { return }
+                guard let visionResult else { return }
 
                 self.state.withLock { s in
                     guard s.isRunning,
@@ -438,8 +461,29 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                     else {
                         return
                     }
-                    s.lastDetectedHandCount = handFrames.count
-                    if let event = s.gestureClassifier.update(hands: handFrames, at: dispatch.timestamp) {
+                    s.lastDetectedHandCount = visionResult.hands.count
+                    let resolvedFaceBox: NormalizedFaceBox?
+                    if !s.isFaceCurrentlyTracked {
+                        s.lastVisionFaceBox = nil
+                        s.lastVisionFaceBoxAt = nil
+                        resolvedFaceBox = nil
+                    } else if let detected = visionResult.faceBox, detected.isValid {
+                        s.lastVisionFaceBox = detected
+                        s.lastVisionFaceBoxAt = dispatch.timestamp
+                        resolvedFaceBox = detected
+                    } else if let cached = s.lastVisionFaceBox,
+                              let cachedAt = s.lastVisionFaceBoxAt,
+                              dispatch.timestamp - cachedAt <= 1.5
+                    {
+                        resolvedFaceBox = cached
+                    } else {
+                        resolvedFaceBox = nil
+                    }
+                    if let event = s.gestureClassifier.update(
+                        hands: visionResult.hands,
+                        faceBox: resolvedFaceBox,
+                        at: dispatch.timestamp
+                    ) {
                         s.pendingGesture = event
                     }
                 }
@@ -510,6 +554,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastVisionDispatchedAt = nil
             s.pendingGesture = nil
             s.lastDetectedHandCount = 0
+            s.lastVisionFaceBox = nil
+            s.lastVisionFaceBoxAt = nil
+            s.isFaceCurrentlyTracked = false
             for id in s.continuations.keys {
                 s.continuations[id]?.recoveredGesture = nil
             }
@@ -531,6 +578,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastVisionDispatchedAt = nil
             s.pendingGesture = nil
             s.lastDetectedHandCount = 0
+            s.lastVisionFaceBox = nil
+            s.lastVisionFaceBoxAt = nil
+            s.isFaceCurrentlyTracked = false
             for id in s.continuations.keys {
                 s.continuations[id]?.recoveredGesture = nil
             }
@@ -583,6 +633,27 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             frames.append(HandPoseFrame(joints: joints))
         }
         return frames
+    }
+
+    private static func extractPrimaryFaceBox(from observations: [VNFaceObservation]) -> NormalizedFaceBox? {
+        guard let best = observations.max(by: { lhs, rhs in
+            let lhsArea = lhs.boundingBox.width * lhs.boundingBox.height
+            let rhsArea = rhs.boundingBox.width * rhs.boundingBox.height
+            if abs(lhsArea - rhsArea) > 1e-6 {
+                return lhsArea < rhsArea
+            }
+            return lhs.confidence < rhs.confidence
+        }) else {
+            return nil
+        }
+        let bb = best.boundingBox
+        let box = NormalizedFaceBox(
+            minX: Float(bb.minX),
+            minY: Float(bb.minY),
+            width: Float(bb.width),
+            height: Float(bb.height)
+        )
+        return box.isValid ? box : nil
     }
 
     private static func makeConfiguration() -> ARFaceTrackingConfiguration {

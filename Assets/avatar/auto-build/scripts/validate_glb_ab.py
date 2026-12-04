@@ -288,6 +288,49 @@ def validate_route(
                 hem_max_arm_w = max(hem_max_arm_w, arm_w)
     rec("卫衣下摆零手臂权重泄漏 (<=0.05)", body is not None and hem_max_arm_w <= 0.05, f"max_hem_arm_w={hem_max_arm_w:.4f}")
 
+    # Cat-ear bones and headband ellipsoid zero-leak check
+    ear_bones_ok = False
+    l_ear_verts = 0
+    r_ear_verts = 0
+    headband_max_ear_w = 0.0
+    if arm is not None and body is not None:
+        l_bone = arm.data.bones.get("J_Opt_L_CatEar")
+        r_bone = arm.data.bones.get("J_Opt_R_CatEar")
+        ear_bones_ok = (
+            l_bone is not None
+            and r_bone is not None
+            and l_bone.parent is not None
+            and l_bone.parent.name == "J_Bip_C_Head"
+            and r_bone.parent is not None
+            and r_bone.parent.name == "J_Bip_C_Head"
+        )
+        g_map = {g.index: g.name for g in body.vertex_groups}
+        for v in body.data.vertices:
+            lw = 0.0
+            rw = 0.0
+            for g in v.groups:
+                gname = g_map.get(g.group, "")
+                if gname == "J_Opt_L_CatEar":
+                    lw = max(lw, g.weight)
+                elif gname == "J_Opt_R_CatEar":
+                    rw = max(rw, g.weight)
+            if lw > 1e-6:
+                l_ear_verts += 1
+            if rw > 1e-6:
+                r_ear_verts += 1
+            ellip = math.sqrt(
+                ((v.co.x - 0.0) / 0.198) ** 2
+                + ((v.co.y - 0.005) / 0.195) ** 2
+                + ((v.co.z - 0.815) / 0.205) ** 2
+            )
+            if ellip <= 0.99:
+                headband_max_ear_w = max(headband_max_ear_w, lw, rw)
+    rec(
+        "猫耳骨骼与发箍零泄漏",
+        ear_bones_ok and l_ear_verts >= 100 and r_ear_verts >= 100 and headband_max_ear_w == 0.0,
+        f"bones_ok={ear_bones_ok}, L_verts={l_ear_verts}, R_verts={r_ear_verts}, headband_max_w={headband_max_ear_w:.4f}",
+    )
+
     # Route-specific blend checks
     if route == "route1" and has_face:
         rec("方案 1 总面数预算 [48000, 50000)", 48000 <= total_tris < 50000, f"total_tris={total_tris}")
@@ -543,6 +586,20 @@ def validate_route(
                     if dot <= 0.99:
                         axis_ok = False
     rec("Head/Neck 骨骼轴向与 Phase 1 对齐 (>0.99)", axis_ok and len(axis_dots) == 2, f"min_axis_dot={axis_dots}")
+
+    # USDZ cat-ear joint hierarchy check
+    usd_has_l_ear = False
+    usd_has_r_ear = False
+    if skels:
+        skel = UsdSkel.Skeleton(skels[0])
+        joints = [str(j) for j in (skel.GetJointsAttr().Get() or [])]
+        usd_has_l_ear = any(j.endswith("/J_Bip_C_Head/J_Opt_L_CatEar") for j in joints)
+        usd_has_r_ear = any(j.endswith("/J_Bip_C_Head/J_Opt_R_CatEar") for j in joints)
+    rec(
+        "USDZ 猫耳骨骼层次完整",
+        usd_has_l_ear and usd_has_r_ear,
+        f"L={usd_has_l_ear}, R={usd_has_r_ear}",
+    )
 
     passed = all(ok for _, ok, _ in checks)
     return {"route": route, "passed": passed, "checks": checks, "metrics": metrics}

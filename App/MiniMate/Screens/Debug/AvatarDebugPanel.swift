@@ -248,8 +248,8 @@ struct AvatarDebugPanel: View {
                 LabeledContent("检测到手数", value: "\(scene.detectedHandCount)")
                 LabeledContent("最近手势", value: formatGestureEvent(scene.lastGestureEvent))
                 LabeledContent(
-                    "累计触发 (挥手/比心/点赞)",
-                    value: "\(scene.gestureEventCounts[.wave, default: 0]) / \(scene.gestureEventCounts[.heart, default: 0]) / \(scene.gestureEventCounts[.thumbsUp, default: 0])"
+                    "累计触发 (挥手/比心/点赞/嘘)",
+                    value: "\(scene.gestureEventCounts[.wave, default: 0]) / \(scene.gestureEventCounts[.heart, default: 0]) / \(scene.gestureEventCounts[.thumbsUp, default: 0]) / \(scene.gestureEventCounts[.shush, default: 0])"
                 )
                 LabeledContent("热状态 / 采样率", value: formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz))
                 LabeledContent("最近手部诊断", value: formatGestureDiagnostics(scene.lastGestureDiagnostics))
@@ -696,6 +696,12 @@ struct AvatarDebugPanel: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(scene.isPreviewingPout ? .accentColor : .secondary)
+
+                    Button(scene.isPreviewingMutePosture ? "退出静音预览" : "预览静音姿态") {
+                        scene.setPreviewingMutePosture(!scene.isPreviewingMutePosture)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(scene.isPreviewingMutePosture ? .purple : .secondary)
 
                     Button("模拟打断嘟嘴") {
                         scene.triggerDebugPout()

@@ -3,6 +3,7 @@ import Testing
 import simd
 import MMCore
 import MMEmotion
+import MMAvatar
 import MMPerception
 
 private final class ManualClock: MMCore.Clock, @unchecked Sendable {
@@ -562,7 +563,7 @@ struct ConversationTransitionTests {
         #expect(tracker.observeAppliedState(.thinking, at: 50.01) == nil)
     }
 
-    @Test("M2 扩展事件：connectionStateChanged 与 gateStateChanged 在当前阶段不改变状态")
+    @Test("M2 扩展事件：connectionStateChanged 不改变状态，gateStateChanged(.open/.closed) 不改变状态")
     func connectionAndGateStateEventsDoNotMutateState() async {
         let clock = ManualClock(seconds: 200.0)
         let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
@@ -573,7 +574,7 @@ struct ConversationTransitionTests {
 
         clock.advance(by: 0.1)
         await sm.handle(ConversationEvent.connectionStateChanged(.reconnecting(attempt: 1)))
-        await sm.handle(ConversationEvent.gateStateChanged(.muted))
+        await sm.handle(ConversationEvent.gateStateChanged(.closed(threshold: .normal)))
 
         let afterAttending = await sm.state
         #expect(afterAttending.kind == beforeAttending.kind)
@@ -788,5 +789,135 @@ struct ConversationTransitionTests {
         await sm2.handle(ConversationEvent.assistantSpeechInterrupted(.stopPhrase))
         #expect(await sm2.state.kind == .idle)
         #expect(await sm2.isPouting == false)
+    }
+
+    // MARK: - 003 US5（T051）静音持续姿态「嘟嘴 + 猫耳耷拉」与 paused → Idle
+
+    @Test("T051：.gateStateChanged(.muted) 持续嘟嘴+猫耳耷拉、眨眼呼吸注视共存、暂抑感知反应与张望、退出平滑恢复")
+    func mutedPostureSustainsPoutAndEarDroopAndSuppressesReactions() async {
+        let clock = ManualClock(seconds: 900.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 900.0)
+
+        // 先进入 Speaking(.happy) 验证 .muted 会退回 Attending 并发 .stop 中断动作
+        clock.set(901.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(901.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        await sm.handle(ConversationEvent.assistantEmotion(.happy))
+        _ = await sm.pose(at: 901.3)
+
+        clock.set(902.0)
+        await sm.handle(ConversationEvent.gateStateChanged(.muted))
+        #expect(await sm.isMuted == true)
+        #expect(await sm.state.kind == .attending)
+
+        let immediate = await sm.pose(at: 902.0)
+        #expect(immediate.action == .stop)
+        #expect(immediate.earDroop == 0)
+
+        // 0.25 s 完整淡入：mouthPucker >= 0.80, earDroop == 1.0
+        let atBlendIn = await sm.pose(at: 902.25)
+        #expect((atBlendIn.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+        #expect(abs(atBlendIn.earDroop - 1.0) < 1e-4)
+
+        // 10 s 后仍持续保持（不会像 US4 临时嘟嘴那样 2 s 结束），且注视头部朝向与眨眼/呼吸正常运转
+        await sm.handle(PerceptionFeatures(
+            timestamp: 912.0,
+            isFaceTracked: true,
+            signals: FaceSignals(smile: 0.9, activeExpression: .smiling),
+            facePosition: SIMD3<Float>(0.18, 0.05, 0.60),
+            isLookingAtScreen: true,
+            gesture: GestureEvent(kind: .wave, confidence: 0.95, timestamp: 912.0)
+        ))
+        // 2A：静音期暂抑笑/挥手触发 .reacting
+        #expect(await sm.state.kind == .attending)
+        let atTenSeconds = await sm.pose(at: 912.0)
+        #expect((atTenSeconds.expressionWeights["mouthPucker"] ?? 0) >= 0.80)
+        #expect(abs(atTenSeconds.earDroop - 1.0) < 1e-4)
+        #expect(abs(atTenSeconds.headRotation.y) > 0.05) // 视线跟随有效
+        #expect(atTenSeconds.action == nil)
+
+        // 静音期无人脸退回 Idle 且长待机不触发 lookAround
+        await sm.handle(PerceptionFeatures(timestamp: 913.0, isFaceTracked: false))
+        _ = await sm.pose(at: 916.5)
+        #expect(await sm.state.kind == .idle)
+        for step in 1...20 {
+            let p = await sm.pose(at: 916.5 + Double(step) * 1.0)
+            #expect(p.action == nil)
+            #expect(abs(p.earDroop - 1.0) < 1e-4)
+        }
+
+        // 退出静音（.closed）：0.30 s 内平滑恢复 earDroop == 0.0 与嘴型归零
+        clock.set(940.0)
+        await sm.handle(ConversationEvent.gateStateChanged(.closed(threshold: .normal)))
+        #expect(await sm.isMuted == false)
+        let midExit = await sm.pose(at: 940.15)
+        #expect(midExit.earDroop > 0.3 && midExit.earDroop < 0.7)
+        let doneExit = await sm.pose(at: 940.30)
+        #expect(abs(doneExit.earDroop) < 1e-4)
+        #expect((doneExit.expressionWeights["mouthPucker"] ?? 0) == 0)
+    }
+
+    @Test("T051：.gateStateChanged(.paused) 退回 Idle，.shush 手势不触发 .reacting")
+    func pausedTransitionsToIdleAndShushGestureIgnoredByEmotionMachine() async {
+        let clock = ManualClock(seconds: 1000.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 1000.0)
+        #expect(await sm.state.kind == .attending)
+
+        // .shush 手势在状态机中直接忽略，不进 .reacting
+        await sm.handle(PerceptionFeatures(
+            timestamp: 1001.0,
+            isFaceTracked: true,
+            facePosition: SIMD3<Float>(0, 0, 0.5),
+            isLookingAtScreen: true,
+            gesture: GestureEvent(kind: .shush, confidence: 0.92, timestamp: 1001.0)
+        ))
+        #expect(await sm.state.kind == .attending)
+        let poseAfterShush = await sm.pose(at: 1001.05)
+        #expect(poseAfterShush.action == nil)
+
+        // .gateStateChanged(.paused) → 退回 .idle 且清静音姿态
+        clock.set(1002.0)
+        await sm.handle(ConversationEvent.gateStateChanged(.paused))
+        #expect(await sm.state.kind == .idle)
+        #expect(await sm.isMuted == false)
+        let poseAfterPaused = await sm.pose(at: 1002.05)
+        #expect(poseAfterPaused.earDroop == 0)
+
+        // 非阻断 #2：在 .idle/.attending 进入 .muted 也统一发 .stop 中断可能正在播放的 notice/lookAround
+        clock.set(1003.0)
+        await sm.handle(ConversationEvent.gateStateChanged(.muted))
+        let poseAfterIdleMute = await sm.pose(at: 1003.05)
+        #expect(poseAfterIdleMute.action == .stop)
+        #expect(await sm.isMuted == true)
+    }
+
+    @Test("MMAvatar：catEarDeltaRotation 精确匹配 Blender 5.3 + USDZ Head-frame 四元数实测基线")
+    func catEarDeltaRotationMatchesBlenderUSDZBaseline() {
+        #expect(RealityKitAvatarRenderer.isLeftCatEarJointName("J_Opt_L_CatEar") == true)
+        #expect(RealityKitAvatarRenderer.isRightCatEarJointName("J_Opt_R_CatEar") == true)
+        #expect(RealityKitAvatarRenderer.isLeftCatEarJointName("J_Bip_C_Head") == false)
+
+        let zero = RealityKitAvatarRenderer.catEarDeltaRotation(isLeft: true, droop: 0)
+        #expect(abs(zero.real - 1.0) < 1e-6)
+        #expect(simd_length(zero.imag) < 1e-6)
+
+        let leftFull = RealityKitAvatarRenderer.catEarDeltaRotation(isLeft: true, droop: 1.0)
+        #expect(abs(leftFull.real - 0.93327) < 1e-4)
+        #expect(abs(leftFull.imag.x - 0.07013) < 1e-4)
+        #expect(abs(leftFull.imag.y - (-0.02640)) < 1e-4)
+        #expect(abs(leftFull.imag.z - (-0.35128)) < 1e-4)
+
+        let rightFull = RealityKitAvatarRenderer.catEarDeltaRotation(isLeft: false, droop: 1.0)
+        #expect(abs(rightFull.real - 0.93327) < 1e-4)
+        #expect(abs(rightFull.imag.x - 0.07013) < 1e-4)
+        #expect(abs(rightFull.imag.y - 0.02640) < 1e-4)
+        #expect(abs(rightFull.imag.z - 0.35128) < 1e-4)
+
+        // NaN 与越界夹紧安全
+        let nanQ = RealityKitAvatarRenderer.catEarDeltaRotation(isLeft: true, droop: .nan)
+        #expect(abs(nanQ.real - 1.0) < 1e-6)
     }
 }

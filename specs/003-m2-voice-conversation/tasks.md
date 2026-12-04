@@ -135,15 +135,15 @@ description: "M2 语音对话的任务列表"
 
 ### Tests（先写）
 
-- [ ] T047 [P] [US5] `Kit/Tests/MMAudioTests/GazeGatePolicyTests.swift`：四条规则与时间边界
-- [ ] T048 [P] [US5] `RealtimeTextEngineTests` 增加：`paused` / `muted` 不建立会话（PV-2）；恢复后重建会话
+- [x] T047 [P] [US5] `Kit/Tests/MMAudioTests/GazeGatePolicyTests.swift`：四条规则与时间边界
+- [x] T048 [P] [US5] `RealtimeTextEngineTests` 增加：`paused` / `muted` 不建立会话（PV-2）；恢复后重建会话（含注视期静音指令拦截与“小瓜”连说唤醒并发建连补发）
 
 ### Implementation
 
-- [ ] T049 [US5] `Kit/Sources/MMAudio/GazeGatePolicy.swift`
-- [ ] T050 [US5] App：感知结果 → `GazeGatePolicy` → `engine.setGazeDecision`；静音按钮 → `engine.setMuted`
-- [ ] T051 [US5] 状态机：`gateStateChanged(.muted)` → 静音姿态（`shyCover` 或专用"捂耳朵"预设）；`paused` → Idle
-- [ ] T052 [US5] 真机执行 quickstart 第五节第 2–5 步，记录 SC-007、V9
+- [x] T049 [US5] `Kit/Sources/MMAudio/GazeGatePolicy.swift`
+- [x] T050 [US5] App：感知结果 → `GazeGatePolicy` → `engine.setGazeDecision`；“嘘”手势（`.shush`）与注视期语音静音指令 → `engine.setMuted(true)`；仅注视 + 说“小瓜”解除静音（主界面不放常驻静音按钮）
+- [x] T051 [US5] 状态机：`gateStateChanged(.muted)` → 静音姿态（「嘟嘴 + 猫耳耷拉」，30 骨 Route 1 USDZ，同步修复 `shyCover`）；`paused` → Idle
+- [x] T052 [US5] 真机执行 quickstart 第五节第 2–5 步及 US5 12 项验收用例（全部 12/12 通过），记录 SC-007、V9
 
 ---
 

@@ -759,4 +759,177 @@ struct HandGestureClassifierTests {
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: .infinity, thermalState: .nominal) == 0)
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: -5, thermalState: .nominal) == 0)
     }
+
+    // MARK: - 嘘手势（shush）
+
+    private func makeDefaultFaceBox() -> NormalizedFaceBox {
+        // 嘴部中心约 (0.50, 0.35 + 0.28 * 0.45 = 0.476)
+        NormalizedFaceBox(minX: 0.30, minY: 0.35, width: 0.40, height: 0.45)
+    }
+
+    private func makeShushHand(
+        indexBaseX: Float = 0.50,
+        indexBaseY: Float = 0.36,
+        scale: Float = 0.14,
+        indexAngleFromUpRadians: Float = 0,
+        middleExtended: Bool = false,
+        thumbUp: Bool = false,
+        omitLittleFinger: Bool = false,
+        confidence: Float = 0.9
+    ) -> HandPoseFrame {
+        let dirX = sin(indexAngleFromUpRadians)
+        let dirY = cos(indexAngleFromUpRadians)
+
+        let wrist = HandJointPoint(x: indexBaseX, y: indexBaseY - scale, confidence: confidence)
+        let indexMCP = HandJointPoint(x: indexBaseX, y: indexBaseY, confidence: confidence)
+        let indexPIP = HandJointPoint(
+            x: indexBaseX + dirX * scale * 0.55,
+            y: indexBaseY + dirY * scale * 0.55,
+            confidence: confidence
+        )
+        let indexTip = HandJointPoint(
+            x: indexBaseX + dirX * scale * 1.15,
+            y: indexBaseY + dirY * scale * 1.15,
+            confidence: confidence
+        )
+
+        let thumbTip = HandJointPoint(
+            x: indexBaseX - scale * 0.22,
+            y: thumbUp ? (indexTip.y - scale * 0.05) : (indexBaseY + scale * 0.15),
+            confidence: confidence
+        )
+
+        var joints: [HandJointName: HandJointPoint] = [
+            .wrist: wrist,
+            .thumbCMC: HandJointPoint(x: indexBaseX - scale * 0.18, y: wrist.y + scale * 0.35, confidence: confidence),
+            .thumbMP: HandJointPoint(x: indexBaseX - scale * 0.22, y: wrist.y + scale * 0.65, confidence: confidence),
+            .thumbIP: HandJointPoint(x: indexBaseX - scale * 0.22, y: indexBaseY + scale * 0.05, confidence: confidence),
+            .thumbTip: thumbTip,
+            .indexMCP: indexMCP,
+            .indexPIP: indexPIP,
+            .indexTip: indexTip,
+        ]
+
+        // 中指
+        let middleMCP = HandJointPoint(x: indexBaseX + scale * 0.22, y: indexBaseY - scale * 0.03, confidence: confidence)
+        if middleExtended {
+            joints[.middleMCP] = middleMCP
+            joints[.middlePIP] = HandJointPoint(x: middleMCP.x + dirX * scale * 0.55, y: middleMCP.y + dirY * scale * 0.55, confidence: confidence)
+            joints[.middleTip] = HandJointPoint(x: middleMCP.x + dirX * scale * 1.15, y: middleMCP.y + dirY * scale * 1.15, confidence: confidence)
+        } else {
+            joints[.middleMCP] = middleMCP
+            joints[.middlePIP] = HandJointPoint(x: middleMCP.x, y: middleMCP.y + scale * 0.22, confidence: confidence)
+            joints[.middleTip] = HandJointPoint(x: middleMCP.x, y: middleMCP.y - scale * 0.05, confidence: confidence)
+        }
+
+        // 无名指（弯曲）
+        let ringMCP = HandJointPoint(x: indexBaseX + scale * 0.42, y: indexBaseY - scale * 0.08, confidence: confidence)
+        joints[.ringMCP] = ringMCP
+        joints[.ringPIP] = HandJointPoint(x: ringMCP.x, y: ringMCP.y + scale * 0.18, confidence: confidence)
+        joints[.ringTip] = HandJointPoint(x: ringMCP.x, y: ringMCP.y - scale * 0.08, confidence: confidence)
+
+        // 小指（可选遮挡）
+        if !omitLittleFinger {
+            let littleMCP = HandJointPoint(x: indexBaseX + scale * 0.60, y: indexBaseY - scale * 0.14, confidence: confidence)
+            joints[.littleMCP] = littleMCP
+            joints[.littlePIP] = HandJointPoint(x: littleMCP.x, y: littleMCP.y + scale * 0.15, confidence: confidence)
+            joints[.littleTip] = HandJointPoint(x: littleMCP.x, y: littleMCP.y - scale * 0.10, confidence: confidence)
+        }
+
+        return HandPoseFrame(joints: joints)
+    }
+
+    @Test func shushTriggersAtMouthHoldLatchAndRetrigger() {
+        var classifier = HandGestureClassifier()
+        let faceBox = makeDefaultFaceBox()
+        let shush = [makeShushHand(omitLittleFinger: true)]
+
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 0.00) == nil)
+        #expect(classifier.lastDiagnostics.hasFaceBox == true)
+        #expect(classifier.lastDiagnostics.shushMatched == true)
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 0.30) == nil)
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 0.44) == nil)
+
+        // 满 0.45 s 边沿触发 1 次
+        let triggered = classifier.update(hands: shush, faceBox: faceBox, at: 0.45)
+        #expect(triggered?.kind == .shush)
+        #expect((triggered?.confidence ?? 0) > 0.3)
+        #expect(triggered?.timestamp == 0.45)
+        #expect(classifier.latchedGesture == .shush)
+
+        // 持续保持 1.0 s 内不重复触发
+        for step in 1...10 {
+            let t = 0.45 + Double(step) * 0.10
+            #expect(classifier.update(hands: shush, faceBox: faceBox, at: t) == nil)
+            #expect(classifier.latchedGesture == .shush)
+        }
+
+        // 移开满 0.25 s 释放锁存
+        #expect(classifier.update(hands: [], faceBox: faceBox, at: 1.55) == nil)
+        #expect(classifier.update(hands: [], faceBox: faceBox, at: 1.70) == nil)
+        #expect(classifier.latchedGesture == nil)
+
+        // 再次做嘘手势满 0.45 s 可重新触发
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 2.00) == nil)
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 2.45)?.kind == .shush)
+    }
+
+    @Test func shushTriggersUnder5HzThermalThrottleWithSingleDropout() {
+        var classifier = HandGestureClassifier()
+        let faceBox = makeDefaultFaceBox()
+        let shush = [makeShushHand()]
+
+        // 5 Hz（0.20 s 步进）含 1 帧丢帧（间隔 0.20 s <= shushDropoutTolerance 0.26 s）
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 0.00) == nil)
+        #expect(classifier.update(hands: [], faceBox: faceBox, at: 0.20) == nil)
+        #expect(classifier.update(hands: shush, faceBox: faceBox, at: 0.40) == nil)
+        let triggered = classifier.update(hands: shush, faceBox: faceBox, at: 0.60)
+        #expect(triggered?.kind == .shush)
+        #expect(triggered?.timestamp == 0.60)
+    }
+
+    @Test func shushRejectsMissingFaceOutOfMouthROIAndWrongHandShapes() {
+        let faceBox = makeDefaultFaceBox()
+
+        // 1. 无 faceBox 永不触发
+        do {
+            var classifier = HandGestureClassifier()
+            let shush = [makeShushHand()]
+            for i in 0..<12 {
+                #expect(classifier.update(hands: shush, faceBox: nil, at: Double(i) * 0.08) == nil)
+            }
+        }
+
+        // 2. 手在额头上方、脸侧、胸前永不触发
+        let badPositions: [(Float, Float)] = [
+            (0.50, 0.72), // 额头上方
+            (0.85, 0.36), // 脸侧远离嘴部
+            (0.15, 0.36), // 左侧远离嘴部
+            (0.50, 0.05), // 胸前下方
+        ]
+        for (x, y) in badPositions {
+            var classifier = HandGestureClassifier()
+            let hand = [makeShushHand(indexBaseX: x, indexBaseY: y)]
+            for i in 0..<12 {
+                #expect(classifier.update(hands: hand, faceBox: faceBox, at: Double(i) * 0.08) == nil)
+            }
+        }
+
+        // 3. 食指水平指（角度 90°）、双指比耶（中指伸直）、拇指抬起（L 字）均拒识
+        let badShapes: [HandPoseFrame] = [
+            makeShushHand(indexAngleFromUpRadians: Float.pi / 2),
+            makeShushHand(indexAngleFromUpRadians: -Float.pi / 2),
+            makeShushHand(middleExtended: true),
+            makeShushHand(thumbUp: true),
+            makeOpenPalm(wristX: 0.50, wristY: 0.22),
+            makeThumbsUp(wristX: 0.50, wristY: 0.35),
+        ]
+        for shape in badShapes {
+            var classifier = HandGestureClassifier()
+            for i in 0..<12 {
+                let event = classifier.update(hands: [shape], faceBox: faceBox, at: Double(i) * 0.08)
+                #expect(event?.kind != .shush)
+            }
+        }
+    }
 }

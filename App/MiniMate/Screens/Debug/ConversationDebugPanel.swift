@@ -170,6 +170,13 @@ struct ConversationDebugPanel: View {
                 )
 
                 tuningSlider(
+                    title: "不看屏幕提升 raisedBoostDB",
+                    value: gateParamBinding(\.raisedBoostDB),
+                    range: 3.0...18.0,
+                    format: "+%.1f dB"
+                )
+
+                tuningSlider(
                     title: "播放提升 playbackBoostDB",
                     value: gateParamBinding(\.playbackBoostDB),
                     range: 3.0...18.0,
@@ -223,6 +230,22 @@ struct ConversationDebugPanel: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            Section("视线软闸门与静音（US5 / SC-007）") {
+                LabeledContent("视线软闸门决策", value: gazeDecisionLabel(scene.currentGazeDecision))
+                LabeledContent("端侧监听模式", value: listeningModeLabel(scene.conversationDiagnostics.onDeviceListeningMode))
+                LabeledContent("最近命中静音词", value: scene.conversationDiagnostics.lastMatchedMutePhrase ?? "—")
+                LabeledContent("最近命中唤醒词", value: scene.conversationDiagnostics.lastMatchedWakeWord ?? "—")
+                LabeledContent("唤醒连说补发", value: scene.conversationDiagnostics.isWakeTurnReplaying ? "补发中" : "空闲")
+                Toggle(
+                    "静音（调试开关）",
+                    isOn: Binding(
+                        get: { scene.conversationDiagnostics.gateState == .muted },
+                        set: { scene.setConversationMuted($0) }
+                    )
+                )
+                .disabled(!scene.isConversationRunning)
             }
 
             Section("延迟指标（p50 / p90）") {
@@ -422,6 +445,23 @@ struct ConversationDebugPanel: View {
             return "关闭（\(threshold.rawValue)）"
         case .open(let threshold):
             return "打开上传中（\(threshold.rawValue)）"
+        }
+    }
+
+    private func gazeDecisionLabel(_ decision: GazeGateDecision) -> String {
+        switch decision {
+        case .normal: return "正常（normal）"
+        case .raised: return "提高门槛（raised）"
+        case .paused: return "已暂停（paused）"
+        }
+    }
+
+    private func listeningModeLabel(_ mode: OnDeviceListeningMode) -> String {
+        switch mode {
+        case .inactive: return "休眠"
+        case .playbackStopPhrase: return "1b 播放停口令"
+        case .lookingCommandCheck: return "注视指令检测"
+        case .mutedWakeWord: return "静音唤醒（小瓜）"
         }
     }
 

@@ -84,6 +84,16 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     private var pendingActionIsAssistant: Bool = false
     private var hasActiveFaceSession: Bool = false
 
+    // US5（T051）持续静音姿态状态（嘟嘴 + 猫耳耷拉）
+    private var isMutedPostureActive: Bool = false
+    private var muteTransitionStart: TimeInterval?
+    private var muteTransitionFromFactor: Float = 0
+    private static let muteBlendInDuration: TimeInterval = 0.25
+    private static let muteBlendOutDuration: TimeInterval = 0.30
+
+    /// 当前是否处于静音持续姿态。
+    public var isMuted: Bool { isMutedPostureActive }
+
     // Idle 期间缓慢随机游走状态
     private var wanderStartYaw: Float = 0
     private var wanderStartPitch: Float = 0
@@ -516,7 +526,62 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 }
             }
 
-        case .assistantCommand, .assistantText, .userTranscript, .connectionStateChanged, .gateStateChanged:
+        case .gateStateChanged(let gateState):
+            switch gateState {
+            case .muted:
+                setMutedPosture(true, at: now)
+                cooldownBoost = nil
+                speakingOverlay = nil
+                poutOverlay = nil
+                activeAudioLevel = nil
+                activeReactionKey = nil
+                if !currentState.scheduled.isEmpty {
+                    currentState = AvatarState(
+                        kind: currentState.kind,
+                        enteredAt: currentState.enteredAt,
+                        baseEmotion: currentState.baseEmotion,
+                        cooldowns: currentState.cooldowns,
+                        scheduled: [],
+                        lastFaceSeenAt: currentState.lastFaceSeenAt,
+                        heldCue: storedCue?.cue
+                    )
+                }
+                if !isCueActive {
+                    let shouldReturnToBase: Bool = switch currentState.kind {
+                    case .listening, .thinking, .speaking: true
+                    case .reacting(let reaction): !reaction.isCue
+                    case .idle, .attending: false
+                    }
+                    if shouldReturnToBase {
+                        if hasFacePresent(at: now) {
+                            enterAttendingFromConversationOrCue(at: now)
+                        } else {
+                            enterIdleQuietly(at: now)
+                        }
+                    }
+                    pendingAction = .stop
+                    pendingActionIsAssistant = false
+                }
+
+            case .paused:
+                setMutedPosture(false, at: now)
+                if !isCueActive {
+                    cooldownBoost = nil
+                    speakingOverlay = nil
+                    poutOverlay = nil
+                    activeAudioLevel = nil
+                    activeReactionKey = nil
+                    fadingLayers.removeAll()
+                    if currentState.kind != .idle {
+                        enterIdleQuietly(at: now)
+                    }
+                }
+
+            case .closed, .open:
+                setMutedPosture(false, at: now)
+            }
+
+        case .assistantCommand, .assistantText, .userTranscript, .connectionStateChanged:
             break
         }
     }
@@ -624,6 +689,9 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         speakingOverlay = nil
         poutOverlay = nil
         fadingLayers.removeAll()
+        isMutedPostureActive = false
+        muteTransitionStart = nil
+        muteTransitionFromFactor = 0
     }
 
     public func pose(at time: TimeInterval) async -> AvatarPose {
@@ -641,8 +709,8 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         processScheduledReactions(at: evalTime)
         pruneTransientLayers(at: evalTime)
 
-        // Idle 低频张望调度
-        if case .idle = currentState.kind {
+        // Idle 低频张望调度（静音期间 2A 暂抑 lookAround，保猫耳耷拉稳定）
+        if case .idle = currentState.kind, !isMutedPostureActive {
             if nextLookAroundAt == nil {
                 nextLookAroundAt = evalTime + Self.lerp(8.0, 14.0, unitRandom())
             } else if let due = nextLookAroundAt, evalTime >= due {
@@ -765,26 +833,29 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             }
         }
 
-        // Step 3.5：被打断内部嘟嘴叠加层（衰减冲突嘴部键防 006 open_mouth_disc 拉宽变形）
+        // Step 3.5：被打断临时嘟嘴 + 静音持续嘟嘴叠加层（衰减冲突嘴部键防 006 open_mouth_disc 拉宽变形）
+        let mutedFactor = muteFactor(at: evalTime)
+        var transientPout: Float = 0
         if let pout = poutOverlay,
            let poutPreset = internalPresets[.pout] {
-            let poutFactor = Self.envelope(
+            transientPout = Self.envelope(
                 elapsed: evalTime - pout.startedAt,
                 duration: pout.duration,
                 blendIn: Self.durationSeconds(poutPreset.blendIn),
                 blendOut: Self.durationSeconds(poutPreset.blendOut)
             )
-            if poutFactor > 0 {
-                let attenuation = max(0, 1 - poutFactor)
-                for key in Self.poutConflictingMouthKeys {
-                    if let existing = weights[key] {
-                        weights[key] = existing * attenuation
-                    }
+        }
+        let combinedPout = max(transientPout, mutedFactor)
+        if combinedPout > 0, let poutPreset = internalPresets[.pout] {
+            let attenuation = max(0, 1 - combinedPout)
+            for key in Self.poutConflictingMouthKeys {
+                if let existing = weights[key] {
+                    weights[key] = existing * attenuation
                 }
-                for (name, value) in poutPreset.weights {
-                    let clampedValue = value.isFinite ? Self.clamp(value, 0, 1) : 0
-                    weights[name] = max(weights[name] ?? 0, clampedValue * poutFactor)
-                }
+            }
+            for (name, value) in poutPreset.weights {
+                let clampedValue = value.isFinite ? Self.clamp(value, 0, 1) : 0
+                weights[name] = max(weights[name] ?? 0, clampedValue * combinedPout)
             }
         }
 
@@ -905,8 +976,28 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             expressionWeights: weights,
             headRotation: headRotation,
             eyeTarget: eyeTarget,
-            action: cmd
+            action: cmd,
+            earDroop: Self.clamp(mutedFactor, 0, 1)
         )
+    }
+
+    private func setMutedPosture(_ active: Bool, at now: TimeInterval) {
+        guard isMutedPostureActive != active else { return }
+        muteTransitionFromFactor = muteFactor(at: now)
+        isMutedPostureActive = active
+        muteTransitionStart = now
+    }
+
+    private func muteFactor(at evalTime: TimeInterval) -> Float {
+        guard let start = muteTransitionStart else {
+            return isMutedPostureActive ? 1.0 : 0.0
+        }
+        let target: Float = isMutedPostureActive ? 1.0 : 0.0
+        let duration = isMutedPostureActive ? Self.muteBlendInDuration : Self.muteBlendOutDuration
+        guard duration > 0 else { return target }
+        let elapsed = max(0, evalTime - start)
+        let t = Float(Self.clamp(elapsed / duration, 0, 1))
+        return Self.clamp(muteTransitionFromFactor + (target - muteTransitionFromFactor) * t, 0, 1)
     }
 
     // MARK: - Envelope helper (internal for direct testing)
@@ -939,7 +1030,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     // MARK: - Private helpers
 
     private func handleExpressionTrigger(_ expr: UserExpression, at now: TimeInterval) {
-        if isCueActive { return }
+        if isCueActive || isMutedPostureActive { return }
         let (key, emotion) = Self.reactionMapping(for: expr)
 
         // S-5：Speaking 期间不被打断，仅在非冷却时叠加轻量微表情（<= 0.3）
@@ -1121,7 +1212,9 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         }
         if pendingNoticeOnAttend {
             pendingNoticeOnAttend = false
-            setPerceptionAction(.notice)
+            if !isMutedPostureActive {
+                setPerceptionAction(.notice)
+            }
         }
     }
 
@@ -1195,11 +1288,16 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         poutOverlay = nil
         activeAudioLevel = nil
         fadingLayers.removeAll()
-        setPerceptionAction(.lookAround)
-        nextLookAroundAt = now + Self.lerp(8.0, 14.0, unitRandom())
+        if !isMutedPostureActive {
+            setPerceptionAction(.lookAround)
+            nextLookAroundAt = now + Self.lerp(8.0, 14.0, unitRandom())
+        } else {
+            nextLookAroundAt = nil
+        }
     }
 
     private func evaluateRapidApproach(distance: Float, at now: TimeInterval) {
+        if isMutedPostureActive { return }
         distanceHistory.removeAll { now - $0.time > rules.approachWindow }
         distanceHistory.append((now, distance))
 
@@ -1307,8 +1405,9 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     }
 
     private func handleGestureTrigger(_ gesture: GestureEvent, at now: TimeInterval) {
-        if isCueActive { return }
-        let (key, emotion, action) = Self.gestureMapping(for: gesture.kind)
+        if gesture.kind == .shush { return }
+        if isCueActive || isMutedPostureActive { return }
+        guard let (key, emotion, action) = Self.gestureMapping(for: gesture.kind) else { return }
 
         // S-5：Speaking 期间不被打断，仅在非冷却时叠加轻量微表情（<= 0.3）
         if case .speaking = currentState.kind {
@@ -1510,11 +1609,12 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         return 1.0
     }
 
-    private static func gestureMapping(for kind: GestureKind) -> (ReactionKey, EmotionTag, ActionTag) {
+    private static func gestureMapping(for kind: GestureKind) -> (ReactionKey, EmotionTag, ActionTag)? {
         switch kind {
         case .wave: (.wave, .happy, .wave)
         case .heart: (.heart, .shy, .heart)
         case .thumbsUp: (.thumbsUp, .happy, .nod)
+        case .shush: nil
         }
     }
 

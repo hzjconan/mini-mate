@@ -242,17 +242,20 @@ struct BargeInDetectorTests {
         #expect(tracker.isEffectivelyLooking(at: .infinity, graceDuration: -1.0) == false)
     }
 
-    @Test("StopPhraseMatcher：18 条默认中文停口令全命中与标点空白规范化")
+    @Test("StopPhraseMatcher：14 条默认纯停播词全命中与标点空白规范化（4A 分流）")
     func stopPhraseMatcherDefaultsAndNormalization() {
         let matcher = StopPhraseMatcher()
-        #expect(StopPhraseMatcher.defaultStopPhrases.count == 18)
+        #expect(StopPhraseMatcher.defaultStopPhrases.count == 14)
 
         for phrase in StopPhraseMatcher.defaultStopPhrases {
             #expect(matcher.match(in: phrase) == phrase)
         }
-        for added in ["别说", "不要说", "停一停", "停吧", "安静点", "先停下"] {
+        for added in ["别说", "不要说", "停一停", "停吧", "先停下"] {
             #expect(StopPhraseMatcher.defaultStopPhrases.contains(added))
             #expect(matcher.match(in: added) == added)
+        }
+        for movedToMute in ["安静", "安静点", "闭嘴", "住嘴"] {
+            #expect(!StopPhraseMatcher.defaultStopPhrases.contains(movedToMute))
         }
 
         #expect(matcher.match(in: "好了，好了！") == "好了好了")
@@ -369,17 +372,20 @@ struct BargeInDetectorTests {
         #expect(abs(maxAbsCh0 - maxAbsCh1) < 1e-5)
     }
 
-    @Test("StopPhraseMatcher.isStopPhraseOnly：纯停口令/重复/语气词判定为 true，混合新话题/空串/普通句判定为 false")
+    @Test("StopPhraseMatcher.isStopPhraseOnly：纯停播词/重复/语气词判定为 true，静音词/混合新话题/空串/普通句判定为 false")
     func stopPhraseOnlyClassification() {
-        // 纯停口令、重复停口令、带标点与语气助词
-        #expect(StopPhraseMatcher.isStopPhraseOnly("安静，安静") == true)
-        #expect(StopPhraseMatcher.isStopPhraseOnly("安静，安静。") == true)
+        // 纯停播词、重复停播词、带标点与语气助词
         #expect(StopPhraseMatcher.isStopPhraseOnly("停下停下") == true)
         #expect(StopPhraseMatcher.isStopPhraseOnly("好了好了别说了") == true)
-        #expect(StopPhraseMatcher.isStopPhraseOnly("安静吧，别说了呀！") == true)
-        #expect(StopPhraseMatcher.isStopPhraseOnly("安静点啦") == true)
         #expect(StopPhraseMatcher.isStopPhraseOnly("嗯，先停下吧") == true)
         #expect(StopPhraseMatcher.isStopPhraseOnly("停一停") == true)
+        #expect(StopPhraseMatcher.isStopPhraseOnly("停一下，别说了。") == true)
+
+        // 归入 4A 静音词表的词条不再作为纯停播词
+        #expect(StopPhraseMatcher.isStopPhraseOnly("安静，安静") == false)
+        #expect(StopPhraseMatcher.isStopPhraseOnly("安静，安静。") == false)
+        #expect(StopPhraseMatcher.isStopPhraseOnly("安静点啦") == false)
+        #expect(StopPhraseMatcher.isStopPhraseOnly("安静吧，别说了呀！") == false)
 
         // 停口令 + 新话题混合
         #expect(StopPhraseMatcher.isStopPhraseOnly("安静一下，我问你个事") == false)

@@ -32,7 +32,30 @@ public struct HandPoseFrame: Codable, Sendable, Equatable {
     }
 }
 
-/// 纯逻辑规则手势分类器（支持挥手、双手/单手比心、竖大拇指；尺度无关；严格边沿触发 P-3）。
+/// Vision 归一化坐标系中的人脸包围盒：x ∈ [0, 1]（左→右），y ∈ [0, 1]（下→上）。
+public struct NormalizedFaceBox: Codable, Sendable, Equatable {
+    public let minX: Float
+    public let minY: Float
+    public let width: Float
+    public let height: Float
+
+    public var maxX: Float { minX + width }
+    public var maxY: Float { minY + height }
+    public var midX: Float { minX + width * 0.5 }
+    public var isValid: Bool {
+        minX.isFinite && minY.isFinite && width.isFinite && height.isFinite
+            && width >= 0.05 && height >= 0.05
+    }
+
+    public init(minX: Float, minY: Float, width: Float, height: Float) {
+        self.minX = minX
+        self.minY = minY
+        self.width = width
+        self.height = height
+    }
+}
+
+/// 纯逻辑规则手势分类器（支持嘘手势、挥手、双手/单手比心、竖大拇指；尺度无关；严格边沿触发 P-3）。
 public struct HandGestureClassifier: Sendable, Equatable {
     public struct Config: Sendable, Equatable {
         /// 有效关节点最低置信度（默认 0.30）。
@@ -78,6 +101,18 @@ public struct HandGestureClassifier: Sendable, Equatable {
         /// 拇指方向向量 y 分量占比下限（默认 0.75，约 ±41° 朝上锥角）。
         public var thumbsUpMinUpwardCosine: Float
 
+        // 嘘手势（shush）
+        /// 嘘手势需持续保持的最短时长（默认 0.45 s，兼顾 12 Hz 与 5 Hz 热降级）。
+        public var shushHoldDuration: TimeInterval
+        /// 食指方向向量 y 分量占比下限（默认 0.80，约 ≤ 36.8° 竖直向上）。
+        public var shushMinUpwardCosine: Float
+        /// 嘴部水平允许半宽占人脸宽比例（默认 0.45）。
+        public var shushMouthHalfWidthRatio: Float
+        /// 食指上段到嘴部中心最大距离占 max(width, height) 比例（默认 0.40）。
+        public var shushMouthMaxDistanceRatio: Float
+        /// 嘘手势专用短时丢帧容忍窗口（默认 0.26 s，兼容 5 Hz 热降级 0.20 s 帧间隔）。
+        public var shushDropoutTolerance: TimeInterval
+
         // 通用防抖与边沿释放
         /// 静态保持期间允许的短时丢帧容忍窗口（默认 0.22 s，约 2 帧 12 Hz Vision 抖动）。
         public var holdDropoutTolerance: TimeInterval
@@ -103,6 +138,11 @@ public struct HandGestureClassifier: Sendable, Equatable {
             singleHeartMaxCrossDistanceRatio: Float = 0.35,
             thumbsUpHoldDuration: TimeInterval = 0.50,
             thumbsUpMinUpwardCosine: Float = 0.75,
+            shushHoldDuration: TimeInterval = 0.45,
+            shushMinUpwardCosine: Float = 0.80,
+            shushMouthHalfWidthRatio: Float = 0.45,
+            shushMouthMaxDistanceRatio: Float = 0.40,
+            shushDropoutTolerance: TimeInterval = 0.26,
             holdDropoutTolerance: TimeInterval = 0.22,
             holdReleaseDuration: TimeInterval = 0.25
         ) {
@@ -127,6 +167,11 @@ public struct HandGestureClassifier: Sendable, Equatable {
             self.singleHeartMaxCrossDistanceRatio = max(singleHeartMaxCrossDistanceRatio.isFinite ? singleHeartMaxCrossDistanceRatio : 0.35, 0.05)
             self.thumbsUpHoldDuration = max(thumbsUpHoldDuration.isFinite ? thumbsUpHoldDuration : 0.50, 0)
             self.thumbsUpMinUpwardCosine = min(max(thumbsUpMinUpwardCosine.isFinite ? thumbsUpMinUpwardCosine : 0.75, 0), 1)
+            self.shushHoldDuration = max(shushHoldDuration.isFinite ? shushHoldDuration : 0.45, 0)
+            self.shushMinUpwardCosine = min(max(shushMinUpwardCosine.isFinite ? shushMinUpwardCosine : 0.80, 0), 1)
+            self.shushMouthHalfWidthRatio = max(shushMouthHalfWidthRatio.isFinite ? shushMouthHalfWidthRatio : 0.45, 0.05)
+            self.shushMouthMaxDistanceRatio = max(shushMouthMaxDistanceRatio.isFinite ? shushMouthMaxDistanceRatio : 0.40, 0.05)
+            self.shushDropoutTolerance = max(shushDropoutTolerance.isFinite ? shushDropoutTolerance : 0.26, 0)
             self.holdDropoutTolerance = max(holdDropoutTolerance.isFinite ? holdDropoutTolerance : 0.22, 0)
             self.holdReleaseDuration = max(holdReleaseDuration.isFinite ? holdReleaseDuration : 0.25, 0)
         }
@@ -164,6 +209,34 @@ public struct HandGestureClassifier: Sendable, Equatable {
         public let waveDirection: Int
         public let waveReversalCount: Int
         public let latchedGesture: GestureKind?
+        public let hasFaceBox: Bool
+        public let shushMatched: Bool
+
+        public init(
+            validHandCount: Int,
+            openPalmCount: Int,
+            maxExtendedFingers: Int,
+            palmScale: Float,
+            tipDeltaX: Float,
+            tipDeltaY: Float,
+            waveDirection: Int,
+            waveReversalCount: Int,
+            latchedGesture: GestureKind?,
+            hasFaceBox: Bool = false,
+            shushMatched: Bool = false
+        ) {
+            self.validHandCount = validHandCount
+            self.openPalmCount = openPalmCount
+            self.maxExtendedFingers = maxExtendedFingers
+            self.palmScale = palmScale
+            self.tipDeltaX = tipDeltaX
+            self.tipDeltaY = tipDeltaY
+            self.waveDirection = waveDirection
+            self.waveReversalCount = waveReversalCount
+            self.latchedGesture = latchedGesture
+            self.hasFaceBox = hasFaceBox
+            self.shushMatched = shushMatched
+        }
 
         public static let empty = DebugSnapshot(
             validHandCount: 0,
@@ -174,7 +247,9 @@ public struct HandGestureClassifier: Sendable, Equatable {
             tipDeltaY: 0,
             waveDirection: 0,
             waveReversalCount: 0,
-            latchedGesture: nil
+            latchedGesture: nil,
+            hasFaceBox: false,
+            shushMatched: false
         )
     }
 
@@ -185,6 +260,10 @@ public struct HandGestureClassifier: Sendable, Equatable {
     public private(set) var lastDiagnostics: DebugSnapshot = .empty
 
     private var lastTimestamp: TimeInterval?
+
+    // 静态保持计时器：shush
+    private var shushStartedAt: TimeInterval?
+    private var shushLastMatchedAt: TimeInterval?
 
     // 静态保持计时器：heart
     private var heartStartedAt: TimeInterval?
@@ -206,8 +285,12 @@ public struct HandGestureClassifier: Sendable, Equatable {
         self.config = config
     }
 
-    /// 输入单帧检测到的 0–2 只手关节点与时间戳（秒）；仅在新手势首次成立时返回一次 `GestureEvent`（P-3）。
-    public mutating func update(hands: [HandPoseFrame], at timestamp: TimeInterval) -> GestureEvent? {
+    /// 输入单帧检测到的 0–2 只手关节点、可选同帧人脸框与时间戳（秒）；仅在新手势首次成立时返回一次 `GestureEvent`（P-3）。
+    public mutating func update(
+        hands: [HandPoseFrame],
+        faceBox: NormalizedFaceBox? = nil,
+        at timestamp: TimeInterval
+    ) -> GestureEvent? {
         guard timestamp.isFinite else { return nil }
         if let last = lastTimestamp, timestamp < last {
             return nil
@@ -216,13 +299,23 @@ public struct HandGestureClassifier: Sendable, Equatable {
 
         // 1. 过滤有效关节点并计算手掌尺度
         let validHands = hands.compactMap(extractValidHand)
+        let validFaceBox: NormalizedFaceBox? = (faceBox?.isValid == true) ? faceBox : nil
 
-        // 2. 单帧几何匹配：heart > thumbsUp > wave
-        let heartConfidence = matchHeart(validHands)
-        let thumbsUpConfidence: Float? = (heartConfidence == nil) ? matchThumbsUp(validHands) : nil
+        // 2. 单帧几何匹配：shush > heart > thumbsUp > wave
+        let shushConfidence = matchShush(validHands, faceBox: validFaceBox)
+        let heartConfidence: Float? = (shushConfidence == nil) ? matchHeart(validHands) : nil
+        let thumbsUpConfidence: Float? = (shushConfidence == nil && heartConfidence == nil) ? matchThumbsUp(validHands) : nil
         let waveResult = updateWave(validHands, at: timestamp)
 
         // 3. 更新静态保持计时器（带短丢帧容忍）
+        let shushReady = updateHoldTimer(
+            matched: shushConfidence != nil,
+            startedAt: &shushStartedAt,
+            lastMatchedAt: &shushLastMatchedAt,
+            holdDuration: config.shushHoldDuration,
+            dropoutTolerance: config.shushDropoutTolerance,
+            at: timestamp
+        )
         let heartReady = updateHoldTimer(
             matched: heartConfidence != nil,
             startedAt: &heartStartedAt,
@@ -241,6 +334,14 @@ public struct HandGestureClassifier: Sendable, Equatable {
         // 4. 边沿锁存释放检查
         if let latched = latchedGesture {
             switch latched {
+            case .shush:
+                if shushConfidence == nil {
+                    let silentSince = shushLastMatchedAt ?? timestamp
+                    if shushLastMatchedAt == nil || timestamp - silentSince + 1e-9 >= config.holdReleaseDuration {
+                        latchedGesture = nil
+                        shushStartedAt = nil
+                    }
+                }
             case .heart:
                 if heartConfidence == nil {
                     let silentSince = heartLastMatchedAt ?? timestamp
@@ -268,9 +369,11 @@ public struct HandGestureClassifier: Sendable, Equatable {
             }
         }
 
-        // 5. 同帧优先级裁决：heart > thumbsUp > wave
+        // 5. 同帧优先级裁决：shush > heart > thumbsUp > wave
         let candidate: (kind: GestureKind, confidence: Float)?
-        if heartReady, let conf = heartConfidence {
+        if shushReady, let conf = shushConfidence {
+            candidate = (.shush, conf)
+        } else if heartReady, let conf = heartConfidence {
             candidate = (.heart, conf)
         } else if thumbsUpReady, let conf = thumbsUpConfidence {
             candidate = (.thumbsUp, conf)
@@ -291,7 +394,9 @@ public struct HandGestureClassifier: Sendable, Equatable {
                 tipDeltaY: waveResult.bestTipDeltaY,
                 waveDirection: waveDirection,
                 waveReversalCount: waveReversalTimestamps.count,
-                latchedGesture: latchedGesture
+                latchedGesture: latchedGesture,
+                hasFaceBox: validFaceBox != nil,
+                shushMatched: shushConfidence != nil
             )
         }
 
@@ -324,7 +429,9 @@ public struct HandGestureClassifier: Sendable, Equatable {
             tipDeltaY: waveResult.bestTipDeltaY,
             waveDirection: waveDirection,
             waveReversalCount: waveReversalTimestamps.count,
-            latchedGesture: latchedGesture
+            latchedGesture: latchedGesture,
+            hasFaceBox: validFaceBox != nil,
+            shushMatched: shushConfidence != nil
         )
         return GestureEvent(
             kind: selected.kind,
@@ -338,6 +445,8 @@ public struct HandGestureClassifier: Sendable, Equatable {
         latchedGesture = nil
         lastDiagnostics = .empty
         lastTimestamp = nil
+        shushStartedAt = nil
+        shushLastMatchedAt = nil
         heartStartedAt = nil
         heartLastMatchedAt = nil
         thumbsUpStartedAt = nil
@@ -442,6 +551,131 @@ public struct HandGestureClassifier: Sendable, Equatable {
             results.append((extended, curled, tip, conf))
         }
         return results
+    }
+
+    // MARK: - 嘘手势（shush：食指竖直 + 余指弯曲 + 嘴部/下脸 ROI）
+
+    private func matchShush(_ hands: [ValidHand], faceBox: NormalizedFaceBox?) -> Float? {
+        guard let faceBox, faceBox.isValid else { return nil }
+        let otherFingers: [FingerDescriptor] = [
+            FingerDescriptor(mcp: .middleMCP, pip: .middlePIP, tip: .middleTip),
+            FingerDescriptor(mcp: .ringMCP, pip: .ringPIP, tip: .ringTip),
+            FingerDescriptor(mcp: .littleMCP, pip: .littlePIP, tip: .littleTip),
+        ]
+        let mouthCenter = HandJointPoint(
+            x: faceBox.midX,
+            y: faceBox.minY + 0.28 * faceBox.height
+        )
+        let maxFaceDim = max(faceBox.width, faceBox.height)
+
+        var bestConfidence: Float?
+        for hand in hands {
+            guard let indexMCP = hand.joints[.indexMCP],
+                  let indexPIP = hand.joints[.indexPIP],
+                  let indexTip = hand.joints[.indexTip]
+            else {
+                continue
+            }
+
+            let scale = hand.palmScale
+            // 1. 食指伸直且竖直向上
+            let distTipWrist = Self.distance(indexTip, hand.wrist)
+            let distPipWrist = Self.distance(indexPIP, hand.wrist)
+            let distTipMcp = Self.distance(indexTip, indexMCP)
+            let indexStraightCos = Self.cosAngle(
+                ax: indexPIP.x - indexMCP.x, ay: indexPIP.y - indexMCP.y,
+                bx: indexTip.x - indexPIP.x, by: indexTip.y - indexPIP.y
+            )
+            guard distTipWrist >= distPipWrist * 1.06,
+                  distTipMcp >= scale * 0.42,
+                  indexStraightCos >= 0.35,
+                  indexTip.y > indexPIP.y,
+                  indexPIP.y > indexMCP.y
+            else {
+                continue
+            }
+
+            let vx = indexTip.x - indexMCP.x
+            let vy = indexTip.y - indexMCP.y
+            let vLen = hypot(vx, vy)
+            guard vy > 0, vLen > 1e-6, (vy / vLen) >= config.shushMinUpwardCosine else {
+                continue
+            }
+
+            // 2. 其余三指（中/无名/小指）弯曲：至少 2 根可见、extended == 0、curled >= 2
+            var visibleOthers = 0
+            var extendedOthers = 0
+            var curledOthers = 0
+            var maxOtherTipY: Float = -.greatestFiniteMagnitude
+            var sumConf = hand.wrist.confidence + indexMCP.confidence + indexPIP.confidence + indexTip.confidence
+            var countConf = 4
+
+            for finger in otherFingers {
+                guard let mcp = hand.joints[finger.mcp],
+                      let pip = hand.joints[finger.pip],
+                      let tip = hand.joints[finger.tip]
+                else {
+                    continue
+                }
+                visibleOthers += 1
+                maxOtherTipY = max(maxOtherTipY, tip.y)
+                let dTipW = Self.distance(tip, hand.wrist)
+                let dPipW = Self.distance(pip, hand.wrist)
+                let dTipM = Self.distance(tip, mcp)
+                let cosVal = Self.cosAngle(
+                    ax: pip.x - mcp.x, ay: pip.y - mcp.y,
+                    bx: tip.x - pip.x, by: tip.y - pip.y
+                )
+                let extended = dTipW >= dPipW * 1.08
+                    && dTipM >= scale * 0.45
+                    && cosVal >= 0.30
+                let curled = !extended
+                    && (dTipW <= dPipW * 1.05 || dTipM <= scale * 0.72)
+                    && dTipM <= scale * 0.95
+                if extended { extendedOthers += 1 }
+                if curled { curledOthers += 1 }
+                sumConf += mcp.confidence + pip.confidence + tip.confidence
+                countConf += 3
+            }
+
+            guard visibleOthers >= 2,
+                  extendedOthers == 0,
+                  curledOthers >= 2,
+                  indexTip.y >= maxOtherTipY + scale * 0.25
+            else {
+                continue
+            }
+
+            // 3. 拇指约束
+            if let thumbTip = hand.joints[.thumbTip],
+               thumbTip.y >= indexTip.y - scale * 0.20 {
+                continue
+            }
+
+            // 4. 嘴部 / 下脸区域位置约束
+            guard indexTip.y >= faceBox.minY - 0.05 * faceBox.height,
+                  indexTip.y <= faceBox.minY + 0.72 * faceBox.height,
+                  indexMCP.y <= faceBox.minY + 0.45 * faceBox.height
+            else {
+                continue
+            }
+
+            let midXRef = (indexPIP.x + indexTip.x) * 0.5
+            guard abs(midXRef - faceBox.midX) <= faceBox.width * config.shushMouthHalfWidthRatio else {
+                continue
+            }
+
+            let segDist = Self.pointToSegmentDistance(mouthCenter, indexPIP, indexTip)
+            guard segDist <= maxFaceDim * config.shushMouthMaxDistanceRatio else {
+                continue
+            }
+
+            let conf = Self.clamp01(sumConf / Float(countConf))
+            if bestConfidence == nil || conf > bestConfidence! {
+                bestConfidence = conf
+            }
+        }
+        return bestConfidence
     }
 
     // MARK: - 比心（heart：双手比心 + 单手手指比心，左右手对称）
@@ -859,8 +1093,10 @@ public struct HandGestureClassifier: Sendable, Equatable {
         startedAt: inout TimeInterval?,
         lastMatchedAt: inout TimeInterval?,
         holdDuration: TimeInterval,
+        dropoutTolerance: TimeInterval? = nil,
         at timestamp: TimeInterval
     ) -> Bool {
+        let tolerance = dropoutTolerance ?? config.holdDropoutTolerance
         if matched {
             if startedAt == nil {
                 startedAt = timestamp
@@ -871,7 +1107,7 @@ public struct HandGestureClassifier: Sendable, Equatable {
             }
             return false
         } else {
-            if let last = lastMatchedAt, timestamp - last <= config.holdDropoutTolerance {
+            if let last = lastMatchedAt, timestamp - last <= tolerance {
                 // 短时丢帧容忍窗口内保留 startedAt
                 return false
             }

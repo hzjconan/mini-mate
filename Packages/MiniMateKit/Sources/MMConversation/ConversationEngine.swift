@@ -99,6 +99,14 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
     }
 }
 
+/// US5 端侧语音识别窗口当前运行模式（调试诊断展示）。
+public enum OnDeviceListeningMode: String, Sendable, Equatable {
+    case inactive
+    case playbackStopPhrase
+    case lookingCommandCheck
+    case mutedWakeWord
+}
+
 /// 对话引擎实时诊断快照；故意不要求 Equatable（LatencyRecorder 非 Equatable，遵循最小改动）。
 public struct ConversationDiagnosticsSnapshot: Sendable {
     public var connectionState: ConnectionState
@@ -120,6 +128,11 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var stopPhraseStatus: StopPhraseRecognizerStatus
     public var lastStopPhraseTranscript: String?
     public var lastMatchedStopPhrase: String?
+    public var gazeDecision: GazeGateDecision
+    public var onDeviceListeningMode: OnDeviceListeningMode
+    public var lastMatchedMutePhrase: String?
+    public var lastMatchedWakeWord: String?
+    public var isWakeTurnReplaying: Bool
 
     public init(
         connectionState: ConnectionState,
@@ -140,7 +153,12 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         isResponseTextStreaming: Bool = false,
         stopPhraseStatus: StopPhraseRecognizerStatus = .idle,
         lastStopPhraseTranscript: String? = nil,
-        lastMatchedStopPhrase: String? = nil
+        lastMatchedStopPhrase: String? = nil,
+        gazeDecision: GazeGateDecision = .normal,
+        onDeviceListeningMode: OnDeviceListeningMode = .inactive,
+        lastMatchedMutePhrase: String? = nil,
+        lastMatchedWakeWord: String? = nil,
+        isWakeTurnReplaying: Bool = false
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -161,6 +179,11 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.stopPhraseStatus = stopPhraseStatus
         self.lastStopPhraseTranscript = lastStopPhraseTranscript
         self.lastMatchedStopPhrase = lastMatchedStopPhrase
+        self.gazeDecision = gazeDecision
+        self.onDeviceListeningMode = onDeviceListeningMode
+        self.lastMatchedMutePhrase = lastMatchedMutePhrase
+        self.lastMatchedWakeWord = lastMatchedWakeWord
+        self.isWakeTurnReplaying = isWakeTurnReplaying
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {

@@ -63,6 +63,7 @@ public enum GestureKind: String, Codable, Sendable, CaseIterable {
     case wave
     case heart
     case thumbsUp
+    case shush
 }
 
 public struct GestureEvent: Codable, Sendable, Equatable {

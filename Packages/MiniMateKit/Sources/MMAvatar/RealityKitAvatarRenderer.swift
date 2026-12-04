@@ -65,10 +65,14 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
     /// 直接写入 `ModelEntity.jointTransforms` 驱动，避免与动作 `SampledAnimation` 争抢动画层导致闪烁。
     private var neckJointIndex: Int?
     private var headJointIndex: Int?
+    private var leftCatEarJointIndex: Int?
+    private var rightCatEarJointIndex: Int?
     private var skeletonRestPoses: [Transform] = []
     private var skeletonModelEntity: ModelEntity?
     private var smoothedHeadRotation = SIMD3<Float>.zero
     private var lastWrittenHeadRotation = SIMD3<Float>.zero
+    private var smoothedEarDroop: Float = 0
+    private var lastWrittenEarDroop: Float = -1
     /// 动作结束后用柔和系数把头角从 rest pose 平滑过渡回当前目标的剩余帧数。
     private var headResumeFramesRemaining = 0
 
@@ -86,6 +90,30 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
     private static let headResumeSmoothFactor: Float = 0.18
     /// 头部朝向变化小于该弧度时跳过写入 `jointTransforms`。
     private static let headWriteEpsilon: Float = 1e-4
+    /// 猫耳耷拉平滑系数与写回阈值。
+    private static let earDroopSmoothFactor: Float = 0.35
+    private static let earDroopWriteEpsilon: Float = 1e-4
+
+    public nonisolated static let catEarDroopPitchRadians: Float = 0.15
+    public nonisolated static let catEarDroopSideRadians: Float = 0.72
+
+    public nonisolated static func isLeftCatEarJointName(_ name: String) -> Bool {
+        name == "J_Opt_L_CatEar" || name.hasSuffix("_L_CatEar") || name.hasSuffix(".L_CatEar")
+    }
+
+    public nonisolated static func isRightCatEarJointName(_ name: String) -> Bool {
+        name == "J_Opt_R_CatEar" || name.hasSuffix("_R_CatEar") || name.hasSuffix(".R_CatEar")
+    }
+
+    /// 计算 Head 局部坐标系下的猫耳耷拉旋转四元数（经 Blender 5.3 + USDZ 实测校验）。
+    public nonisolated static func catEarDeltaRotation(isLeft: Bool, droop: Float) -> simd_quatf {
+        let clamped = droop.isFinite ? min(max(droop, 0), 1) : 0
+        guard clamped > 0 else { return simd_quatf(ix: 0, iy: 0, iz: 0, r: 1) }
+        let pitch = catEarDroopPitchRadians * clamped
+        let side = (isLeft ? -catEarDroopSideRadians : catEarDroopSideRadians) * clamped
+        return simd_quatf(angle: side, axis: [0, 0, 1])
+            * simd_quatf(angle: pitch, axis: [1, 0, 0])
+    }
 
     public init(bundle: Bundle = .main) {
         self.bundle = bundle
@@ -132,7 +160,7 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         } else if case .play(let tag)? = pose.action {
             play(tag)
         }
-        applyHeadRotation(pose.headRotation)
+        applyJointTransforms(headRotation: pose.headRotation, earDroop: pose.earDroop)
     }
 
     // MARK: - 表情
@@ -466,6 +494,7 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         playingAction = nil
         smoothedHeadRotation = .zero
         lastWrittenHeadRotation = .zero
+        lastWrittenEarDroop = -1
         headResumeFramesRemaining = 12
         if let modelEntity = skeletonModelEntity, !skeletonRestPoses.isEmpty {
             modelEntity.jointTransforms = skeletonRestPoses
@@ -480,6 +509,7 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         playingAction = nil
         smoothedHeadRotation = .zero
         lastWrittenHeadRotation = .zero
+        lastWrittenEarDroop = -1
         headResumeFramesRemaining = 12
         if let modelEntity = skeletonModelEntity, !skeletonRestPoses.isEmpty {
             modelEntity.jointTransforms = skeletonRestPoses
@@ -501,10 +531,12 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
             if let index = names.firstIndex(where: { isHeadJointName($0) }) {
                 headJointIndex = index
                 neckJointIndex = names.firstIndex(where: { isNeckJointName($0) })
+                leftCatEarJointIndex = names.firstIndex(where: { Self.isLeftCatEarJointName($0) })
+                rightCatEarJointIndex = names.firstIndex(where: { Self.isRightCatEarJointName($0) })
                 skeletonRestPoses = skeleton.joints.map(\.restPoseTransform)
                 skeletonModelEntity = modelEntity
                 #if DEBUG
-                print("[MMAvatar] head joint index=\(index) name=\(names[index]) neck=\(neckJointIndex.map { names[$0] } ?? "none") joints=\(names.count)")
+                print("[MMAvatar] head joint index=\(index) name=\(names[index]) neck=\(neckJointIndex.map { names[$0] } ?? "none") ears=(\(leftCatEarJointIndex.map(String.init) ?? "none"),\(rightCatEarJointIndex.map(String.init) ?? "none")) joints=\(names.count)")
                 #endif
                 return
             }
@@ -520,36 +552,60 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         name == "Neck" || name.hasSuffix("_Neck") || name.hasSuffix(".Neck")
     }
 
-    /// 待机与视线追踪期间直接通过 `ModelEntity.jointTransforms` 驱动头部与脖子朝向。
+    /// 待机与视线追踪期间直接通过 `ModelEntity.jointTransforms` 驱动头部、脖子朝向与猫耳耷拉。
     ///
     /// 不再使用 `FromToByAnimation` 占用 RealityKit 动画层，彻底避免与动作 `SampledAnimation`
     /// 切换时的跨类型混合闪烁，也消除了 60 Hz 反复生成 `AnimationResource` 的开销。
-    private func applyHeadRotation(_ euler: SIMD3<Float>) {
-        #if DEBUG
-        if debugDisableHeadPose { return }
-        #endif
+    private func applyJointTransforms(headRotation euler: SIMD3<Float>, earDroop rawDroop: Float) {
         guard playback == nil else { return }
         guard let modelEntity = skeletonModelEntity,
               let index = headJointIndex,
               !skeletonRestPoses.isEmpty
         else { return }
 
-        let alpha: Float
-        if headResumeFramesRemaining > 0 {
-            headResumeFramesRemaining -= 1
-            alpha = Self.headResumeSmoothFactor
-        } else {
-            alpha = Self.headSmoothFactor
+        let headDisabled: Bool
+        #if DEBUG
+        headDisabled = debugDisableHeadPose
+        #else
+        headDisabled = false
+        #endif
+
+        var headChanged = false
+        if !headDisabled {
+            let alpha: Float
+            if headResumeFramesRemaining > 0 {
+                headResumeFramesRemaining -= 1
+                alpha = Self.headResumeSmoothFactor
+            } else {
+                alpha = Self.headSmoothFactor
+            }
+            smoothedHeadRotation += (euler - smoothedHeadRotation) * alpha
+            if simd_length(euler - smoothedHeadRotation) < Self.headWriteEpsilon {
+                smoothedHeadRotation = euler
+            }
+            if simd_length(smoothedHeadRotation - lastWrittenHeadRotation) >= Self.headWriteEpsilon {
+                headChanged = true
+            }
         }
-        smoothedHeadRotation += (euler - smoothedHeadRotation) * alpha
-        if simd_length(euler - smoothedHeadRotation) < Self.headWriteEpsilon {
-            smoothedHeadRotation = euler
+
+        let targetDroop = rawDroop.isFinite ? min(max(rawDroop, 0), 1) : 0
+        smoothedEarDroop += (targetDroop - smoothedEarDroop) * Self.earDroopSmoothFactor
+        if abs(targetDroop - smoothedEarDroop) < Self.earDroopWriteEpsilon {
+            smoothedEarDroop = targetDroop
         }
-        guard simd_length(smoothedHeadRotation - lastWrittenHeadRotation) >= Self.headWriteEpsilon else { return }
-        lastWrittenHeadRotation = smoothedHeadRotation
+        let hasCatEarJoints = leftCatEarJointIndex != nil || rightCatEarJointIndex != nil
+        let earChanged = hasCatEarJoints && abs(smoothedEarDroop - lastWrittenEarDroop) >= Self.earDroopWriteEpsilon
+
+        guard headChanged || earChanged else { return }
+        if headChanged {
+            lastWrittenHeadRotation = smoothedHeadRotation
+        }
+        if earChanged {
+            lastWrittenEarDroop = smoothedEarDroop
+        }
 
         var transforms = skeletonRestPoses
-        if smoothedHeadRotation != .zero {
+        if !headDisabled && smoothedHeadRotation != .zero {
             if let neckIndex = neckJointIndex {
                 let neckEuler = smoothedHeadRotation * 0.35
                 let headEuler = smoothedHeadRotation * 0.65
@@ -557,6 +613,16 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
                 transforms[index].rotation = skeletonRestPoses[index].rotation * Self.rotationQuat(from: headEuler)
             } else {
                 transforms[index].rotation = skeletonRestPoses[index].rotation * Self.rotationQuat(from: smoothedHeadRotation)
+            }
+        }
+        if smoothedEarDroop > Self.earDroopWriteEpsilon {
+            if let leftIdx = leftCatEarJointIndex {
+                transforms[leftIdx].rotation = Self.catEarDeltaRotation(isLeft: true, droop: smoothedEarDroop)
+                    * skeletonRestPoses[leftIdx].rotation
+            }
+            if let rightIdx = rightCatEarJointIndex {
+                transforms[rightIdx].rotation = Self.catEarDeltaRotation(isLeft: false, droop: smoothedEarDroop)
+                    * skeletonRestPoses[rightIdx].rotation
             }
         }
         modelEntity.jointTransforms = transforms
@@ -591,10 +657,14 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         playingAction = nil
         headJointIndex = nil
         neckJointIndex = nil
+        leftCatEarJointIndex = nil
+        rightCatEarJointIndex = nil
         skeletonRestPoses.removeAll()
         skeletonModelEntity = nil
         smoothedHeadRotation = .zero
         lastWrittenHeadRotation = .zero
+        smoothedEarDroop = 0
+        lastWrittenEarDroop = -1
         headResumeFramesRemaining = 0
         capabilities = nil
         warnedNames.removeAll()

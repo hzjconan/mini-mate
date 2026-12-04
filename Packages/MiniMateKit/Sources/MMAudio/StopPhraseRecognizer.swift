@@ -6,9 +6,9 @@ import MMCore
 public struct StopPhraseMatcher: Sendable, Equatable {
     public static let defaultStopPhrases: [String] = [
         "别说了", "别讲了", "不要说了", "先别说",
-        "停下", "停一下", "暂停", "安静",
-        "闭嘴", "住嘴", "好了好了", "行了行了",
-        "别说", "不要说", "停一停", "停吧", "安静点", "先停下",
+        "停下", "停一下", "暂停",
+        "好了好了", "行了行了",
+        "别说", "不要说", "停一停", "停吧", "先停下",
     ]
 
     private static let modalParticles: Set<Character> = Set("吧呀啊啦嘛哦呢嗯哈呐哇哎诶噢喔")
@@ -188,8 +188,15 @@ public protocol StopPhraseRecognizer: Sendable {
     var matches: AsyncStream<StopPhraseMatch> { get }
     func prepare() async
     func startListening(stopPhrases: [String]) async
+    func startListening(phrases: [String], contextualStrings: [String]) async
     func append(_ chunk: AudioChunk) async
     func stopListening() async
+}
+
+public extension StopPhraseRecognizer {
+    func startListening(phrases: [String], contextualStrings: [String]) async {
+        await startListening(stopPhrases: phrases)
+    }
 }
 
 /// 跨平台测试假实现，供 `MMConversationTests` 确定性测试 1b 激活、命中、休眠与降级。
@@ -199,6 +206,7 @@ public final class FakeStopPhraseRecognizer: StopPhraseRecognizer, @unchecked Se
         var preparedStatus: StopPhraseRecognizerStatus
         var lastTranscript: String?
         var activeStopPhrases: [String] = []
+        var activeContextualStrings: [String] = []
         var prepareCount = 0
         var startListeningCount = 0
         var stopListeningCount = 0
@@ -239,6 +247,7 @@ public final class FakeStopPhraseRecognizer: StopPhraseRecognizer, @unchecked Se
     public var appendedChunkCount: Int { state.withLock { $0.appendedChunkCount } }
     public var appendedHostTimes: [UInt64] { state.withLock { $0.appendedHostTimes } }
     public var activeStopPhrases: [String] { state.withLock { $0.activeStopPhrases } }
+    public var activeContextualStrings: [String] { state.withLock { $0.activeContextualStrings } }
 
     public func prepare() async {
         state.withLock { s in
@@ -248,16 +257,22 @@ public final class FakeStopPhraseRecognizer: StopPhraseRecognizer, @unchecked Se
     }
 
     public func startListening(stopPhrases: [String]) async {
+        await startListening(phrases: stopPhrases, contextualStrings: stopPhrases)
+    }
+
+    public func startListening(phrases: [String], contextualStrings: [String]) async {
         state.withLock { s in
             switch s.status {
             case .permissionDenied, .unavailable:
                 return
             case .listening:
-                s.activeStopPhrases = stopPhrases
+                s.activeStopPhrases = phrases
+                s.activeContextualStrings = contextualStrings.isEmpty ? phrases : contextualStrings
                 return
             case .idle, .requestingPermission:
                 s.startListeningCount += 1
-                s.activeStopPhrases = stopPhrases
+                s.activeStopPhrases = phrases
+                s.activeContextualStrings = contextualStrings.isEmpty ? phrases : contextualStrings
                 s.lastTranscript = nil
                 s.status = .listening
             }
@@ -447,15 +462,20 @@ public final class OnDeviceStopPhraseRecognizer: StopPhraseRecognizer, @unchecke
     }
 
     public func startListening(stopPhrases: [String]) async {
+        await startListening(phrases: stopPhrases, contextualStrings: stopPhrases)
+    }
+
+    public func startListening(phrases: [String], contextualStrings: [String]) async {
         let now = clock.now.timeIntervalSince1970
-        let phrases = stopPhrases.isEmpty ? StopPhraseMatcher.defaultStopPhrases : stopPhrases
+        let resolvedPhrases = phrases.isEmpty ? StopPhraseMatcher.defaultStopPhrases : phrases
+        let resolvedContextualStrings = contextualStrings.isEmpty ? resolvedPhrases : contextualStrings
 
         let launchInfo = state.withLockUnchecked { s -> (SFSpeechRecognizer, UInt64)? in
             switch s.status {
             case .permissionDenied, .unavailable, .requestingPermission:
                 return nil
             case .listening:
-                s.activePhrases = phrases
+                s.activePhrases = resolvedPhrases
                 return nil
             case .idle:
                 guard s.isPrepared,
@@ -466,7 +486,7 @@ public final class OnDeviceStopPhraseRecognizer: StopPhraseRecognizer, @unchecke
                     return nil
                 }
                 guard now >= s.nextRestartAllowedAt else { return nil }
-                s.activePhrases = phrases
+                s.activePhrases = resolvedPhrases
                 s.lastTranscript = nil
                 s.generation &+= 1
                 s.hasMatchedInCurrentWindow = false
@@ -482,7 +502,7 @@ public final class OnDeviceStopPhraseRecognizer: StopPhraseRecognizer, @unchecke
         request.shouldReportPartialResults = true
         request.addsPunctuation = false
         request.taskHint = .dictation
-        request.contextualStrings = phrases
+        request.contextualStrings = resolvedContextualStrings
 
         let targetFormat = SpeechDetectorGate.resolveValidAudioFormat(request.nativeAudioFormat)
 

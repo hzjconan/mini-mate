@@ -35,6 +35,8 @@ final class AvatarScene {
     private(set) var poutBrowDown: Float = InternalExpressionPreset.defaultPout.weights["browDownLeft"] ?? 0.30
     private(set) var poutBrowInnerUp: Float = InternalExpressionPreset.defaultPout.weights["browInnerUp"] ?? 0.35
     private(set) var isPreviewingPout: Bool = false
+    private(set) var isPreviewingMutePosture: Bool = false
+    private(set) var currentGazeDecision: GazeGateDecision = .normal
     private(set) var playingAction: ActionTag?
     private(set) var loadError: String?
     private(set) var capabilities: AvatarCapabilities?
@@ -131,6 +133,8 @@ final class AvatarScene {
     #endif
     @ObservationIgnored private var mergedConversationMetricTurnIDs: Set<UUID> = []
     @ObservationIgnored private var lastForwardedLookingAtScreen: Bool?
+    @ObservationIgnored private var gazeGatePolicy = GazeGatePolicy()
+    @ObservationIgnored private var lastForwardedGazeDecision: GazeGateDecision?
     @ObservationIgnored private var poutSyncTask: Task<Void, Never>?
 
     @ObservationIgnored private var subscription: EventSubscription?
@@ -392,6 +396,10 @@ final class AvatarScene {
         isLookingAtScreen = false
         lastForwardedLookingAtScreen = nil
         conversationEngine?.setUserLookingAtScreen(nil)
+        gazeGatePolicy.reset()
+        currentGazeDecision = .normal
+        lastForwardedGazeDecision = nil
+        conversationEngine?.setGazeDecision(.normal)
         latestFacePosition = nil
         latestFaceSignals = FaceSignals()
         detectedHandCount = 0
@@ -434,6 +442,9 @@ final class AvatarScene {
         isLookingAtScreen = false
         lastForwardedLookingAtScreen = nil
         conversationEngine?.setUserLookingAtScreen(nil)
+        gazeGatePolicy.reset()
+        currentGazeDecision = .normal
+        lastForwardedGazeDecision = nil
         latestFacePosition = nil
         latestFaceSignals = FaceSignals()
         detectedHandCount = 0
@@ -606,9 +617,25 @@ final class AvatarScene {
             conversationEngine?.setUserLookingAtScreen(looking)
         }
 
+        let decision = gazeGatePolicy.update(
+            isFaceTracked: features.isFaceTracked,
+            isLookingAtScreen: features.isLookingAtScreen,
+            at: features.timestamp
+        )
+        if decision != currentGazeDecision {
+            currentGazeDecision = decision
+        }
+        if decision != lastForwardedGazeDecision {
+            lastForwardedGazeDecision = decision
+            conversationEngine?.setGazeDecision(decision)
+        }
+
         if let gesture = features.gesture {
             lastGestureEvent = gesture
             gestureEventCounts[gesture.kind, default: 0] += 1
+            if gesture.kind == .shush {
+                conversationEngine?.setMuted(true)
+            }
         }
         #if os(iOS)
         if let arkitSource = perceptionSource as? ARKitPerceptionSource {
@@ -741,9 +768,15 @@ final class AvatarScene {
             let currentLooking = lastForwardedLookingAtScreen ?? (isFaceTracked && isLookingAtScreen)
             lastForwardedLookingAtScreen = currentLooking
             engine.setUserLookingAtScreen(currentLooking)
+            lastForwardedGazeDecision = currentGazeDecision
+            engine.setGazeDecision(currentGazeDecision)
         } else {
             lastForwardedLookingAtScreen = nil
             engine.setUserLookingAtScreen(nil)
+            gazeGatePolicy.reset()
+            currentGazeDecision = .normal
+            lastForwardedGazeDecision = .normal
+            engine.setGazeDecision(.normal)
         }
         conversationDiagnostics = await engine.currentDiagnostics()
         startConversationStreamTasks(engine: engine)
@@ -1177,6 +1210,7 @@ final class AvatarScene {
 
     func applyPresetToDebugWeights(_ emotion: EmotionTag) {
         isPreviewingPout = false
+        isPreviewingMutePosture = false
         selectedPresetEmotion = emotion
         debugWeights.removeAll()
         guard let preset = effectivePreset(for: emotion) else { return }
@@ -1188,9 +1222,24 @@ final class AvatarScene {
     func applyPoutPresetToDebugWeights() {
         selectedPresetEmotion = nil
         isPreviewingPout = true
+        isPreviewingMutePosture = false
         debugWeights.removeAll()
         for (name, value) in effectivePoutPreset().weights {
             debugWeights[name] = value
+        }
+    }
+
+    func setConversationMuted(_ muted: Bool) {
+        conversationEngine?.setMuted(muted)
+    }
+
+    func setPreviewingMutePosture(_ enabled: Bool) {
+        if enabled {
+            applyPoutPresetToDebugWeights()
+            isPreviewingMutePosture = true
+        } else {
+            resetWeights()
+            isPreviewingMutePosture = false
         }
     }
 
@@ -1403,6 +1452,7 @@ final class AvatarScene {
 
     func resetWeights() {
         isPreviewingPout = false
+        isPreviewingMutePosture = false
         selectedPresetEmotion = nil
         debugWeights.removeAll()
     }
@@ -1490,11 +1540,13 @@ final class AvatarScene {
 
         let headRotation = freezeIdle ? .zero : latestPose.headRotation
         let eyeTarget = freezeIdle ? .zero : latestPose.eyeTarget
+        let earDroop: Float = freezeIdle ? 0 : max(latestPose.earDroop, isPreviewingMutePosture ? 1.0 : 0.0)
         let pose = AvatarPose(
             expressionWeights: weights,
             headRotation: headRotation,
             eyeTarget: eyeTarget,
-            action: action
+            action: action,
+            earDroop: earDroop
         )
         renderer.apply(pose)
         playingAction = renderer.playingAction
@@ -1738,6 +1790,14 @@ struct AvatarScreen: View {
             }
             return "语音未启动"
         }
+        switch scene.conversationDiagnostics.gateState {
+        case .muted:
+            return "已静音"
+        case .paused:
+            return "已暂停"
+        case .closed, .open:
+            break
+        }
         switch scene.conversationDiagnostics.connectionState {
         case .connecting:
             return "连接中"
@@ -1752,6 +1812,14 @@ struct AvatarScreen: View {
 
     private var conversationCapsuleColor: Color {
         if !scene.isConversationRunning { return .gray }
+        switch scene.conversationDiagnostics.gateState {
+        case .muted:
+            return .purple
+        case .paused:
+            return .gray
+        case .closed, .open:
+            break
+        }
         switch scene.conversationDiagnostics.connectionState {
         case .connecting, .reconnecting:
             return .orange

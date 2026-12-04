@@ -4,7 +4,7 @@ Provides:
   - GLB path resolution and welded manifold loading (with unpacked PNG textures)
   - Dynamic parsing of the 52 ARKit names and 8 App expression presets
   - UV-based per-vertex sRGB sampling
-  - 28-bone chibi armature matching GLB anatomy (vertical center bones, roll=0; +3 right-hand finger bones)
+  - 30-bone chibi armature matching GLB anatomy (vertical center bones, roll=0; +3 right-hand finger bones; +2 cat-ear bones)
   - Anatomical capsule + Laplacian-smoothed Top-4 skin weighting
   - 9 chibi-adapted procedural actions matching ActionTag.rawValue
   - Cycles CPU studio lighting and pure-NumPy PNG/image grid helpers
@@ -27,7 +27,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -250,7 +250,7 @@ def is_hair_rgb(rgb: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 28-bone chibi armature (strictly vertical center bones with roll = 0.0)
+# 30-bone chibi armature (strictly vertical center bones with roll = 0.0)
 # ---------------------------------------------------------------------------
 
 GLB_ACTION_NAMES: tuple[str, ...] = (*ac.ACTION_NAMES, "thinking")
@@ -273,6 +273,9 @@ BONE_SPECS: list[tuple[str, str | None, tuple[float, float, float], tuple[float,
     # Eye attachment bones (non-deform; keeps VRoid Face vertex groups valid)
     ("J_Adj_L_FaceEye", "J_Bip_C_Head", (0.075, -0.095, 0.768), (0.075, -0.150, 0.768), False),
     ("J_Adj_R_FaceEye", "J_Bip_C_Head", (-0.075, -0.095, 0.768), (-0.075, -0.150, 0.768), False),
+    # Cat ear bones (deform; child of Head for sustained mute ear-droop)
+    ("J_Opt_L_CatEar", "J_Bip_C_Head", (0.145, -0.012, 0.945), (0.195, -0.012, 1.035), True),
+    ("J_Opt_R_CatEar", "J_Bip_C_Head", (-0.145, -0.012, 0.945), (-0.195, -0.012, 1.035), True),
     # Left arm (+X)
     ("J_Bip_L_Shoulder", "J_Bip_C_UpperChest", (0.030, 0.005, 0.525), (0.130, 0.008, 0.515), True),
     ("J_Bip_L_UpperArm", "J_Bip_L_Shoulder", (0.130, 0.008, 0.515), (0.195, 0.009, 0.420), True),
@@ -300,7 +303,7 @@ BONE_SPECS: list[tuple[str, str | None, tuple[float, float, float], tuple[float,
 
 
 def build_glb_armature(name: str = "Armature") -> bpy.types.Object:
-    """Create the 28-bone chibi armature aligned to mini-mate-avatar-lite.glb."""
+    """Create the 30-bone chibi armature aligned to mini-mate-avatar-lite.glb."""
     arm_data = bpy.data.armatures.new(name)
     arm_obj = bpy.data.objects.new(name, arm_data)
     bpy.context.scene.collection.objects.link(arm_obj)
@@ -595,6 +598,30 @@ def assign_glb_skin_weights(
             W[r_distal, r_fingers_i] = base_hand * w_fingers
             W[r_distal, r_thumb_i] = base_hand * w_thumb
 
+    # 5.6 Cat-ear weight partition strictly outside headband ellipsoid (zero headband distortion)
+    if all(b in bone_idx for b in ("J_Bip_C_Head", "J_Opt_L_CatEar", "J_Opt_R_CatEar")):
+        head_i = bone_idx["J_Bip_C_Head"]
+        l_ear_i = bone_idx["J_Opt_L_CatEar"]
+        r_ear_i = bone_idx["J_Opt_R_CatEar"]
+        ellip = np.sqrt(
+            ((x - 0.0) / 0.198) ** 2
+            + ((y - 0.005) / 0.195) ** 2
+            + ((z - 0.815) / 0.205) ** 2
+        )
+        t_ellip = _smoothstep((ellip - 1.00) / 0.10)
+        t_side = _smoothstep((np.abs(x) - 0.100) / 0.020)
+        t_z = _smoothstep((z - 0.915) / 0.025)
+        t_y = 1.0 - _smoothstep((np.abs(y - 0.010) - 0.048) / 0.020)
+        w_ear = t_ellip * t_side * t_z * t_y
+
+        for ear_bi, side_mask in ((l_ear_i, x > 0.0), (r_ear_i, x < 0.0)):
+            em = side_mask & (W[:, head_i] > 1e-6) & (w_ear > 1e-4)
+            if np.any(em):
+                base_h = W[em, head_i].copy()
+                we = w_ear[em]
+                W[em, head_i] = base_h * (1.0 - we)
+                W[em, ear_bi] = base_h * we
+
     # 6. Top-4 truncation & normalization
     if max_influences < n_bones:
         part_idx = np.argpartition(W, -max_influences, axis=1)[:, :-max_influences]
@@ -680,10 +707,18 @@ def make_glb_actions(armature: bpy.types.Object, fps: int = 30) -> dict[str, int
             pb.location = (0.0, 0.0, 0.0)
             pb.scale = (1.0, 1.0, 1.0)
 
-    def key(bone_name: str, frame: int, world_euler: tuple[float, float, float]) -> None:
+    def key(
+        bone_name: str,
+        frame: int,
+        world_euler: tuple[float, float, float],
+        local_y_roll: float = 0.0,
+    ) -> None:
         pb = armature.pose.bones[bone_name]
         pb.rotation_mode = "QUATERNION"
-        pb.rotation_quaternion = ac._local_basis_for_world_euler(armature, bone_name, world_euler)
+        q = ac._local_basis_for_world_euler(armature, bone_name, world_euler)
+        if abs(local_y_roll) > 1e-9:
+            q = q @ Quaternion((0.0, 1.0, 0.0), local_y_roll)
+        pb.rotation_quaternion = q
         pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
 
     def build_action(tag: str, frames: int, writer) -> None:
@@ -766,15 +801,15 @@ def make_glb_actions(armature: bpy.types.Object, fps: int = 30) -> dict[str, int
     build_action("heart", 42, write_heart)
     durations["heart"] = 42
 
-    # 5. shyCover (1.4 s = 42 frames) — right hand raised in front of chin/lower cheek with clearance
+    # 5. shyCover (1.4 s = 42 frames) — right hand raised in front of mouth with palm inward and safe clearance
     def write_shy() -> None:
         for f, k in ((1, 0.0), (13, 1.0), (29, 1.0), (42, 0.0)):
-            key(r_sh, f, (0.0, 0.18 * k, 0.15 * k))
-            key(r_ua, f, (-0.88 * k, 0.42 * k, 0.32 * k))
-            key(r_la, f, (-0.65 * k, 0.15 * k, 0.25 * k))
-            key(r_ha, f, (-0.15 * k, 0.0, 0.12 * k))
-            key(neck, f, (0.06 * k, 0.0, 0.0))
-            key(head, f, (0.14 * k, -0.06 * k, 0.05 * k))
+            key(r_sh, f, (-0.15 * k, 0.28 * k, 0.40 * k))
+            key(r_ua, f, (-1.15 * k, 0.35 * k, 0.15 * k))
+            key(r_la, f, (-0.82 * k, 0.15 * k, 0.72 * k), local_y_roll=0.55 * k)
+            key(r_ha, f, (-0.10 * k, 0.12 * k, 0.10 * k), local_y_roll=0.90 * k)
+            key(neck, f, (0.04 * k, 0.0, 0.0))
+            key(head, f, (0.08 * k, -0.05 * k, 0.03 * k))
 
     build_action("shyCover", 42, write_shy)
     durations["shyCover"] = 42
