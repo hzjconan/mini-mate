@@ -2,9 +2,10 @@
 name: task-implement
 description: >-
   Orchestrate token-efficient task implementation by routing between direct
-  main-session execution (for tiny changes in a clean session) and an isolated
-  single-node implementer worker (for finalized handoffs, medium/large changes,
-  or external-review rework) that stays parked to handle task-review-loop fixes.
+  main-session execution (default when the main session is clean) and an
+  isolated single-node implementer worker (for polluted discussion-heavy
+  sessions, required model downgrade, large changes, or explicit user request)
+  that stays parked to handle task-review-loop fixes.
   Works with finalized task-handoff documents or standalone tasks. Use this
   skill whenever starting implementation after handoff freeze, implementing a
   non-trivial task in a discussion-heavy session, or executing external-review
@@ -13,7 +14,7 @@ description: >-
 
 # Task Implementation Orchestration（隔离单节点实现编排）
 
-收到定稿执行单开工、在长讨论/审稿上下文中实施中等以上改动或执行外部评审返工时，按本规范执行。核心目标：**以主会话直出阈值规避小任务冷启动反亏，其余场景派发 1 个干净的隔离 `implementer` 照单施工并休眠承接复审返工，消除主会话讨论历史在施工与返工中的 $O(N^2)$ 上下文复利消耗。** 独立实施员的唯一权威协议单源维护于 [references/implementer-protocol.md](./references/implementer-protocol.md)。
+收到定稿执行单开工、在长讨论/审稿上下文中实施中等以上改动或执行外部评审返工时，按本规范执行。核心目标：**主会话干净时默认直出以规避隔离节点冷启动反亏；仅在主会话已脏、需降档或改动规模大时派发 1 个干净的隔离 `implementer` 照单施工并休眠承接复审返工，消除主会话讨论历史在施工与返工中的 $O(N^2)$ 上下文复利消耗。** 独立实施员的唯一权威协议单源维护于 [references/implementer-protocol.md](./references/implementer-protocol.md)。
 
 ## 第 0 步：项目上下文发现（零配置可用，有约定优先继承）
 
@@ -29,12 +30,12 @@ description: >-
 1. **定稿守卫**：若存在目标执行单，必查顶部状态为 `已拍板定稿（待实施）`（或用户已明确口头同意开工）；若仍为 `待用户审阅拍板` 且未获同意，**立即停步请用户确认定稿**，严禁偷跑写代码。
 2. **记录起始基线**：开工前只读记录当前 `BASE_HEAD`（如 `git rev-parse --verify HEAD 2>/dev/null || echo UNBORN`），无初始提交的新仓记为 `UNBORN`，用于收件核验未擅自 commit。
 3. **主会话直出阈值（用户显式指定直出或隔离时优先服从用户）**：
-   - **同时满足以下全部 4 条件**时，采用「主会话直出」（跳过派发冷启动）：
-     1. **主会话上下文干净**：未经历多轮设计讨论、大段外部审稿原文粘贴或前序无关任务积累；
-     2. **改动极小**：预计改动 ≤ 2 个文件、无跨模块联动且无多步定稿执行单；
-     3. **无需降档/换模**：主会话已在目标实现档位（未处于需降档的 `High`/`XHigh`，且用户/项目规范未另行指定其他模型）；
-     4. **用户未显式要求隔离实现**。
-   - **任一条件不满足**：进入第 2 步，派发隔离单节点 `implementer`。
+   - **默认「主会话直出」**（隔离节点需完整重读项目规范、协议、执行单与源码，冷启动成本通常高于干净主会话直接施工）。**是否存在定稿执行单不作为隔离理由**；经 `task-handoff` 由独立 `designer` 起草、主会话仅承载汇报与拍板的会话视为上下文干净。
+   - **仅当满足以下任一条件**时，进入第 2 步派发隔离单节点 `implementer`：
+     1. **主会话上下文已脏**：已经历多轮设计讨论、粘贴过大段外部审稿原文、单会话直出起草过执行单，或积累了前序无关任务；
+     2. **需降档/换模**：主会话处于需降档的 `High`/`XHigh`，或用户/项目规范为实施另行指定了模型；
+     3. **改动规模大**：执行单改动表 > 8 个文件或预计净改动 > 400 行（施工与返工输出将显著膨胀主会话）；
+     4. **用户显式要求隔离实现**。
 
 ## 第 2 步：派发单节点 `implementer`（3 级优先级 + 同系列防漂移）
 
