@@ -171,7 +171,8 @@ final class AvatarScene {
     @ObservationIgnored private var mirrorCheckPairs: [(user: [String: Float], avatar: [String: Float])] = []
     @ObservationIgnored private var recordedFrames: [PerceptionFeatures] = []
     @ObservationIgnored private var isDebugPanelPresented = false
-    @ObservationIgnored private var isSceneActive = true
+    @ObservationIgnored private var sceneLifecycle = SceneLifecycle()
+    private var isSceneActive: Bool { sceneLifecycle.isActive }
     @ObservationIgnored private var stabilityRecorder = StabilitySessionRecorder()
     @ObservationIgnored private var lastObservedSessionInterruptions: Int = 0
     @ObservationIgnored private var lastObservedThermalSessionInterruptions: Int = 0
@@ -422,12 +423,14 @@ final class AvatarScene {
     }
 
     func handleBackground() async {
-        isSceneActive = false
+        let backgroundGeneration = sceneLifecycle.enterBackground()
         setIdleTimerDisabled(false)
         #if DEBUG
         cancelTTSNetworkProbe()
         #endif
         await stopConversation()
+        guard sceneLifecycle.allowsBackgroundWork(generation: backgroundGeneration) else { return }
+        composition?.limitBackgroundMemoryWork()
         if isRunningStabilityTest {
             stopStabilityTest()
         }
@@ -445,6 +448,7 @@ final class AvatarScene {
         if let ruleBased = stateMachine as? RuleBasedEmotionStateMachine {
             await ruleBased.resetToIdle(at: now)
         }
+        guard sceneLifecycle.allowsBackgroundWork(generation: backgroundGeneration) else { return }
         currentStateKind = .idle
         currentBaseEmotion = .neutral
         currentHeldCue = nil
@@ -471,7 +475,8 @@ final class AvatarScene {
     }
 
     func handleForeground() async {
-        isSceneActive = true
+        sceneLifecycle.enterForeground()
+        composition?.recoverMemory()
         if perceptionTask != nil {
             setIdleTimerDisabled(true)
         } else {
@@ -743,7 +748,7 @@ final class AvatarScene {
 
         let built: AppComposition.BuiltConversation
         do {
-            built = try composition.makeConversationEngine(
+            built = try await composition.makeConversationEngine(
                 voiceGateKind: conversationDiagnostics.gateKind,
                 voiceGateParams: conversationDiagnostics.voiceGateParams,
                 playbackGain: conversationDiagnostics.playbackGain,
@@ -751,11 +756,17 @@ final class AvatarScene {
                 bargeInParams: conversationDiagnostics.bargeInParams
             )
         } catch {
+            guard generation == conversationLifecycleGeneration else { return }
             conversationStatusMessage = conversationStatusMessage(for: error)
             return
         }
 
         let engine = built.engine
+        guard generation == conversationLifecycleGeneration else {
+            await engine.stop()
+            await composition.finishRecording(built.recorder)
+            return
+        }
         conversationEngine = engine
         turnRecorder = built.recorder
         do {
@@ -835,6 +846,18 @@ final class AvatarScene {
     }
 
     #if DEBUG
+    var isMemoryMock: Bool { composition?.isMemoryMock ?? false }
+    var memoryMaintenanceStatus: String { composition?.memoryMaintenanceStatus ?? "未启用" }
+    var memoryPersonaDiagnostic: String { composition?.memoryPersonaDiagnostic ?? "" }
+    var memoryMoodBudget: Int { composition?.memoryMoodBudget ?? 150 }
+    func setMemoryMoodBudget(_ value: Double) { composition?.setMemoryMoodBudget(value) }
+    func memoryDebugSnapshot() throws -> (facts: [MemoryFactSnapshot], summaries: [SummarySnapshot]) {
+        try composition?.memoryDebugSnapshot() ?? ([], [])
+    }
+    func importMemoryDemo() async {
+        await stopConversation()
+        await composition?.importMemoryDemo()
+    }
     var savedMemoryRevision: UInt64 { composition?.memoryRevision ?? 0 }
     var hasMemoryWriteFailure: Bool { composition?.hasMemoryWriteFailure ?? false }
 

@@ -9,7 +9,7 @@
 | `App/MiniMate/` | iOS 26+ SwiftUI App 与组合根（`MiniMateApp`、`AppComposition`）；objectVersion 77 文件系统同步组，新增文件自动纳入 target |
 | `App/MiniMate/Screens/` | 主页面与调试面板：`HomeView`、`AvatarScreen`（含 `AvatarScene` 60 Hz 渲染、感知/`GazeGatePolicy`/`.shush` 单向静音/对话/注视状态接线、队尾相邻 `.assistantAudioLevel` 合并与退场残余清理、底部语音状态胶囊开关与 `.muted`/`.paused`/动作/口型电平展示，主界面无常驻静音按钮）、`DiagnosticsView`、`SettingsView`（双用途动态多配置与 Active 切换）、`ProviderProfileEditorSheet`、`Debug/AvatarDebugPanel`（含嘟嘴预设权重微调、嘘手势计数与静音姿态预览）、`Debug/ConversationDebugPanel`（连接/闸门/实时输出电平/轮次指标/打断与停口令调参/`playbackGain` 与口型短停顿保持 `0–800 ms` 滑杆/`raisedBoostDB` 滑杆/视线软闸门与静音调试开关/M_bargein/DEBUG TTS 网络探针） |
 | `App/MiniMate/Resources/Avatar/` | 真机打包 3D 资产：`minimate.usdz` 与 `minimate.actions.json`（由 `Assets/avatar/auto-build` 产出并字节同步） |
-| `Packages/MiniMateKit/Sources/MMCore/` | 零外部依赖核心领域模型与基础设施：`Clock`/`SystemClock`、`EmotionTag`、`ActionTag`、`UserEmotion`、`AssistantCommand`、`AvatarCue`、`PlaybackResult`、`ConnectionState`、`GateState`/`GateThreshold`/`GazeGateDecision`、`BargeInReason`/`ConversationEvent`、`Metrics/LatencyRecorder`、`Metrics/StabilitySessionRecorder` |
+| `Packages/MiniMateKit/Sources/MMCore/` | 零外部依赖核心领域模型与基础设施：`Clock`/`SystemClock`、`EmotionTag`、`ActionTag`、`UserEmotion`、`AssistantCommand`、`AvatarCue`、`PlaybackResult`、`ConnectionState`、`GateState`/`GateThreshold`/`GazeGateDecision`、`BargeInReason`/`ConversationEvent`、`Metrics/LatencyRecorder`、`Metrics/StabilitySessionRecorder`、`TextLLMProvider`/`TextLLMError`、`MemoryContextRefresh`/`MemoryRefreshReason`、`SceneLifecycle`场景状态/代际守卫 |
 | `Packages/MiniMateKit/Sources/MMDiagnostics/` | 端侧能力探测（V1–V3：`ARKitProbe`、`FoundationModelsProbe`、`NLEmbeddingProbe`、`SpeechProbes`、`EmbeddingSmokeTest`）与 `DiagnosticsRunner` |
 | `Packages/MiniMateKit/Sources/MMSecurity/` | 厂商无关多供应商配置与安全存储：`ProviderRole`、`ProviderProfile`、`ProviderProfileStore`（`JSONFileProviderProfileStore` / `InMemoryProviderProfileStore`）、按 `profileID: UUID` 键控的 `CredentialStore`/`KeychainCredentialStore` v2（主+副凭证） |
 | `Packages/MiniMateKit/Sources/MMPerception/` | 本地感知层：`PerceptionSource` 协议、`PerceptionFeatures`（含 `GestureKind.shush`）、`ARKitPerceptionSource`（`#if os(iOS)`，TrueDepth + 12 Hz Vision 手势与并行人脸框 ROI + 1.5 s 遮挡缓存 + 热降频）、`ScriptedPerceptionSource`、`FaceSignalDeriver`、`HandGestureClassifier`（`wave`/`heart`/`thumbsUp`/`shush`）、`LookingAtScreenDetector`、`OneEuroFilter`、`ThermalGesturePolicy` |
@@ -19,7 +19,7 @@
 | `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2 主力云端适配器：`TagParser`、`SentenceSplitter`、`ActionTimingResolver`（`<act>` 字级 `AudioTimeMark` 匹配/词内插值/字数比例回退与 `SentenceActionSchedule` 首句流式动态校准）、`Persona`（+ `Resources/persona.md`）、`ConversationEngine`/`RealtimeTextConversationEngine`（含 `outputLevel → assistantAudioLevel` 转发与 `latestOutputLevel`/`outputLevelHoldDuration` 诊断）、`TurnCoordinator`/`TurnMetrics`、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`（Manual commit/create）、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`，含半死连接安全重试）、`TTSNetworkProbe`（DEBUG 临时诊断）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
-| `Packages/MiniMateKit/Sources/MMMemory/` | 本地记忆存储，含四个 SwiftData 模型、`MemoryStore` 与冷启动修复、`TurnRecorder` 顺序写入和停止屏障、`TokenEstimator`。`MemoryStore.preview()` 读取真实库中的轮次计数与首尾文本。 |
+| `Packages/MiniMateKit/Sources/MMMemory/` | 本地记忆存储，含四个 SwiftData 模型、`MemoryStore` 与冷启动修复、`TurnRecorder` 顺序写入和停止屏障、`TokenEstimator`。`MemoryStore.preview()`读取轮次计数与首尾文本；`ContextTypes`公开值快照、`SessionContextBuilder`本地分段预算（人格仅诊断）、`MoodTrend`最近三会话、`FactMerger`纯合并；`MemoryMaintenance`单flight FIFO、30秒deadline/结构重试、原子commit与pending恢复。生产依赖仍仅MMCore。 |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`、`MMMemoryTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
@@ -89,3 +89,10 @@
   - API Key 仅存 iOS Keychain（App）或环境变量（CLI），**严禁写入仓库、日志或测试夹具**。
   - `debug/`：真机导出的临时录制与指标原始数据，仅作分析参考，不作为代码依赖。
   - `docs/handoffs/`：历史执行单只读留档，**严禁移动、重命名或删除**。
+
+## 5. US1 Mock工程链路入口
+
+`MMCore/TextLLMProvider.swift`定义无厂商字段的JSON边界；`MMConversation/Text/MockTextLLMProvider.swift`是确定性原文摘要模拟。`RealtimeTextConversationEngine.refreshMemoryContext`是可选闭包，20轮安全重建与重连每批刷新一次，复用逻辑录制sessionID，nil保持旧行为。
+`AppComposition`在Debug构建默认启用Mock，无需启动参数；唯一store/recorder指向`Application Support/MemoryMock-v1/memory.store`。Release仍原库原录制，无Mock维护和上下文注入。DEBUG面板展示Mock/隔离标识、只读事实/摘要、维护状态与人格估算，并提供严格请求匹配的虚构三会话演示。后台stop后final、前台/冷启动恢复pending；Release无Mock维护/演示脚本。不得以此宣称真实质量或时效验收。
+
+情绪段默认本地预算150；`ContextBudget.normalizedMoodBudget`处理DEBUG滑块100...500/步长10的有限/非有限输入。`AppComposition.memoryMoodBudget`仅DEBUG内存状态，`AvatarScene`转发读写，调试面板在Mock guard外显示滑块，下一阶段替换provider后保留；setter仅赋值，`buildMemoryContext`每次读取最新值，不因拖动重连或请求模型，重启复位150。Release不包含该调节入口。

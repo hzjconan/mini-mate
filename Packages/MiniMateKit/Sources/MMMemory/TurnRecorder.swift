@@ -11,7 +11,8 @@ public final class TurnRecorder: Sendable {
 
     @MainActor
     public init(store: MemoryStore, vendor: String,
-                onWriteStatus: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+                onWriteStatus: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+                onCommittedEvent: @escaping @MainActor @Sendable (ConversationRecordingEvent) -> Void = { _ in }) {
         let (stream, input) = AsyncStream<Input>.makeStream()
         self.input = input
         Task { @MainActor in
@@ -21,15 +22,20 @@ public final class TurnRecorder: Sendable {
                 var committed = 0
                 do {
                     for event in pending {
+                        let wasCommitted: Bool
                         switch event {
                         case .sessionStarted(let id, let date):
+                            wasCommitted = try store.session(id) != nil
                             try store.start(id, at: date, vendor: vendor, mode: "online")
                         case .turnFinished(let id, let turn):
+                            wasCommitted = try store.turns(in: id).contains { $0.turn.id == turn.id }
                             try store.append(turn, to: id)
                         case .sessionEnded(let id, let date):
+                            wasCommitted = try store.session(id)?.endedAt != nil
                             try store.end(id, at: date)
                         }
                         committed += 1
+                        if !wasCommitted { onCommittedEvent(event) }
                     }
                     pending.removeAll(keepingCapacity: true)
                     if committed > 0 { onWriteStatus(true) }

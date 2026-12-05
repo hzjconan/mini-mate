@@ -163,3 +163,80 @@ public final class MemoryStore {
         return MemoryPreview(count: count, first: earliest, recent: latest)
     }
 }
+
+// Public memory APIs return value copies, never ModelContext or @Model objects.
+extension MemoryStore {
+    public func memoryFacts() throws -> [MemoryFactSnapshot] {
+        try facts().map { MemoryFactSnapshot(id: $0.id, category: $0.category, key: $0.key, content: $0.content,
+            sourceSessionID: $0.sourceSessionID, createdAt: $0.createdAt,
+            lastConfirmedAt: $0.lastConfirmedAt, isObsolete: $0.isObsolete) }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+    private func snapshot(_ summary: SessionSummary, sessionID: UUID) -> SummarySnapshot {
+        SummarySnapshot(id: summary.id, sessionID: sessionID, kind: summary.kind, text: summary.text,
+            firstTurn: summary.firstTurn, lastTurn: summary.lastTurn, createdAt: summary.createdAt)
+    }
+    public func memorySummaries() throws -> [SummarySnapshot] {
+        try context.fetch(FetchDescriptor<ConversationSession>()).flatMap { session in
+            session.summaries.map { snapshot($0, sessionID: session.id) }
+        }.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+    public func moodSessions() throws -> [MoodSessionSnapshot] {
+        try context.fetch(FetchDescriptor<ConversationSession>()).map {
+            MoodSessionSnapshot(id: $0.id, startedAt: $0.startedAt, endedAt: $0.endedAt,
+                                userEmotions: $0.turns.sorted { $0.index < $1.index }.map(\.userEmotion))
+        }
+    }
+    public func memorySession(id: UUID) throws -> MemorySessionSnapshot? {
+        guard let session = try findSession(id) else { return nil }
+        return MemorySessionSnapshot(id: id, endedAt: session.endedAt, isSummarized: session.isSummarized,
+            turns: session.turns.sorted { $0.index < $1.index }.map(\.record),
+            summaries: session.summaries.map { snapshot($0, sessionID: id) })
+    }
+    public func pendingMemorySessionIDs() throws -> [UUID] {
+        try context.fetch(FetchDescriptor<ConversationSession>()).filter {
+            $0.endedAt != nil && !$0.isSummarized && !$0.turns.isEmpty
+        }.sorted { $0.startedAt == $1.startedAt ? $0.id.uuidString < $1.id.uuidString : $0.startedAt < $1.startedAt }.map(\.id)
+    }
+    public func commitMemory(sessionID: UUID, kind: String, coveredTurns: Int,
+                             extraction: MemoryExtraction, at: Date) throws -> MaintenanceResult {
+        var committed = false
+        try write {
+            guard let session = try findSession(sessionID) else { throw MemoryMaintenanceError.missingSession }
+            guard ["rolling", "final"].contains(kind), coveredTurns > 0, coveredTurns <= session.turns.count,
+                  kind != "final" || (session.endedAt != nil && coveredTurns == session.turns.count)
+            else { throw MemoryMaintenanceError.staleSnapshot }
+            if session.summaries.contains(where: { $0.kind == kind && $0.lastTurn == coveredTurns }) { return }
+            guard !extraction.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  extraction.summary.count <= 200 else { throw MemoryMaintenanceError.invalidExtraction }
+            if let previous = session.summaries.first(where: { $0.kind == kind }) {
+                guard previous.lastTurn <= coveredTurns else { throw MemoryMaintenanceError.staleSnapshot }
+                previous.text = extraction.summary
+                previous.firstTurn = 1
+                previous.lastTurn = coveredTurns
+                previous.createdAt = at
+            } else {
+                context.insert(SessionSummary(StoredSummary(id: UUID(), kind: kind, text: extraction.summary,
+                    firstTurn: 1, lastTurn: coveredTurns, createdAt: at), session: session))
+            }
+            if kind == "final" {
+                let merged = FactMerger().merge(existing: try memoryFacts(), extracted: extraction.facts,
+                    obsolete: extraction.obsolete, sourceSessionID: sessionID, now: at)
+                let models = try context.fetch(FetchDescriptor<MemoryFact>())
+                let byID = Dictionary(uniqueKeysWithValues: models.map { ($0.id, $0) })
+                for fact in merged.facts {
+                    if let model = byID[fact.id] {
+                        model.lastConfirmedAt = fact.lastConfirmedAt
+                        model.isObsolete = fact.isObsolete
+                    } else {
+                        context.insert(MemoryFact(StoredFact(id: fact.id, category: fact.category, key: fact.key,
+                            content: fact.content, sourceSessionID: fact.sourceSessionID, createdAt: fact.createdAt,
+                            lastConfirmedAt: fact.lastConfirmedAt, isObsolete: fact.isObsolete)))
+                    }
+                }
+                session.isSummarized = true
+            }
+            committed = true
+        }
+        return MaintenanceResult(sessionID: sessionID, kind: kind, coveredTurns: coveredTurns, committed: committed)
+    }
+}

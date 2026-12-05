@@ -40,6 +40,8 @@
 - **iOS `installTap` 100 ms 钳制与 006 双挂件无嘴死区陷阱**：iOS `AVAudioNode.installTap` 会被系统静默钳制至 ~100 ms（且位于 `playbackGain` 之后）→ 须改用 `OutputLevelEnvelope` 预增益 20 ms 对数包络 + `AVAudioEngineIO` 40 Hz 定时器采样，且所有归零 `yield(0)` 须统一经 `outputLevelQueue.async` 序列化防多线程乱序导致句间张嘴卡死；`RuleBasedEmotionStateMachine` 处理 `assistantAudioLevel` 须双放行 `.speaking || isCueActive`（兼顾 005 CV-2）且 Step 1 底色层须滤除 `jawOpen`；006 2D 嘴部（`omega_ribbon` / `open_mouth_disc`）须用精确三角网格 BVH 采样与 Z4b 配方保证 `max_dead == 0 && max_body_dead == 0`。
 - **Manual 模式 `TurnMetrics` 埋点与口径陷阱**：Manual 模式下服务端不提供 `speechEnded`，`userStoppedAt` 位于 800 ms 本地拖尾之后；`M_answer` 起点须为 `estimatedSpeechEndAt ?? userStoppedAt`（仅 Energy 本地 close 使用 `processInputChunk` 顶部 `now - closeSilenceDuration`，非 Energy/唤醒上限/flush 兜底/服务端事件一律保持 `nil` 禁止用 `userStoppedAt` 伪造 `0 ms`）；`M_feedback` 起点保留本地端点确认（SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking）；`turn_first_text` 含 `turn_manual_commit`，各分段之和 ≠ `M_answer`。
 
+- `[004 US1 第一阶段]` 用户验收：默认Debug部署启用独立持久Mock记忆库（无需启动参数），完整实现记忆存储、事实合并、上下文组装、情绪趋势、维护事务/重试、20轮与重连刷新；情绪预算150，Debug滑块100–500/步长10且模型替换后保留。独立复审4轮通过；Swift全量433项、Realtime64、targeted33及Debug/Release模拟器构建通过。未做真机链路操作；真实模型适配、token校准、SC-001/SC-002留第二阶段，禁止将Mock验收称为US1全部完成。
+
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
 - `[004 Phase 1–2 / T001–T009]` 已收口，用户真机验收通过。App 使用 `MMMemory` 的 SwiftData 磁盘库，完成四模型、增删查、冷启动补齐 `endedAt` 和带 10% 余量的 `TokenEstimator`。`ConversationRecordingEvent` 从实时引擎顺序交付给 `TurnRecorder`，使用原始轮次 ID 去重，停止时等待最后一批写入。Debug 对话面板从同一磁盘库显示计数、最早一轮和最近两轮的双方文本。三轮复审通过，全量 **395/395（45 suites）**，Debug/Release 模拟器构建及生成权限文案核对通过。离线意图与预置短句资源仍待 T025、T036 填充。

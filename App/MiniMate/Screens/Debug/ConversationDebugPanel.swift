@@ -11,6 +11,9 @@ struct ConversationDebugPanel: View {
     #if DEBUG
     @State private var savedMemory: MemoryPreview?
     @State private var memoryReadFailed = false
+    @State private var memoryFacts: [MemoryFactSnapshot] = []
+    @State private var memorySummaries: [SummarySnapshot] = []
+    @State private var importingMemoryDemo = false
     #endif
 
     private static let metricKeys: [String] = [
@@ -369,6 +372,9 @@ struct ConversationDebugPanel: View {
         .task(id: scene.savedMemoryRevision) {
             do {
                 savedMemory = try scene.savedMemoryPreview()
+                let snapshot = try scene.memoryDebugSnapshot()
+                memoryFacts = snapshot.facts
+                memorySummaries = snapshot.summaries
                 memoryReadFailed = savedMemory == nil
             } catch {
                 savedMemory = nil
@@ -382,6 +388,29 @@ struct ConversationDebugPanel: View {
     #if DEBUG
     private var savedTurnsSection: some View {
         Section("对话保存") {
+            LabeledContent("情绪段本地预算", value: scene.memoryMoodBudget.formatted())
+            Slider(value: Binding(
+                get: { Double(scene.memoryMoodBudget) },
+                set: { scene.setMemoryMoodBudget($0) }
+            ), in: 100...500, step: 10)
+            Text("下次上下文组装生效；重启复位150。").font(.caption).foregroundStyle(.secondary)
+            if scene.isMemoryMock {
+                Text("记忆模型：Mock / 独立测试库").font(.headline).foregroundStyle(.orange)
+                Text("虚构演示与原文摘要模拟，不能证明真实模型抽取质量。").font(.caption)
+                Button("导入固定记忆演示脚本") {
+                    importingMemoryDemo = true
+                    Task { await scene.importMemoryDemo(); importingMemoryDemo = false }
+                }.disabled(importingMemoryDemo)
+            }
+            Text(scene.memoryMaintenanceStatus)
+            if !scene.memoryPersonaDiagnostic.isEmpty { Text(scene.memoryPersonaDiagnostic).font(.caption) }
+            ForEach(memoryFacts, id: \.id) { fact in
+                Text("\(fact.isObsolete ? "[过时] " : "")\(fact.key)：\(fact.content)")
+                    .font(.caption).foregroundStyle(fact.isObsolete ? .secondary : .primary)
+            }
+            ForEach(memorySummaries.sorted { $0.createdAt < $1.createdAt }, id: \.id) { summary in
+                Text("[\(summary.kind)] \(summary.text)").font(.caption)
+            }
             if scene.hasMemoryWriteFailure {
                 Text("保存失败").foregroundStyle(.orange)
             }

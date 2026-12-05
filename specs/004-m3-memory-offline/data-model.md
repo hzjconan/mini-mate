@@ -37,7 +37,7 @@
 |---|---|---|
 | `id` | `UUID` | |
 | `kind` | `String` | `final`（会话结束）/ `rolling`（会话内中间摘要） |
-| `text` | `String` | ≤ 300 字 |
+| `text` | `String` | ≤ 200 Character |
 | `coversTurnRange` | `ClosedRange<Int>` 编码为两个 `Int` | |
 | `createdAt` | `Date` | |
 
@@ -71,16 +71,16 @@
 |---|---|---|
 | `sessions` | `Int` | 统计的会话数（≤ 3） |
 | `distribution` | `[UserEmotion: Int]` | |
-| `dominant` | `UserEmotion?` | 占比 ≥ 50% 时给出 |
+| `dominant` | `UserEmotion?` | 唯一最大值且占比 ≥ 50% 时给出；平局nil |
 
 ### ContextBudget
 
 | 段 | 预算（估算 token） |
 |---|---|
-| 人格 + 标签协议 | ≤ 800 |
+| 人格 + 标签协议 | 800诊断参考，完整保留不阻断 |
 | 长期事实 | ≤ 500 |
 | 摘要（最近 2 次 `final` + 本会话 `rolling`） | ≤ 500 |
-| 情绪趋势 | ≤ 50 |
+| 情绪趋势 | 默认≤150；DEBUG滑块100...500、步长10，重启复位150 |
 
 ## 资源文件
 
@@ -112,3 +112,5 @@
 | `action` | `ActionTag?` | |
 | `emotion` | `EmotionTag` | |
 | `replyCategory` | `String` | 对应 `PresetPhrase.category` |
+
+持久schema保持不变。公开快照均值拷贝，不暴露SwiftData对象；recentTurns独立300本地估算预算。固定尾注计入第一个存在的记忆段。

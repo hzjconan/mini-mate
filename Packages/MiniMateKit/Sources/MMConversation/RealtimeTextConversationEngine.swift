@@ -114,7 +114,8 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
         clock: any MMCore.Clock = SystemClock(),
         config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig(),
-        onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil
+        onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
+        refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil
     ) {
         let eventPair = AsyncStream<ConversationEvent>.makeStream(bufferingPolicy: .bufferingNewest(256))
         let diagnosticsPair = AsyncStream<ConversationDiagnosticsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(32))
@@ -131,6 +132,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
             clock: clock,
             config: config,
             onRecordingEvent: onRecordingEvent,
+            refreshMemoryContext: refreshMemoryContext,
             emitEvent: { event in
                 eventPair.1.yield(event)
             },
@@ -283,8 +285,11 @@ private actor EngineActor {
     private let clock: any MMCore.Clock
     private var config: RealtimeTextConversationEngineConfig
     private let onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)?
+    private let refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)?
     private var recordingSessionID: UUID?
     private var recordingTurns: [UUID: RecordingTurn] = [:]
+    private var completedRecordingTurns = 0
+    private var lastRollingAttemptTurns = 0
 
     private struct RecordingTurn {
         let startedAt: Date
@@ -319,6 +324,8 @@ private actor EngineActor {
     private var isReconnecting = false
     private var isInterruptedBySystem = false
     private var sessionGeneration: UInt64 = 0
+    private var endedOutputGeneration: UInt64?
+    private var endedOutputError: (any Error)?
     private var reconnectGeneration: UInt64 = 0
 
     private var connectionState: ConnectionState = .lost
@@ -392,6 +399,7 @@ private actor EngineActor {
         clock: any MMCore.Clock,
         config: RealtimeTextConversationEngineConfig,
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)?,
+        refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)?,
         emitEvent: @escaping @Sendable (ConversationEvent) -> Void,
         emitDiagnostics: @escaping @Sendable (ConversationDiagnosticsSnapshot) -> Void
     ) {
@@ -410,6 +418,7 @@ private actor EngineActor {
         self.clock = clock
         self.config = config
         self.onRecordingEvent = onRecordingEvent
+        self.refreshMemoryContext = refreshMemoryContext
         self.emitEvent = emitEvent
         self.emitDiagnostics = emitDiagnostics
         self.voiceGate = self.voiceGateFactory(config.voiceGateKind, config.voiceGateParams)
@@ -3049,6 +3058,13 @@ private actor EngineActor {
         }
         archiveTurnIfNeeded(turnID)
         emitCurrentDiagnostics()
+        if refreshMemoryContext != nil, completedRecordingTurns - lastRollingAttemptTurns >= 20,
+           turnCoordinator.activeTurnID == nil, isStarted, !isStopping, !isMuted,
+           gazeDecision != .paused, !isInterruptedBySystem, !isReconnecting {
+            lastRollingAttemptTurns = completedRecordingTurns
+            scheduleReconnectLoop(reasonError: nil, closeExistingSession: true, immediateFirstAttempt: true,
+                                  memoryReason: .rolling)
+        }
     }
 
     private func isTurnActiveForPrefetch(_ turnID: UUID) -> Bool {
@@ -3141,8 +3157,19 @@ private actor EngineActor {
               gazeDecision != .paused
         else { return }
 
+        endedOutputGeneration = generation
+        endedOutputError = error
         if let turnID = turnCoordinator.activeTurnID {
             finishRecordingTurn(turnID, interrupted: true)
+        }
+        if isReconnecting {
+            // A rolling refresh already owns the reconnect task. Remember actual stream loss
+            // so a later extraction failure cannot preserve this now-dead connection.
+            connectionState = .lost
+            if let error { lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error) }
+            emit(.connectionStateChanged(.lost))
+            emitCurrentDiagnostics()
+            return
         }
         scheduleReconnectLoop(reasonError: error, closeExistingSession: true)
     }
@@ -3154,7 +3181,8 @@ private actor EngineActor {
         reasonError: (any Error)?,
         closeExistingSession: Bool,
         immediateFirstAttempt: Bool = false,
-        preservePendingWakeTurn: Bool = false
+        preservePendingWakeTurn: Bool = false,
+        memoryReason: MemoryRefreshReason = .reconnect
     ) {
         guard startAttemptID == nil, !isReconnecting else { return }
         reconnectGeneration &+= 1
@@ -3170,7 +3198,8 @@ private actor EngineActor {
                 closeExistingSession: closeExistingSession,
                 immediateFirstAttempt: immediateFirstAttempt,
                 preservePendingWakeTurn: preservePendingWakeTurn,
-                myReconnectGen: myReconnectGen
+                myReconnectGen: myReconnectGen,
+                memoryReason: memoryReason
             )
         }
     }
@@ -3180,7 +3209,8 @@ private actor EngineActor {
         closeExistingSession: Bool,
         immediateFirstAttempt: Bool,
         preservePendingWakeTurn: Bool,
-        myReconnectGen: UInt64
+        myReconnectGen: UInt64,
+        memoryReason: MemoryRefreshReason
     ) async {
         guard isReconnecting, reconnectGeneration == myReconnectGen else { return }
         defer {
@@ -3220,10 +3250,37 @@ private actor EngineActor {
             return
         }
 
+        if let refreshMemoryContext, let logicalSessionID = recordingSessionID {
+            do {
+                let extra = try await refreshMemoryContext(MemoryContextRefresh(sessionID: logicalSessionID,
+                    completedTurns: completedRecordingTurns, reason: memoryReason))
+                guard reconnectGeneration == myReconnectGen, recordingSessionID == logicalSessionID,
+                      isStarted, !isStopping, !isMuted, gazeDecision != .paused,
+                      !isInterruptedBySystem, !Task.isCancelled else { return }
+                context?.extraInstructions = extra
+            } catch {
+                guard reconnectGeneration == myReconnectGen, isStarted, !isStopping,
+                      !isMuted, gazeDecision != .paused, !isInterruptedBySystem,
+                      !Task.isCancelled else { return }
+                // A failed rolling attempt keeps the existing connection and context.
+                // Connection loss may still reconnect with the most recent committed context.
+                if memoryReason == .rolling, endedOutputGeneration != sessionGeneration { return }
+            }
+        }
+        guard reconnectGeneration == myReconnectGen, isStarted, !isStopping, !isMuted,
+              gazeDecision != .paused, !isInterruptedBySystem, !Task.isCancelled else { return }
+
+        if memoryReason == .rolling, endedOutputGeneration == sessionGeneration, isNonRetryable(endedOutputError) {
+            connectionState = .lost
+            emit(.connectionStateChanged(.lost))
+            emitCurrentDiagnostics()
+            return
+        }
+
         if closeExistingSession {
             await session?.close()
-            session = nil
             guard reconnectGeneration == myReconnectGen else { return }
+            session = nil
         }
         sessionGeneration &+= 1
 
@@ -3516,6 +3573,8 @@ private actor EngineActor {
         guard let onRecordingEvent, recordingSessionID == nil else { return }
         let id = UUID()
         recordingSessionID = id
+        completedRecordingTurns = 0
+        lastRollingAttemptTurns = 0
         onRecordingEvent(.sessionStarted(id, date))
     }
 
@@ -3529,6 +3588,7 @@ private actor EngineActor {
         let answerLatencyMs = metricsByTurn[turnID]?.mAnswer.flatMap { answer in
             answer >= 0 ? Int(exactly: (answer * 1000).rounded()) : nil
         }
+        completedRecordingTurns += 1
         onRecordingEvent?(.turnFinished(sessionID, RecordedTurn(
             id: turnID,
             startedAt: snapshot.startedAt,

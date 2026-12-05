@@ -40,7 +40,7 @@
 | VI. 简单优先 | ✅ 不引入向量数据库；事实条目少，全部按类别与时间排序后截断即可 |
 | VII. 隐私与密钥 | ✅ 本地存储、可查看可删除可清空 |
 
-无违反项。
+无违反项。第一阶段Debug构建默认启用独立持久Mock库，无需启动参数，真实持久化/维护链路仅文本模型Mock；Release保留原库与原有录制且无Mock维护；不读取配置、不发真实模型请求。后台stop结束会话后final，冷启动/前台recoverPending。人格800仅参考，超限提示不阻断；情绪默认150，DEBUG可调100...500/步长10（组合根内存值，重启复位150，仅下次build生效、不触发重连或模型调用，滑块独立于provider类型，下一阶段替换Mock后保留）；记忆各段按本地估算限制，真实token校准在第二阶段作为接入门禁。SC-001/SC-002真实质量/时效尚未验收，独立Mock库不能作为其证明。查看删除清空页面属于后续US4；当前仅Debug只读入口。
 
 ## Project Structure
 
@@ -75,7 +75,7 @@ Packages/MiniMateKit/Sources/
 │   ├── FactMerger.swift               # 新旧事实合并（纯逻辑）
 │   └── MemoryMaintenance.swift        # 会话结束后摘要 + 抽取，失败重试
 ├── MMConversation/
-│   ├── Text/TextLLMProvider.swift     # 协议 + 选定厂商实现（非流式 JSON 输出）
+│   ├── Text/MockTextLLMProvider.swift # 成功Mock；协议位于MMCore/TextLLMProvider.swift
 │   ├── OfflineConversationEngine.swift
 │   ├── EngineSwitcher.swift           # 在线 / 离线切换（纯逻辑状态机 + NWPathMonitor 适配）
 │   ├── Offline/IntentMatcher.swift    # 关键词层 + NLEmbedding 层
