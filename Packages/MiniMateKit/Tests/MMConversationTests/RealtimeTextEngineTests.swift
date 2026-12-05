@@ -108,6 +108,7 @@ private final class EngineManualClock: MMCore.Clock, @unchecked Sendable {
 private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked Sendable {
     private struct State {
         var connected = false
+        var instructions: [String] = []
         var connectCount = 0
         var sentChunkCount = 0
         var sentByteCount = 0
@@ -165,6 +166,7 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         releaseFinishUserTurn()
     }
 
+    var instructions: [String] { state.withLock { $0.instructions } }
     var connectCount: Int { state.withLock { $0.connectCount } }
     var sentChunkCount: Int { state.withLock { $0.sentChunkCount } }
     var sentByteCount: Int { state.withLock { $0.sentByteCount } }
@@ -209,6 +211,7 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     func connect(instructions: String) async throws {
         state.withLock { s in
             s.connectCount += 1
+            s.instructions.append(instructions)
         }
         if suspendsConnect {
             await withCheckedContinuation { continuation in
@@ -486,7 +489,8 @@ private func makeEngine(
     reconnectDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)],
     stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
     bargeInParams: BargeInParams = BargeInParams(),
-    recorded: RecordedEvents? = nil
+    recorded: RecordedEvents? = nil,
+    refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil
 ) -> RealtimeTextConversationEngine {
     RealtimeTextConversationEngine(
         audioIO: audioIO,
@@ -512,7 +516,8 @@ private func makeEngine(
         ),
         onRecordingEvent: recorded.map { recorder in
             { @Sendable event in recorder.append(event) }
-        }
+        },
+        refreshMemoryContext: refresh
     )
 }
 
@@ -5246,5 +5251,192 @@ struct RealtimeTextEngineTests {
         #expect(diag.latencyRecorder.count(for: TurnMetrics.endpointMetricKey) == 0)
 
         await engine.stop()
+    }
+}
+
+
+private actor RefreshRecorder {
+    var requests: [MemoryContextRefresh] = []
+    func refresh(_ request: MemoryContextRefresh) -> String? {
+        requests.append(request)
+        return "REFRESHED MEMORY"
+    }
+}
+extension RealtimeTextEngineTests {
+    @Test func memoryReconnectRefreshRunsOnceBeforeRetryAttempts() async throws {
+        let clock = EngineManualClock(), first = ControlledRealtimeSession()
+        let failed = ControlledRealtimeSession(connectError: RealtimeError.network(underlying: "fixture")), ready = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [first, failed, ready]), records = RecordedEvents(), refresh = RefreshRecorder()
+        let engine = makeEngine(audioIO: FakeAudioIO(clock:clock), sessionFactory:factory,tts:FakeTTSProvider(clock:clock),clock:clock,
+                                reconnectDelays:[.milliseconds(1),.milliseconds(2)],recorded:records,refresh:{ await refresh.refresh($0) })
+        try await startStandardEngine(engine:engine)
+        first.finishOutput(throwing: RealtimeError.network(underlying: "lost"))
+        #expect(await spinUntilAsync { await refresh.requests.count == 1 })
+        #expect(await spinUntil { clock.sleepRequests.contains(0.001) })
+        clock.advance(by:1)
+        #expect(await spinUntil { failed.connectCount == 1 })
+        #expect(await spinUntil { clock.sleepRequests.contains(0.002) })
+        clock.advance(by:1)
+        #expect(await spinUntil { ready.connectCount == 1 })
+        #expect(await refresh.requests.count == 1)
+        #expect(await refresh.requests.first?.reason == .reconnect)
+        #expect(records.events.filter { if case .sessionStarted = $0 { true } else { false } }.count == 1)
+        await engine.stop()
+    }
+}
+
+
+private actor BlockingMemoryRefresh {
+    var requests: [MemoryContextRefresh] = []
+    var waiter: CheckedContinuation<String?, Never>?
+    var finished = false
+    func call(_ request: MemoryContextRefresh) async -> String? {
+        requests.append(request)
+        return await withCheckedContinuation { waiter = $0 }
+    }
+    func release() { waiter?.resume(returning: "OBSOLETE REFRESH"); waiter = nil; finished = true }
+}
+extension RealtimeTextEngineTests {
+    @Test func memoryRollingWaitsForTwentyCompletedTurnsAndPreservesLogicalSession() async throws {
+        let clock = EngineManualClock(), first = ControlledRealtimeSession(), second = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions:[first,second]), records = RecordedEvents(), refresh = RefreshRecorder()
+        let engine = makeEngine(audioIO:FakeAudioIO(clock:clock),sessionFactory:factory,tts:FakeTTSProvider(clock:clock),clock:clock,
+                                recorded:records,refresh:{ await refresh.refresh($0) })
+        let events = EventRecorder(), eventTask = startEventRecorder(engine:engine,recorder:events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine:engine)
+        for n in 1...20 {
+            first.emit(.speechStarted)
+            first.emit(.speechEnded)
+            first.emit(.userTranscript("轮次\(n)",isFinal:true))
+            first.emit(.responseDone)
+            #expect(await spinUntil { events.count(of:.assistantSpeechEnded) == n })
+            if n == 19 {
+                #expect(factory.factoryCallCount == 1)
+                #expect(await refresh.requests.isEmpty)
+            }
+        }
+        #expect(await spinUntil { second.connectCount == 1 })
+        #expect(await refresh.requests.count == 1)
+        #expect(await refresh.requests.first?.completedTurns == 20)
+        #expect(await refresh.requests.first?.reason == .rolling)
+        #expect(second.instructions.first?.contains("REFRESHED MEMORY") == true)
+        #expect(first.closeCount == 1)
+        await engine.stop()
+        #expect(records.turns.count == 20)
+        let sessionIDs = records.events.compactMap { event -> UUID? in
+            switch event { case .sessionStarted(let id,_), .sessionEnded(let id,_), .turnFinished(let id,_): id }
+        }
+        #expect(Set(sessionIDs).count == 1)
+    }
+    @Test func oldMemoryRefreshCannotConnectAfterStopMuteOrPause() async throws {
+        for boundary in 0..<3 {
+            let clock = EngineManualClock(), first = ControlledRealtimeSession(), second = ControlledRealtimeSession()
+            let audio = FakeAudioIO(clock:clock), factory = SessionFactoryBox(sessions:[first,second]), blocker = BlockingMemoryRefresh()
+            let engine = makeEngine(audioIO:audio,sessionFactory:factory,tts:FakeTTSProvider(clock:clock),clock:clock,
+                                    recorded:RecordedEvents(),refresh:{ await blocker.call($0) })
+            try await startStandardEngine(engine:engine)
+            first.finishOutput(throwing:RealtimeError.network(underlying:"fixture"))
+            #expect(await spinUntilAsync { await blocker.requests.count == 1 })
+            let before = first.sentChunkCount
+            audio.emitInput(makeSineChunk())
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= 1 })
+            #expect(first.sentChunkCount == before)
+            if boundary == 0 { await engine.stop() }
+            else if boundary == 1 {
+                engine.setMuted(true)
+                #expect(await spinUntilAsync { await engine.currentDiagnostics().gateState == .muted })
+            } else {
+                engine.setGazeDecision(.paused)
+                #expect(await spinUntilAsync { await engine.currentDiagnostics().gazeDecision == .paused })
+            }
+            await blocker.release()
+            clock.advance(by:10)
+            // A MainActor-free yield barrier lets the resumed engine validate its stale generation.
+            for _ in 0..<100 { await Task.yield() }
+            #expect(factory.factoryCallCount == 1)
+            #expect(second.connectCount == 0)
+            await engine.stop()
+        }
+    }
+}
+
+private actor FailingFirstMemoryRefresh {
+    var requests: [MemoryContextRefresh] = []
+    func call(_ request: MemoryContextRefresh) throws -> String? {
+        requests.append(request)
+        if requests.count == 1 { throw TextLLMError.unavailable }
+        return "SECOND ROLLING CONTEXT"
+    }
+}
+extension RealtimeTextEngineTests {
+    @Test func failedMemoryRollingKeepsConnectionUntilAnotherTwentyTurns() async throws {
+        let clock = EngineManualClock(), first = ControlledRealtimeSession(), second = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions:[first,second]), refresh = FailingFirstMemoryRefresh()
+        let engine = makeEngine(audioIO:FakeAudioIO(clock:clock),sessionFactory:factory,tts:FakeTTSProvider(clock:clock),clock:clock,
+                                recorded:RecordedEvents(),refresh:{ try await refresh.call($0) })
+        let events = EventRecorder(), eventTask = startEventRecorder(engine:engine,recorder:events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine:engine)
+        for n in 1...40 {
+            first.emit(.speechStarted); first.emit(.speechEnded)
+            first.emit(.userTranscript("轮次\(n)",isFinal:true)); first.emit(.responseDone)
+            #expect(await spinUntil { events.count(of:.assistantSpeechEnded) == n })
+            if n == 20 { #expect(await spinUntilAsync { await refresh.requests.count == 1 }) }
+            if n == 39 {
+                #expect(await refresh.requests.count == 1)
+                #expect(first.closeCount == 0)
+                #expect(factory.factoryCallCount == 1)
+            }
+        }
+        #expect(await spinUntil { second.connectCount == 1 })
+        #expect(await refresh.requests.map(\.completedTurns) == [20,40])
+        #expect(second.instructions.first?.contains("SECOND ROLLING CONTEXT") == true)
+        await engine.stop()
+    }
+}
+
+private actor SuspendedRollingRefresh {
+    var calls = 0
+    var waiter: CheckedContinuation<String?, any Error>?
+    func call(_ request: MemoryContextRefresh) async throws -> String? {
+        calls += 1
+        return try await withCheckedThrowingContinuation { waiter = $0 }
+    }
+    func release(failing: Bool) {
+        if failing { waiter?.resume(throwing:TextLLMError.unavailable) }
+        else { waiter?.resume(returning:"COMPLETED ROLLING REFRESH") }
+        waiter = nil
+    }
+}
+extension RealtimeTextEngineTests {
+    @Test(arguments:[false,true], [false,true])
+    func outputEndingDuringRollingRefreshStillReconnects(refreshFails: Bool, networkFailure: Bool) async throws {
+        let clock = EngineManualClock(), first = ControlledRealtimeSession(), second = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions:[first,second]), refresh = SuspendedRollingRefresh(), recorded = RecordedEvents()
+        let engine = makeEngine(audioIO:FakeAudioIO(clock:clock),sessionFactory:factory,tts:FakeTTSProvider(clock:clock),clock:clock,
+                                recorded:recorded,refresh:{ try await refresh.call($0) })
+        let events = EventRecorder(), eventTask = startEventRecorder(engine:engine,recorder:events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine:engine)
+        for n in 1...20 {
+            first.emit(.speechStarted); first.emit(.speechEnded)
+            first.emit(.userTranscript("轮次\(n)",isFinal:true)); first.emit(.responseDone)
+            #expect(await spinUntil { events.count(of:.assistantSpeechEnded) == n })
+        }
+        #expect(await spinUntilAsync { await refresh.waiter != nil })
+        if networkFailure { first.finishOutput(throwing:RealtimeError.network(underlying:"rolling connection lost")) }
+        else { first.finishOutput() }
+        // This state is a processing barrier: stream completion must be consumed before releasing the refresh.
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().connectionState == .lost })
+        await refresh.release(failing:refreshFails)
+        #expect(await spinUntil { second.connectCount == 1 })
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().connectionState == .connected })
+        #expect(await refresh.calls == 1)
+        #expect(factory.factoryCallCount == 2)
+        #expect(first.closeCount == 1)
+        if !refreshFails { #expect(second.instructions.first?.contains("COMPLETED ROLLING REFRESH") == true) }
+        await engine.stop()
+        #expect(recorded.events.filter { if case .sessionStarted = $0 { true } else { false } }.count == 1)
     }
 }
