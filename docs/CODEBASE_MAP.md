@@ -19,8 +19,8 @@
 | `Packages/MiniMateKit/Sources/MMConversation/` | 语音对话核心纯逻辑、通用传输、驱动注册表与 M2 主力云端适配器：`TagParser`、`SentenceSplitter`、`ActionTimingResolver`（`<act>` 字级 `AudioTimeMark` 匹配/词内插值/字数比例回退与 `SentenceActionSchedule` 首句流式动态校准）、`Persona`（+ `Resources/persona.md`）、`ConversationEngine`/`RealtimeTextConversationEngine`（含 `outputLevel → assistantAudioLevel` 转发与 `latestOutputLevel`/`outputLevelHoldDuration` 诊断）、`TurnCoordinator`/`TurnMetrics`、`RealtimeTextSession`/`FakeRealtimeTextSession`/`Realtime/BailianRealtimeSession.swift`（Manual commit/create）、`TTSProvider`/`TTSEmotionMapping`（泛化 `driverID`）/`FakeTTSProvider`/`TTS/DoubaoTTSProvider.swift`（+ `Resources/tts-emotion-doubao-tts.json`，含半死连接安全重试）、`TTSNetworkProbe`（DEBUG 临时诊断）、`Transport/`（`SecretRedactor`/`WebSocketTransport`/`HTTPStreamingTransport`/`FixtureRecordingTransport`/`GzipCodec`）、`Registry/`（`ProviderDriverDescriptor`/`ProviderRegistry`/`BuiltInMockDrivers`） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/` | 插件化 M2a 评测核心库（内部 target，供 CLI 与单测复用）：`ProbeArguments`、`ProbeReport`、`ProbeRunner`（按 `--driver <id>` 动态寻址，零硬编码厂商） |
 | `Packages/MiniMateKit/Sources/MMProbeCLI/` | macOS 命令行工具 `mm-probe` 入口（`list-drivers` / `realtime` / `tone-suite` / `tts` / `record-fixture`） |
-| `Packages/MiniMateKit/Sources/MMMemory/` | 跨会话记忆模块。T001 已建立可链接的 library product，业务类型由后续任务添加。 |
-| `Packages/MiniMateKit/Tests/` | Swift Testing 纯逻辑单元测试套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`，另有仅验证模块导入的 `MMMemoryTests`），macOS 下 `swift test` 直接运行 |
+| `Packages/MiniMateKit/Sources/MMMemory/` | 本地记忆存储，含四个 SwiftData 模型、`MemoryStore` 与冷启动修复、`TurnRecorder` 顺序写入和停止屏障、`TokenEstimator`。`MemoryStore.preview()` 读取真实库中的轮次计数与首尾文本。 |
+| `Packages/MiniMateKit/Tests/` | Swift Testing 套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`、`MMMemoryTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
 | `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `007-avatar-thinking-pose`，索引见 `specs/README.md`） |
@@ -31,7 +31,8 @@
 ## 2. 外部入口清单
 
 - **iOS App 入口**：`App/MiniMate/MiniMateApp.swift`（`@main MiniMateApp` → `HomeView`，注入 `AppComposition`）
-- **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`）
+- **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`，初始化磁盘存储并在冷启动恢复会话，为实时对话引擎接入 `TurnRecorder`）
+- **对话落盘**：`RealtimeTextConversationEngine` 在轮次终结时通过 `MMCore/ConversationRecordingEvent.swift` 的契约交付原始轮次 ID 和净文本。`AvatarScene` 停止对话时等待写入完成。`Debug/ConversationDebugPanel.swift` 的已保存轮次区块显示计数、最早一轮和最近两轮。
 - **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；内置 `AvatarDebugPanel` 实时观察、事件注入与 10 分钟 SC-006 稳定性压测导出；语音状态胶囊默认隐藏，仅在调试开关打开时底部居中显示）
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
 - **3D 资产构建管线**：
@@ -67,13 +68,14 @@
 ## 4. 依赖方向与禁改边界
 
 - **依赖方向（严格单向，禁止循环依赖）**：
-  - `App/MiniMate` → `MMCore`, `MMDiagnostics`, `MMSecurity`, `MMPerception`, `MMEmotion`, `MMAvatar`, `MMAudio`, `MMConversation`
+  - `App/MiniMate` → `MMCore`, `MMDiagnostics`, `MMSecurity`, `MMPerception`, `MMEmotion`, `MMAvatar`, `MMAudio`, `MMConversation`, `MMMemory`
   - `MMDiagnostics` → `MMCore`
   - `MMPerception` → `MMCore`（禁止反向依赖 `MMEmotion`）
   - `MMEmotion` → `MMCore`, `MMPerception`（禁止反向依赖 `MMAvatar`）
   - `MMAvatar` → `MMCore`, `MMEmotion`
   - `MMAudio` → `MMCore`
   - `MMConversation` → `MMCore`, `MMAudio`, `MMSecurity`（链接系统 `libz`）
+  - `MMMemory` → `MMCore`
   - `MMProbeCore` → `MMCore`, `MMAudio`, `MMConversation`, `MMSecurity`
   - `MMProbeCLI` → `MMProbeCore`
   - `MMSecurity` → 无包内依赖

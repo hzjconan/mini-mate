@@ -469,6 +469,15 @@ private func makeSilenceChunk(duration: TimeInterval = 0.02, sampleRate: Int = 1
     AudioChunk(samples: [Int16](repeating: 0, count: Int((Double(sampleRate) * duration).rounded())), sampleRate: sampleRate)
 }
 
+private final class RecordedEvents: Sendable {
+    private let storage = OSAllocatedUnfairLock(initialState: [ConversationRecordingEvent]())
+    func append(_ event: ConversationRecordingEvent) { storage.withLock { $0.append(event) } }
+    var events: [ConversationRecordingEvent] { storage.withLock { $0 } }
+    var turns: [RecordedTurn] {
+        events.compactMap { if case .turnFinished(_, let turn) = $0 { turn } else { nil } }
+    }
+}
+
 private func makeEngine(
     audioIO: any AudioIO,
     sessionFactory: SessionFactoryBox,
@@ -476,7 +485,8 @@ private func makeEngine(
     clock: EngineManualClock,
     reconnectDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)],
     stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
-    bargeInParams: BargeInParams = BargeInParams()
+    bargeInParams: BargeInParams = BargeInParams(),
+    recorded: RecordedEvents? = nil
 ) -> RealtimeTextConversationEngine {
     RealtimeTextConversationEngine(
         audioIO: audioIO,
@@ -496,9 +506,13 @@ private func makeEngine(
             driverID: "controlled-realtime",
             reconnectDelays: reconnectDelays,
             connectTimeout: .seconds(10),
+            maxRecentTurns: recorded == nil ? 20 : 1,
             voiceGateKind: .energy,
             bargeInParams: bargeInParams
-        )
+        ),
+        onRecordingEvent: recorded.map { recorder in
+            { @Sendable event in recorder.append(event) }
+        }
     )
 }
 
@@ -607,6 +621,186 @@ struct RealtimeTextEngineTests {
         }
         #expect(errorObserved)
         await engine.stop()
+    }
+
+    @Test("记录会话只在启动成功后开启，取消启动不会留下会话")
+    func recordingStartsOnlyAfterSuccessfulStartup() async throws {
+        let clock = EngineManualClock()
+        let stalled = ControlledRealtimeSession(suspendsConnect: true)
+        let rejected = ControlledRealtimeSession(connectError: RealtimeError.authFailed)
+        let ready = ControlledRealtimeSession()
+        let recorded = RecordedEvents()
+        let engine = makeEngine(
+            audioIO: FakeAudioIO(clock: clock),
+            sessionFactory: SessionFactoryBox(sessions: [stalled, rejected, ready]),
+            tts: FakeTTSProvider(clock: clock),
+            clock: clock,
+            recorded: recorded
+        )
+
+        let startup = Task { try await startStandardEngine(engine: engine) }
+        #expect(await spinUntil { stalled.isConnectSuspended })
+        #expect(recorded.events.isEmpty)
+        await engine.stop()
+        stalled.releaseConnect()
+        try await startup.value
+        #expect(recorded.events.isEmpty)
+
+        await #expect(throws: RealtimeError.self) { try await startStandardEngine(engine: engine) }
+        #expect(recorded.events.isEmpty)
+
+        try await startStandardEngine(engine: engine)
+        await engine.stop()
+        await engine.stop()
+        let events = recorded.events
+        try #require(events.count == 2)
+        guard case .sessionStarted(let startID, _) = events[0],
+              case .sessionEnded(let endID, _) = events[1]
+        else {
+            Issue.record("Expected one session start followed by its end")
+            return
+        }
+        #expect(startID == endID)
+    }
+
+    @Test("首连挂起期间解除静音不启动第二条连接，先记录会话再处理预排队的轮次")
+    func recordingStartupOwnsFirstConnection() async throws {
+        let clock = EngineManualClock()
+        let first = ControlledRealtimeSession(suspendsConnect: true)
+        let second = ControlledRealtimeSession()
+        let sessions = SessionFactoryBox(sessions: [first, second])
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: FakeAudioIO(clock: clock), sessionFactory: sessions,
+                                tts: FakeTTSProvider(clock: clock), clock: clock, recorded: recorded)
+        let startup = Task { try await startStandardEngine(engine: engine) }
+        #expect(await spinUntil { first.isConnectSuspended })
+        engine.setMuted(true)
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().gateState == .muted })
+        engine.setMuted(false)
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().gateState != .muted })
+        await engine.reconnectNow()
+        #expect(sessions.factoryCallCount == 1)
+        #expect(recorded.events.isEmpty)
+
+        first.emit(.speechStarted)
+        first.emit(.speechEnded)
+        first.emit(.userTranscript("预排队的转写", isFinal: true))
+        first.emit(.responseDone)
+        first.releaseConnect()
+        try await startup.value
+        #expect(await spinUntil { recorded.turns.count == 1 })
+        await engine.stop()
+
+        #expect(sessions.factoryCallCount == 1)
+        #expect(recorded.turns.first?.userText == "预排队的转写")
+        let events = recorded.events
+        try #require(events.count == 3)
+        guard case .sessionStarted(let started, _) = events[0],
+              case .turnFinished(let finished, _) = events[1],
+              case .sessionEnded(let ended, _) = events[2]
+        else {
+            Issue.record("Expected session start before turn and session end")
+            return
+        }
+        #expect(started == finished && finished == ended)
+    }
+
+    @Test("首连挂起期间暂停，成功建立本地会话，恢复后仍可重连")
+    func pausedStartupReleasesConnectionOwnershipAfterRecordingStarts() async throws {
+        let clock = EngineManualClock()
+        let pending = ControlledRealtimeSession(suspendsConnect: true)
+        let resumed = ControlledRealtimeSession()
+        let sessions = SessionFactoryBox(sessions: [pending, resumed])
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: FakeAudioIO(clock: clock), sessionFactory: sessions,
+                                tts: FakeTTSProvider(clock: clock), clock: clock, recorded: recorded)
+        let startup = Task { try await startStandardEngine(engine: engine) }
+        #expect(await spinUntil { pending.isConnectSuspended })
+        engine.setGazeDecision(.paused)
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().gateState == .paused })
+        #expect(recorded.events.isEmpty)
+        pending.releaseConnect()
+        try await startup.value
+        #expect(pending.closeCount == 1)
+        #expect(sessions.factoryCallCount == 1)
+        #expect(recorded.events.count == 1)
+
+        engine.setGazeDecision(.normal)
+        #expect(await spinUntilAsync { await engine.currentDiagnostics().connectionState == .connected })
+        #expect(resumed.connectCount == 1)
+        #expect(recorded.events.count == 1)
+        await engine.stop()
+        #expect(recorded.events.count == 2)
+    }
+
+    @Test("并行 stop 等待同一次暂停中的会话关闭与最终记录")
+    func duplicateStopJoinsShutdown() async throws {
+        let clock = EngineManualClock()
+        let session = ControlledRealtimeSession(suspendsClose: true)
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: FakeAudioIO(clock: clock), sessionFactory: SessionFactoryBox(sessions: [session]),
+                                tts: FakeTTSProvider(clock: clock), clock: clock, recorded: recorded)
+        try await startStandardEngine(engine: engine)
+        let firstStop = Task { await engine.stop() }
+        #expect(await spinUntil { session.suspendedCloseCount == 1 })
+        let secondStop = Task { await engine.stop() }
+        #expect(await spinUntilAsync { await engine.joinedStopCountForTesting() == 1 })
+        #expect(recorded.events.count == 1)
+        session.releaseClose()
+        await firstStop.value
+        await secondStop.value
+        #expect(session.closeCount == 1)
+        #expect(recorded.events.count == 2)
+    }
+
+    private actor SentenceEnqueueGate {
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        var isSuspended: Bool { waiter != nil }
+
+        func wait() async {
+            guard !released else { return }
+            await withCheckedContinuation { waiter = $0 }
+        }
+
+        func release() {
+            released = true
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    @Test("首句入队期间中断会保留同一片段的全部已解析净文本")
+    func recordingKeepsCompleteParsedFragmentWhenEnqueueSuspends() async throws {
+        let clock = EngineManualClock()
+        let session = ControlledRealtimeSession()
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: FakeAudioIO(clock: clock), sessionFactory: SessionFactoryBox(sessions: [session]),
+                                tts: FakeTTSProvider(clock: clock), clock: clock, recorded: recorded)
+        let gate = SentenceEnqueueGate()
+        await engine.setSentenceEnqueueHookForTesting { await gate.wait() }
+        let events = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.textDelta("<emo:gentle>第一句。<emo:happy>第二句。"))
+        #expect(await spinUntilAsync { await gate.isSuspended })
+        engine.interrupt()
+        let captured = await spinUntil { recorded.turns.count == 1 }
+        #expect(captured)
+        await gate.release()
+        await engine.stop()
+
+        let saved = try #require(recorded.turns.first)
+        #expect(saved.wasInterrupted)
+        #expect(saved.assistantText == "第一句。第二句。")
+        #expect(saved.assistantEmotions == ["gentle", "happy"])
+        #expect(!events.events.contains(.assistantText("第二句。")))
+        #expect(recorded.turns.count == 1)
     }
 
     @Test("无 connected session 或 paused/muted 主动关闭时不触发 finishUserTurn")
@@ -838,7 +1032,8 @@ struct RealtimeTextEngineTests {
         let session = ControlledRealtimeSession()
         let factory = SessionFactoryBox(sessions: [session])
         let tts = FakeTTSProvider(millisecondsPerCharacter: 10, chunkDurationMilliseconds: 200, clock: clock)
-        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock, recorded: recorded)
         let recorder = EventRecorder(clock: clock)
         let eventTask = startEventRecorder(engine: engine, recorder: recorder)
         defer { eventTask.cancel() }
@@ -848,7 +1043,9 @@ struct RealtimeTextEngineTests {
         #expect(session.sentChunkCount > 0)
         #expect(await engine.currentDiagnostics().uploadedAudioBytes > 0)
 
+        clock.advance(by: 0.125)
         session.emit(.speechEnded) // 服务端晚到，E-1 必须去重
+        session.emit(.userTranscript("今天", isFinal: false))
         session.emit(.userTranscript("今天好累", isFinal: true))
         session.emit(.textDelta("<user:tired><emo:gentle>今天累坏了吧？<emo:happy><act:nod>先歇会儿。"))
         session.emit(.responseDone)
@@ -938,6 +1135,16 @@ struct RealtimeTextEngineTests {
         #expect(diagnostics.recentTurns.first?.actionTags == [.nod])
         #expect(diagnostics.recentTurns.first?.skippedSentenceCount == 0)
         await engine.stop()
+        let turn = try #require(recorded.turns.first)
+        #expect(recorded.events.count == 3)
+        #expect(turn.id == diagnostics.recentTurns.first?.turnID)
+        #expect(turn.userText == "今天好累")
+        #expect(turn.userEmotion == "tired")
+        #expect(turn.assistantText == "今天累坏了吧？先歇会儿。")
+        #expect(turn.assistantEmotions == ["gentle", "happy"])
+        #expect(turn.answerLatencyMs == 925)
+        #expect(!turn.wasInterrupted)
+
     }
 
     @Test("T040：<user> 跨 textDelta 分片时 userEmotion 严格先于首个 assistantSpeechStarted")
@@ -1380,7 +1587,8 @@ struct RealtimeTextEngineTests {
         let second = ControlledRealtimeSession()
         let factory = SessionFactoryBox(sessions: [first, second])
         let tts = FakeTTSProvider(millisecondsPerCharacter: 20, chunkDurationMilliseconds: 20, clock: clock)
-        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock, recorded: recorded)
         let recorder = EventRecorder()
         let eventTask = startEventRecorder(engine: engine, recorder: recorder)
         defer { eventTask.cancel() }
@@ -1414,6 +1622,8 @@ struct RealtimeTextEngineTests {
         }
         #expect(reconnected)
         await engine.stop()
+        #expect(recorded.turns.map(\.wasInterrupted) == [true])
+        #expect(recorded.events.count == 3)
     }
 
     @Test("stop 时播放未完成：立即 flush/stop 返回，不等待自然排干")
@@ -1423,7 +1633,8 @@ struct RealtimeTextEngineTests {
         let session = ControlledRealtimeSession()
         let factory = SessionFactoryBox(sessions: [session])
         let tts = FakeTTSProvider(millisecondsPerCharacter: 20, chunkDurationMilliseconds: 20, clock: clock)
-        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock, recorded: recorded)
         let recorder = EventRecorder()
         let eventTask = startEventRecorder(engine: engine, recorder: recorder)
         defer { eventTask.cancel() }
@@ -1454,6 +1665,8 @@ struct RealtimeTextEngineTests {
         #expect(audioIO.flushCount >= 1)
         #expect(tts.cancelCount >= 1)
         #expect(audioIO.stopCount >= 1)
+        #expect(recorded.turns.map(\.wasInterrupted) == [true])
+        #expect(recorded.events.count == 3)
     }
 
     @Test("interrupt 取消播放并彻底丢弃旧 turn 迟到事件")
@@ -1753,6 +1966,9 @@ struct RealtimeTextEngineTests {
             await engine.currentDiagnostics().gateState == .open(threshold: .raised)
         }
         #expect(switchedToOpenRaised)
+        #expect(await spinUntil {
+            recorder.events.dropFirst(eventCountBeforeGazeSwitch).contains(.gateStateChanged(.open(threshold: .raised)))
+        })
 
         let gateEventsAfterSwitch = recorder.events.dropFirst(eventCountBeforeGazeSwitch).compactMap { event -> GateState? in
             if case .gateStateChanged(let state) = event { return state }
@@ -2727,12 +2943,13 @@ struct RealtimeTextEngineTests {
         let factory = SessionFactoryBox(sessions: [session])
         let tts = FakeTTSProvider(millisecondsPerCharacter: 250, chunkDurationMilliseconds: 20, clock: clock)
         let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let recorded = RecordedEvents()
         let engine = makeEngine(
             audioIO: audioIO,
             sessionFactory: factory,
             tts: tts,
             clock: clock,
-            stopPhraseRecognizer: stopRecognizer
+            stopPhraseRecognizer: stopRecognizer, recorded: recorded
         )
         let recorder = EventRecorder(clock: clock)
         let eventTask = startEventRecorder(engine: engine, recorder: recorder)
@@ -2797,6 +3014,8 @@ struct RealtimeTextEngineTests {
         #expect(diag.gateState != .muted)
         #expect(diag.lastMatchedStopPhrase == "停一下" || diag.lastMatchedStopPhrase == "别说了")
 
+        #expect(recorded.turns.map(\.wasInterrupted) == [true])
+
         // 拦截后继续新一轮正常对话与停机均无挂起残留
         await driveUserSpeech(audioIO: audioIO, recorder: recorder)
         let resumedSubmitted = await spinUntil {
@@ -2811,6 +3030,7 @@ struct RealtimeTextEngineTests {
         #expect(resumedReply)
         await engine.stop()
         #expect(await engine.activePlaybackTaskCount() == 0)
+        #expect(recorded.turns.count == 2)
     }
 
     @Test("修复 1b：注视 1a 打断后说新话题（换个笑话吧）→ 正常 finishUserTurn 并触发云端回复")
@@ -3378,6 +3598,9 @@ struct RealtimeTextEngineTests {
             audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 24_001))
             let listening1b = await spinUntilAsync { await stopRecognizer.status == .listening }
             #expect(listening1b)
+            #expect(await spinUntilAsync {
+                await engine.currentDiagnostics().onDeviceListeningMode == .playbackStopPhrase
+            })
             stopRecognizer.emitTranscript("安静", isFinal: false)
 
             let stopped = await spinUntil { recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1 }
@@ -4505,11 +4728,134 @@ struct RealtimeTextEngineTests {
         }
     }
 
+    @Test("自然结束在停口令清理挂起时，stop 先取得轮次终结权")
+    func stopWinsAgainstSuspendedNaturalFinish() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let phraseRecognizer = StopSuspendingPhraseRecognizer()
+        defer { phraseRecognizer.releaseStop() }
+        let recorded = RecordedEvents()
+        let tts = ScriptedTTSProvider(
+            scripts: [[.init(delay: 0, chunk: makeAudioChunk24k(duration: 5, marks: []))]],
+            clock: clock
+        )
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: SessionFactoryBox(sessions: [session]),
+                                tts: tts, clock: clock,
+                                stopPhraseRecognizer: phraseRecognizer, recorded: recorded)
+        let events = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(true)
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.textDelta("这一句会播完。"))
+        session.emit(.responseDone)
+        try #require(await spinUntil { !audioIO.enqueuedItems.isEmpty && clock.sleepRequests.contains(5) })
+        await engine.setUserLookingAtScreenForTesting(false)
+        clock.advance(by: 1.2)
+        audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 73_001))
+        try #require(await spinUntilAsync {
+            await engine.currentDiagnostics().onDeviceListeningMode == .playbackStopPhrase
+        })
+        clock.advance(by: 10)
+        try #require(await spinUntil { phraseRecognizer.isStopSuspended })
+        #expect(recorded.turns.isEmpty)
+
+        let stopping = Task { await engine.stop() }
+        #expect(await spinUntil { recorded.turns.count == 1 })
+        #expect(recorded.turns.first?.wasInterrupted == true)
+        phraseRecognizer.releaseStop()
+        await stopping.value
+        #expect(recorded.turns.map(\.wasInterrupted) == [true])
+    }
+
+    @Test("暂停或静音挂起期间可以撤销；自然收尾按当时的控制状态记录")
+    func recordingArbitratesReversiblePauseAndMute() async throws {
+        enum Control: CaseIterable {
+            case mute, pause
+
+            func set(_ enabled: Bool, on engine: RealtimeTextConversationEngine) {
+                switch self {
+                case .mute: engine.setMuted(enabled)
+                case .pause: engine.setGazeDecision(enabled ? .paused : .normal)
+                }
+            }
+
+            var blockedGate: GateState { self == .mute ? .muted : .paused }
+        }
+
+        for control in Control.allCases {
+            for reverse in [true, false] {
+                let clock = EngineManualClock()
+                let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+                let session = ControlledRealtimeSession()
+                let phraseRecognizer = StopSuspendingPhraseRecognizer()
+                defer { phraseRecognizer.releaseStop() }
+                let recorded = RecordedEvents()
+                let tts = ScriptedTTSProvider(
+                    scripts: [
+                        [.init(delay: 0, chunk: makeAudioChunk24k(duration: 5, marks: []))],
+                        [.init(delay: 0, chunk: makeAudioChunk24k(duration: 0.1, marks: []))]
+                    ],
+                    clock: clock
+                )
+                let engine = makeEngine(audioIO: audioIO, sessionFactory: SessionFactoryBox(sessions: [session]),
+                                        tts: tts, clock: clock, stopPhraseRecognizer: phraseRecognizer,
+                                        recorded: recorded)
+                try await startStandardEngine(engine: engine)
+                await engine.setUserLookingAtScreenForTesting(true)
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("测试撤销控制", isFinal: true))
+                session.emit(.textDelta("前半句。<emo:happy>"))
+                try #require(await spinUntil { !audioIO.enqueuedItems.isEmpty })
+                await engine.setUserLookingAtScreenForTesting(false)
+                clock.advance(by: 1.2)
+                audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 73_500))
+                try #require(await spinUntilAsync {
+                    await engine.currentDiagnostics().onDeviceListeningMode == .playbackStopPhrase
+                })
+
+                control.set(true, on: engine)
+                try #require(await spinUntil { phraseRecognizer.isStopSuspended })
+                #expect(await engine.currentDiagnostics().gateState == control.blockedGate)
+                #expect(recorded.turns.isEmpty)
+                if reverse {
+                    control.set(false, on: engine)
+                    try #require(await spinUntilAsync {
+                        await engine.currentDiagnostics().gateState == .closed(threshold: .normal)
+                    })
+                    #expect(phraseRecognizer.isStopSuspended)
+                    phraseRecognizer.releaseStop()
+                    session.emit(.textDelta("后半句。<emo:gentle>"))
+                    try #require(await spinUntilAsync {
+                        await engine.currentDiagnostics().recentTurns.first?.assistantText == "前半句。后半句。"
+                    })
+                }
+                session.emit(.responseDone)
+                for _ in 0..<5 {
+                    clock.advance(by: 10)
+                    if await spinUntil(maxIterations: 2_000, { recorded.turns.count == 1 }) { break }
+                }
+                let turn = try #require(recorded.turns.first)
+                #expect(turn.userText == "测试撤销控制")
+                #expect(turn.assistantText == (reverse ? "前半句。后半句。" : "前半句。"))
+                #expect(turn.wasInterrupted == !reverse)
+                #expect(session.closeCount == 0)
+                phraseRecognizer.releaseStop()
+                await engine.stop()
+                #expect(recorded.turns.count == 1)
+            }
+        }
+    }
+
     @Test("T053/T054 回归（阻断 #2）：setMuted(true) 与 setGazeDecision(.paused) 在 stopStopPhraseWindow 挂起期间同步作废动作与归零电平")
     func us6MuteAndPauseCancelPendingActionAndZeroLevelDuringSuspendedStopPhraseWindow() async throws {
-        enum Trigger { case mute, pause }
+        enum Trigger { case mute, pause, disconnect }
 
-        for trigger in [Trigger.mute, Trigger.pause] {
+        for trigger in [Trigger.mute, Trigger.pause, Trigger.disconnect] {
             let clock = EngineManualClock()
             let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5.0), clock: clock)
             let session = ControlledRealtimeSession()
@@ -4528,12 +4874,14 @@ struct RealtimeTextEngineTests {
                 clock: clock
             )
             let stopRecognizer = StopSuspendingPhraseRecognizer()
+            let recorded = RecordedEvents()
             let engine = makeEngine(
                 audioIO: audioIO,
                 sessionFactory: factory,
                 tts: tts,
                 clock: clock,
-                stopPhraseRecognizer: stopRecognizer
+                stopPhraseRecognizer: stopRecognizer,
+                recorded: recorded
             )
             let recorder = EventRecorder(clock: clock)
             let eventTask = Task {
@@ -4564,7 +4912,9 @@ struct RealtimeTextEngineTests {
             }
             #expect(notLooking)
             audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 60_001))
-            let listening1b = await spinUntilAsync { await stopRecognizer.status == .listening }
+            let listening1b = await spinUntilAsync {
+                await engine.currentDiagnostics().onDeviceListeningMode == .playbackStopPhrase
+            }
             #expect(listening1b)
 
             audioIO.emitOutputLevel(0.70)
@@ -4577,10 +4927,14 @@ struct RealtimeTextEngineTests {
                 engine.setMuted(true)
             case .pause:
                 engine.setGazeDecision(.paused)
+            case .disconnect:
+                session.finishOutput(throwing: RealtimeError.authFailed)
             }
 
             let suspended = await spinUntil { stopRecognizer.isStopSuspended }
             #expect(suspended)
+            let expectedWhileSuspended = trigger == .disconnect ? [true] : []
+            #expect(recorded.turns.map(\.wasInterrupted) == expectedWhileSuspended)
 
             // 挂起窗口内：必须已经同步归零（.assistantAudioLevel(0)），且推进时钟越过 1.80 s 动作点与注入非零电平均零泄漏
             let zeroEmittedWhileSuspended = await spinUntil {
@@ -4612,6 +4966,7 @@ struct RealtimeTextEngineTests {
             }
             #expect(leakedAfterEnd.isEmpty)
             await engine.stop()
+            #expect(recorded.turns.map(\.wasInterrupted) == [true])
         }
     }
 

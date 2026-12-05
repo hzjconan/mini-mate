@@ -34,7 +34,7 @@ let package = Package(
             resources: [.process("Resources")],
             linkerSettings: [.linkedLibrary("z")]
         ),
-        .target(name: "MMMemory"),
+        .target(name: "MMMemory", dependencies: ["MMCore"]),
         .target(
             name: "MMProbeCore",
             dependencies: ["MMCore", "MMAudio", "MMConversation", "MMSecurity"]

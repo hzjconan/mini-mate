@@ -2,10 +2,16 @@ import SwiftUI
 import MMCore
 import MMAudio
 import MMConversation
+import MMMemory
 
 /// M2 语音对话调试面板：只读隐私/连接诊断、闸门与回声现场调参、分段延迟指标和最近轮次明细。
 struct ConversationDebugPanel: View {
     let scene: AvatarScene
+
+    #if DEBUG
+    @State private var savedMemory: MemoryPreview?
+    @State private var memoryReadFailed = false
+    #endif
 
     private static let metricKeys: [String] = [
         TurnMetrics.feedbackMetricKey,
@@ -20,6 +26,9 @@ struct ConversationDebugPanel: View {
 
     var body: some View {
         List {
+            #if DEBUG
+            savedTurnsSection
+            #endif
             Section("状态与隐私（SC-008）") {
                 LabeledContent("连接状态", value: connectionLabel(scene.conversationDiagnostics.connectionState))
                 LabeledContent("闸门状态", value: gateLabel(scene.conversationDiagnostics.gateState))
@@ -356,8 +365,56 @@ struct ConversationDebugPanel: View {
                 }
             }
         }
+        #if DEBUG
+        .task(id: scene.savedMemoryRevision) {
+            do {
+                savedMemory = try scene.savedMemoryPreview()
+                memoryReadFailed = savedMemory == nil
+            } catch {
+                savedMemory = nil
+                memoryReadFailed = true
+            }
+        }
+        #endif
         .navigationTitle("对话调试面板")
     }
+
+    #if DEBUG
+    private var savedTurnsSection: some View {
+        Section("对话保存") {
+            if scene.hasMemoryWriteFailure {
+                Text("保存失败").foregroundStyle(.orange)
+            }
+            if memoryReadFailed {
+                Text("读取失败").foregroundStyle(.orange)
+            } else if let savedMemory {
+                LabeledContent("已保存轮次", value: savedMemory.count.formatted())
+                if savedMemory.count == 0 {
+                    Text("暂无已保存轮次").foregroundStyle(.secondary)
+                }
+                if let first = savedMemory.first {
+                    Text("第一轮").font(.headline)
+                    savedTurn(first)
+                }
+                if !savedMemory.recent.isEmpty {
+                    Text("最近两轮").font(.headline)
+                    ForEach(savedMemory.recent) { turn in
+                        savedTurn(turn)
+                    }
+                }
+            }
+        }
+    }
+
+    private func savedTurn(_ turn: SavedTurnPreview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("你").font(.caption).foregroundStyle(.secondary)
+            Text(turn.userText.isEmpty ? "未收到转写" : turn.userText)
+            Text("小瓜").font(.caption).foregroundStyle(.secondary)
+            Text(turn.assistantText.isEmpty ? "无答复文本" : turn.assistantText)
+        }
+    }
+    #endif
 
     private func gateParamBinding(_ keyPath: WritableKeyPath<VoiceGateParams, Double>) -> Binding<Double> {
         Binding(

@@ -10,6 +10,7 @@ import MMAudio
 import MMAvatar
 import MMConversation
 import MMEmotion
+import MMMemory
 import MMPerception
 import MMSecurity
 
@@ -131,6 +132,8 @@ final class AvatarScene {
     @ObservationIgnored private var stateMachine: any EmotionStateMachine
     @ObservationIgnored private var composition: AppComposition?
     @ObservationIgnored private var isConfiguredFromComposition = false
+    @ObservationIgnored private var conversationStopTask: Task<Void, Never>?
+    @ObservationIgnored private var turnRecorder: TurnRecorder?
     @ObservationIgnored private var conversationEngine: (any ConversationEngine & ConversationEngineDiagnostics)?
     @ObservationIgnored private var conversationStreamTask: Task<Void, Never>?
     @ObservationIgnored private var conversationDiagnosticsTask: Task<Void, Never>?
@@ -725,10 +728,11 @@ final class AvatarScene {
     // MARK: - M2 语音对话生命周期与调参
 
     func startConversation() async {
+        if let conversationStopTask { await conversationStopTask.value }
         #if DEBUG
         if debugFreezeIdle { return }
         #endif
-        guard !isConversationRunning, conversationEngine == nil else { return }
+        guard conversationStopTask == nil, !isConversationRunning, conversationEngine == nil else { return }
         guard let composition else {
             conversationStatusMessage = "未配置语音模型，请前往设置添加"
             return
@@ -737,7 +741,7 @@ final class AvatarScene {
         conversationLifecycleGeneration &+= 1
         let generation = conversationLifecycleGeneration
 
-        let built: (engine: any ConversationEngine & ConversationEngineDiagnostics, context: SessionContext)
+        let built: AppComposition.BuiltConversation
         do {
             built = try composition.makeConversationEngine(
                 voiceGateKind: conversationDiagnostics.gateKind,
@@ -753,6 +757,7 @@ final class AvatarScene {
 
         let engine = built.engine
         conversationEngine = engine
+        turnRecorder = built.recorder
         do {
             try await engine.start(context: built.context)
         } catch {
@@ -761,6 +766,9 @@ final class AvatarScene {
                 return
             }
             conversationEngine = nil
+            turnRecorder = nil
+            await composition.finishRecording(built.recorder)
+            guard generation == conversationLifecycleGeneration else { return }
             isConversationRunning = false
             conversationStatusMessage = conversationStatusMessage(for: error)
             return
@@ -786,15 +794,35 @@ final class AvatarScene {
             lastForwardedGazeDecision = .normal
             engine.setGazeDecision(.normal)
         }
-        conversationDiagnostics = await engine.currentDiagnostics()
+        let diagnostics = await engine.currentDiagnostics()
+        guard generation == conversationLifecycleGeneration else { return }
+        conversationDiagnostics = diagnostics
         startConversationStreamTasks(engine: engine)
     }
 
     func stopConversation() async {
+        if let conversationStopTask {
+            await conversationStopTask.value
+            return
+        }
         conversationLifecycleGeneration &+= 1
+        let task = Task { @MainActor in
+            await finishConversationStop()
+            conversationStopTask = nil
+        }
+        conversationStopTask = task
+        await task.value
+    }
+
+    private func finishConversationStop() async {
         if let engine = conversationEngine {
+            let recorder = turnRecorder
             conversationEngine = nil
+            turnRecorder = nil
             await engine.stop()
+            await composition?.finishRecording(recorder)
+        } else {
+            await composition?.finishRecording(nil)
         }
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
@@ -805,6 +833,15 @@ final class AvatarScene {
         mergedConversationMetricTurnIDs.removeAll()
         resetConversationState()
     }
+
+    #if DEBUG
+    var savedMemoryRevision: UInt64 { composition?.memoryRevision ?? 0 }
+    var hasMemoryWriteFailure: Bool { composition?.hasMemoryWriteFailure ?? false }
+
+    func savedMemoryPreview() throws -> MemoryPreview? {
+        try composition?.savedMemoryPreview()
+    }
+    #endif
 
     private func startConversationStreamTasks(
         engine: any ConversationEngine & ConversationEngineDiagnostics

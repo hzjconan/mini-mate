@@ -17,8 +17,8 @@ description: "M3 记忆、离线与预置短句的任务列表"
 ## Phase 1: Setup
 
 - [x] T001 `Kit/Package.swift` 新增 target `MMMemory` 与 `MMMemoryTests`；`MMConversation` 增加资源 `preset-phrases.json`、`offline-intents.json`
-- [ ] T002 [P] `App/MiniMate/Info.plist` 增加 `NSSpeechRecognitionUsageDescription`（端侧转写）
-- [ ] T003 [P] 在 `AppComposition` 中创建 SwiftData `ModelContainer`
+- [x] T002 [P] 在 Xcode 工程的 Debug / Release 设置中补充生成的 `Info.plist` 的 `NSSpeechRecognitionUsageDescription`（端侧转写）
+- [x] T003 [P] 在 `AppComposition` 中创建生产 SwiftData 存储，由 `MemoryStore` 持有唯一磁盘 `ModelContainer`
 
 ---
 
@@ -26,17 +26,17 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 ### Tests（先写）
 
-- [ ] T004 [P] `Kit/Tests/MMMemoryTests/TokenEstimatorTests.swift`：中文 / ASCII / 混合，10% 余量
-- [ ] T005 [P] `Kit/Tests/MMMemoryTests/MemoryStoreTests.swift`：内存容器下的增删查、级联删除、清空
+- [x] T004 [P] `Kit/Tests/MMMemoryTests/MemoryFoundationTests.swift` 的 `TokenEstimatorTests` 覆盖中文 / ASCII / 混合及 10% 余量
+- [x] T005 [P] 同文件的 `MemoryStoreTests` 覆盖内存容器的增删查、级联删除、清空及磁盘重开
 
 ### Implementation
 
-- [ ] T006 [P] `Kit/Sources/MMMemory/Models/*.swift`：`ConversationSession`、`Turn`、`SessionSummary`、`MemoryFact`（data-model.md）
-- [ ] T007 [P] `Kit/Sources/MMMemory/TokenEstimator.swift`
-- [ ] T008 `Kit/Sources/MMMemory/MemoryStore.swift`
-- [ ] T009 `Kit/Sources/MMMemory/TurnRecorder.swift`：订阅 `ConversationEvent`，每轮结束落盘；冷启动补齐 `endedAt`
+- [x] T006 [P] `Kit/Sources/MMMemory/Models/*.swift`：`ConversationSession`、`Turn`、`SessionSummary`、`MemoryFact`（data-model.md）
+- [x] T007 [P] `Kit/Sources/MMMemory/TokenEstimator.swift`
+- [x] T008 `Kit/Sources/MMMemory/MemoryStore.swift`
+- [x] T009 `Kit/Sources/MMMemory/TurnRecorder.swift` 消费引擎专用 `ConversationRecordingEvent`，每轮结束落盘，冷启动补齐 `endedAt`
 
-**Checkpoint**：对话轮次可持久化
+**Checkpoint**：对话轮次可持久化，用户真机验收通过。见 [T002–T009 执行单](../../docs/handoffs/004-m3-t002-t009-memory-foundation-handoff.md)。
 
 ---
 

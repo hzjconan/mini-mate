@@ -3,6 +3,7 @@ import MMAudio
 import MMConversation
 import MMCore
 import MMEmotion
+import MMMemory
 import MMPerception
 import MMSecurity
 import Observation
@@ -23,7 +24,21 @@ final class AppComposition {
     let profileStore: any ProviderProfileStore
     let providerRegistry: ProviderRegistry
     let profileStoreLoadError: String?
+    @ObservationIgnored private let memoryStore: MemoryStore?
+    @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
+    private var failedMemoryWriters: Set<UUID> = []
+    private(set) var memoryRevision: UInt64 = 0
 
+    @MainActor
+    func savedMemoryPreview() throws -> MemoryPreview {
+        guard let memoryStore else { throw MemoryPreviewError.unavailable }
+        return try memoryStore.preview()
+    }
+
+    var hasMemoryWriteFailure: Bool { !failedMemoryWriters.isEmpty }
+    private enum MemoryPreviewError: Error { case unavailable }
+
+    @MainActor
     init(
         clock: any MMCore.Clock = SystemClock(),
         credentialStore: any CredentialStore = KeychainCredentialStore(),
@@ -33,6 +48,13 @@ final class AppComposition {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
+        do {
+            let store = try MemoryStore()
+            try store.recoverOpenSessions()
+            self.memoryStore = store
+        } catch {
+            self.memoryStore = nil
+        }
         if let profileStore {
             self.profileStore = profileStore
             self.profileStoreLoadError = nil
@@ -60,13 +82,14 @@ final class AppComposition {
     }
 
     /// 按当前 Active Profile 动态组装方案 B 对话引擎；不在 UI 层硬编码任何厂商或密钥。
+    @MainActor
     func makeConversationEngine(
         voiceGateKind: VoiceGateKind = .energy,
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
         playbackGain: Float = 0.85,
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams()
-    ) throws -> (engine: any ConversationEngine & ConversationEngineDiagnostics, context: SessionContext) {
+    ) throws -> BuiltConversation {
         guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
             throw ConversationSetupError.missingActiveProfile(.realtimeBrain)
         }
@@ -123,6 +146,18 @@ final class AppComposition {
         let stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil
         #endif
 
+        let recorder = memoryStore.map { store in
+            let writerID = UUID()
+            return TurnRecorder(store: store, vendor: realtimeProfile.driverID) { [weak self] succeeded in
+                guard let self else { return }
+                if succeeded {
+                    self.failedMemoryWriters.remove(writerID)
+                } else {
+                    self.failedMemoryWriters.insert(writerID)
+                }
+                self.memoryRevision &+= 1
+            }
+        }
         let engine = RealtimeTextConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
@@ -136,9 +171,32 @@ final class AppComposition {
                 playbackGain: playbackGain,
                 outputLevelHoldDuration: outputLevelHoldDuration,
                 bargeInParams: bargeInParams
-            )
+            ),
+            onRecordingEvent: recorder.map { recorder in
+                { @Sendable event in recorder.enqueue(event) }
+            }
         )
-        return (engine, SessionContext(persona: persona))
+        return BuiltConversation(engine: engine, context: SessionContext(persona: persona), recorder: recorder)
+    }
+
+    struct BuiltConversation {
+        let engine: any ConversationEngine & ConversationEngineDiagnostics
+        let context: SessionContext
+        let recorder: TurnRecorder?
+    }
+
+    @MainActor
+    func finishRecording(_ recorder: TurnRecorder?) async {
+        var awaitingCommit = pendingRecorders
+        pendingRecorders.removeAll(keepingCapacity: true)
+        if let recorder { awaitingCommit.append(recorder) }
+        for recorder in awaitingCommit {
+            do {
+                try await recorder.flush()
+            } catch {
+                pendingRecorders.append(recorder)
+            }
+        }
     }
 
     #if DEBUG

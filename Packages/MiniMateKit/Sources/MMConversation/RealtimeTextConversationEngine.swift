@@ -113,7 +113,8 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         voiceGateFactory: (@Sendable (VoiceGateKind, VoiceGateParams) -> any VoiceActivityGate)? = nil,
         stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
         clock: any MMCore.Clock = SystemClock(),
-        config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig()
+        config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig(),
+        onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil
     ) {
         let eventPair = AsyncStream<ConversationEvent>.makeStream(bufferingPolicy: .bufferingNewest(256))
         let diagnosticsPair = AsyncStream<ConversationDiagnosticsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(32))
@@ -129,6 +130,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
             stopPhraseRecognizer: stopPhraseRecognizer,
             clock: clock,
             config: config,
+            onRecordingEvent: onRecordingEvent,
             emitEvent: { event in
                 eventPair.1.yield(event)
             },
@@ -182,6 +184,14 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     /// internal 测试可观测性：直接等待注视状态写入 actor，避免手动时钟测试与 fire-and-forget 命令产生调度竞态。
     func setUserLookingAtScreenForTesting(_ isLooking: Bool?) async {
         await actor.setUserLookingAtScreen(isLooking)
+    }
+
+    func joinedStopCountForTesting() async -> Int {
+        await actor.joinedStopCount()
+    }
+
+    func setSentenceEnqueueHookForTesting(_ hook: @escaping @Sendable () async -> Void) async {
+        await actor.setSentenceEnqueueHook(hook)
     }
 
     /// internal 测试可观测性：返回当前仍存活的 `TurnRuntime.playbackTask` 数量，用于验证轮次取消零任务泄漏。
@@ -272,6 +282,20 @@ private actor EngineActor {
     private let stopPhraseRecognizer: (any StopPhraseRecognizer)?
     private let clock: any MMCore.Clock
     private var config: RealtimeTextConversationEngineConfig
+    private let onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)?
+    private var recordingSessionID: UUID?
+    private var recordingTurns: [UUID: RecordingTurn] = [:]
+
+    private struct RecordingTurn {
+        let startedAt: Date
+        var userText = ""
+        var hasFinalTranscript = false
+        var userEmotion: String?
+        var assistantText = ""
+        var assistantEmotions: [String] = []
+        var hasAssistantResponse = false
+    }
+
     private let emitEvent: @Sendable (ConversationEvent) -> Void
     private let emitDiagnostics: @Sendable (ConversationDiagnosticsSnapshot) -> Void
 
@@ -287,8 +311,11 @@ private actor EngineActor {
     private var stopPhraseMatchTask: Task<Void, Never>?
     private var stopPhrasePrepareTask: Task<Void, Never>?
 
+    private var startAttemptID: UUID?
     private var isStarted = false
     private var isStopping = false
+    private var stopWaiters: [CheckedContinuation<Void, Never>] = []
+    private var sentenceEnqueueHook: (@Sendable () async -> Void)?
     private var isReconnecting = false
     private var isInterruptedBySystem = false
     private var sessionGeneration: UInt64 = 0
@@ -364,6 +391,7 @@ private actor EngineActor {
         stopPhraseRecognizer: (any StopPhraseRecognizer)?,
         clock: any MMCore.Clock,
         config: RealtimeTextConversationEngineConfig,
+        onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)?,
         emitEvent: @escaping @Sendable (ConversationEvent) -> Void,
         emitDiagnostics: @escaping @Sendable (ConversationDiagnosticsSnapshot) -> Void
     ) {
@@ -381,6 +409,7 @@ private actor EngineActor {
         self.stopPhraseRecognizer = stopPhraseRecognizer
         self.clock = clock
         self.config = config
+        self.onRecordingEvent = onRecordingEvent
         self.emitEvent = emitEvent
         self.emitDiagnostics = emitDiagnostics
         self.voiceGate = self.voiceGateFactory(config.voiceGateKind, config.voiceGateParams)
@@ -392,7 +421,15 @@ private actor EngineActor {
     // MARK: - Lifecycle
 
     func start(context: SessionContext) async throws {
-        guard !isStarted else { return }
+        guard startAttemptID == nil, !isStarted, !isStopping else { return }
+        let startedAt = clock.now
+        let startAttemptID = UUID()
+        self.startAttemptID = startAttemptID
+        defer {
+            if self.startAttemptID == startAttemptID {
+                self.startAttemptID = nil
+            }
+        }
         self.context = context
         isStarted = true
         isStopping = false
@@ -416,10 +453,13 @@ private actor EngineActor {
                 await detector.start()
             }
 
+            guard self.startAttemptID == startAttemptID else { return }
             if isMuted || gazeDecision == .paused || isInterruptedBySystem || !isStarted || isStopping {
                 connectionState = .lost
                 updateGateState(resolvedClosedGateState())
                 if isStarted, !isStopping {
+                    self.startAttemptID = nil
+                    startRecordingSession(at: startedAt)
                     startInputLoop()
                     startOutputLevelLoop()
                     startSessionEventsLoop()
@@ -430,9 +470,12 @@ private actor EngineActor {
             }
 
             let connectedSession = try await establishConnectedSession()
-            guard isStarted, !isStopping, !isMuted, gazeDecision != .paused, !isInterruptedBySystem else {
+            guard self.startAttemptID == startAttemptID, isStarted, !isStopping, !isMuted,
+                  gazeDecision != .paused, !isInterruptedBySystem else {
                 await connectedSession.close()
-                if isStarted, !isStopping {
+                if self.startAttemptID == startAttemptID, isStarted, !isStopping {
+                    self.startAttemptID = nil
+                    startRecordingSession(at: startedAt)
                     connectionState = .lost
                     emit(.connectionStateChanged(.lost))
                     updateGateState(resolvedClosedGateState())
@@ -441,14 +484,17 @@ private actor EngineActor {
                     startSessionEventsLoop()
                     startStopPhraseSupport()
                     emitCurrentDiagnostics()
+                    await resumeSessionIfNeeded()
                 }
                 return
             }
 
+            self.startAttemptID = nil
             session = connectedSession
             sessionGeneration &+= 1
             connectionState = .connected
             emit(.connectionStateChanged(.connected))
+            startRecordingSession(at: startedAt)
             startOutputLoop(session: connectedSession, generation: sessionGeneration)
             startInputLoop()
             startOutputLevelLoop()
@@ -456,6 +502,7 @@ private actor EngineActor {
             startStopPhraseSupport()
             emitCurrentDiagnostics()
         } catch {
+            guard self.startAttemptID == startAttemptID else { throw error }
             isStarted = false
             connectionState = .lost
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
@@ -470,9 +517,14 @@ private actor EngineActor {
     }
 
     func stop() async {
-        guard isStarted || session != nil else { return }
+        if isStopping {
+            await withCheckedContinuation { stopWaiters.append($0) }
+            return
+        }
+        guard isStarted || startAttemptID != nil || session != nil else { return }
         isStopping = true
         isStarted = false
+        startAttemptID = nil
 
         inputTask?.cancel()
         outputLevelTask?.cancel()
@@ -496,6 +548,9 @@ private actor EngineActor {
         suppressVoiceGateUntil = nil
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
+        if let turnID = turnCoordinator.activeTurnID {
+            finishRecordingTurn(turnID, interrupted: true)
+        }
         await stopStopPhraseWindow()
 
         let active = turnCoordinator.cancelActiveTurn()
@@ -527,7 +582,15 @@ private actor EngineActor {
         connectionState = .lost
         updateGateState(resolvedClosedGateState())
         emitCurrentDiagnostics()
+        if let id = recordingSessionID {
+            onRecordingEvent?(.sessionEnded(id, clock.now))
+        }
+        recordingSessionID = nil
+        recordingTurns.removeAll()
         isStopping = false
+        let waiters = stopWaiters
+        stopWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
     }
 
     // MARK: - Commands
@@ -647,6 +710,12 @@ private actor EngineActor {
         processedInputChunkCount
     }
 
+    func joinedStopCount() -> Int { stopWaiters.count }
+
+    func setSentenceEnqueueHook(_ hook: @escaping @Sendable () async -> Void) {
+        sentenceEnqueueHook = hook
+    }
+
     func activePlaybackTaskCount() -> Int {
         runtimes.values.reduce(into: 0) { count, runtime in
             if runtime.playbackTask != nil { count += 1 }
@@ -744,7 +813,8 @@ private actor EngineActor {
     }
 
     func reconnectNow() async {
-        guard isStarted, !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return }
+        guard startAttemptID == nil, isStarted, !isMuted,
+              gazeDecision != .paused, !isInterruptedBySystem else { return }
         if reconnectTask != nil, isReconnecting {
             return
         }
@@ -1715,6 +1785,7 @@ private actor EngineActor {
             suppressVoiceGateUntil = nil
 
             _ = turnCoordinator.cancelActiveTurn()
+            recordingTurns.removeValue(forKey: turnID)
             inputDiscardDepth += 1
             await session?.clearInputBuffer()
             await cancelRuntimeAndPlayback(turnID: turnID)
@@ -1760,6 +1831,7 @@ private actor EngineActor {
         }
 
         _ = turnCoordinator.cancelActiveTurn()
+        recordingTurns.removeValue(forKey: turnID)
         voiceGate.reset()
         updateGateState(resolvedClosedGateState())
         inputDiscardDepth += 1
@@ -1836,6 +1908,7 @@ private actor EngineActor {
         let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
 
         if let oldTurnID {
+            finishRecordingTurn(oldTurnID, interrupted: true)
             cancelActionSchedule(for: oldTurnID)
         }
         deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
@@ -1945,6 +2018,7 @@ private actor EngineActor {
 
         let superseded = turnCoordinator.cancelActiveTurn()
         let hadStartedSpeech = superseded.shouldEmitAssistantSpeechEnded
+        finishRecordingTurn(oldTurnID, interrupted: true)
 
         cancelActionSchedule(for: oldTurnID)
         deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
@@ -2052,7 +2126,7 @@ private actor EngineActor {
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
             emitCurrentDiagnostics()
             if isConnectionCompromised(error) {
-                await handleOutputStreamFailure(error: error, generation: sessionGeneration)
+                handleOutputStreamFailure(error: error, generation: sessionGeneration)
             }
         }
     }
@@ -2125,6 +2199,7 @@ private actor EngineActor {
     }
 
     private func cleanupSupersededTurnResources(_ turnID: UUID) async {
+        finishRecordingTurn(turnID, interrupted: true)
         cancelActionSchedule(for: turnID)
         if turnCoordinator.phase != .speaking {
             deactivatePlayback(emitZeroIfNeeded: false)
@@ -2205,6 +2280,10 @@ private actor EngineActor {
         case .userTranscript(let transcript, let isFinal):
             guard let turnID = turnCoordinator.activeTurnID else { return }
             emit(.userTranscript(transcript, isFinal: isFinal))
+            if let recording = recordingTurns[turnID], isFinal || !recording.hasFinalTranscript {
+                recordingTurns[turnID]?.userText = transcript
+                recordingTurns[turnID]?.hasFinalTranscript = isFinal
+            }
             if var record = debugRecords[turnID] {
                 // partial transcript 是截至当前的累积快照（不是 delta）；每次都用最新快照覆盖，
                 // final 也保持精确覆盖为最终文本。
@@ -2228,6 +2307,7 @@ private actor EngineActor {
                 record.rawAssistantText += delta
                 debugRecords[turnID] = record
             }
+            if !delta.isEmpty { recordingTurns[turnID]?.hasAssistantResponse = true }
             let segments = runtime.parser.feed(delta)
             let warningTags = runtime.parser.warnings.map(\.rawTag)
             runtimes[turnID] = runtime
@@ -2235,6 +2315,7 @@ private actor EngineActor {
                 record.tagWarnings = warningTags
                 debugRecords[turnID] = record
             }
+            recordTaggedSegments(segments, turnID: turnID)
             await processTaggedSegments(segments, turnID: turnID)
 
         case .responseDone:
@@ -2245,7 +2326,7 @@ private actor EngineActor {
         case .error(let realtimeError):
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(realtimeError)
             emitCurrentDiagnostics()
-            await handleOutputStreamFailure(error: realtimeError, generation: generation)
+            handleOutputStreamFailure(error: realtimeError, generation: generation)
         }
     }
 
@@ -2384,6 +2465,7 @@ private actor EngineActor {
                 metrics.firstSentenceAt = clock.now.timeIntervalSince1970
             }
         }
+        await sentenceEnqueueHook?()
         await queue.enqueue(sentence)
     }
 
@@ -2397,6 +2479,7 @@ private actor EngineActor {
             debugRecords[turnID] = record
         }
         if !trailingSegments.isEmpty {
+            recordTaggedSegments(trailingSegments, turnID: turnID)
             await processTaggedSegments(trailingSegments, turnID: turnID)
         }
 
@@ -2429,6 +2512,9 @@ private actor EngineActor {
     // MARK: - Playback pipeline（D4：串行播放 + 最多预取 1 句）
 
     private func createTurnArtifacts(turnID: UUID, startedAt: TimeInterval) {
+        if recordingSessionID != nil, recordingTurns[turnID] == nil {
+            recordingTurns[turnID] = RecordingTurn(startedAt: Date(timeIntervalSince1970: startedAt))
+        }
         if metricsByTurn[turnID] == nil {
             metricsByTurn[turnID] = TurnMetrics(
                 turnID: turnID,
@@ -2951,6 +3037,9 @@ private actor EngineActor {
         bargeInPreRoll.clear()
         await stopStopPhraseWindow()
         if turnCoordinator.finishTurn(turnID) {
+            // A mute or gaze pause can be reversed while the recognizer is stopping.
+            // Read the current intent only when this turn actually ends.
+            finishRecordingTurn(turnID, interrupted: isMuted || gazeDecision == .paused)
             emit(.assistantSpeechEnded)
         }
         mutateMetrics(turnID: turnID) { metrics in
@@ -2995,6 +3084,7 @@ private actor EngineActor {
     private func interruptActiveTurn(markPlaybackStopped: Bool) async {
         let active = turnCoordinator.cancelActiveTurn()
         if let turnID = active.cancelledTurnID {
+            finishRecordingTurn(turnID, interrupted: true)
             cancelActionSchedule(for: turnID)
         }
         deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
@@ -3042,7 +3132,7 @@ private actor EngineActor {
 
     // MARK: - Reconnect / interruption
 
-    private func handleOutputStreamFailure(error: (any Error)?, generation: UInt64) async {
+    private func handleOutputStreamFailure(error: (any Error)?, generation: UInt64) {
         guard generation == sessionGeneration,
               isStarted,
               !isStopping,
@@ -3051,6 +3141,9 @@ private actor EngineActor {
               gazeDecision != .paused
         else { return }
 
+        if let turnID = turnCoordinator.activeTurnID {
+            finishRecordingTurn(turnID, interrupted: true)
+        }
         scheduleReconnectLoop(reasonError: error, closeExistingSession: true)
     }
 
@@ -3063,7 +3156,7 @@ private actor EngineActor {
         immediateFirstAttempt: Bool = false,
         preservePendingWakeTurn: Bool = false
     ) {
-        guard !isReconnecting else { return }
+        guard startAttemptID == nil, !isReconnecting else { return }
         reconnectGeneration &+= 1
         let myReconnectGen = reconnectGeneration
         isReconnecting = true
@@ -3228,6 +3321,7 @@ private actor EngineActor {
         bargeInPreRoll.clear()
         let active = turnCoordinator.cancelActiveTurn()
         if let turnID = active.cancelledTurnID {
+            finishRecordingTurn(turnID, interrupted: true)
             cancelActionSchedule(for: turnID)
         }
         deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
@@ -3397,6 +3491,55 @@ private actor EngineActor {
             record.metrics = metrics
             debugRecords[turnID] = record
         }
+    }
+
+    private func recordTaggedSegments(_ segments: [TaggedSegment], turnID: UUID) {
+        guard var turn = recordingTurns[turnID] else { return }
+        for segment in segments {
+            switch segment {
+            case .userEmotion(let emotion):
+                turn.userEmotion = emotion.rawValue
+            case .text(let text):
+                turn.assistantText += text
+            case .emotion(let emotion):
+                if !turn.assistantEmotions.contains(emotion.rawValue) {
+                    turn.assistantEmotions.append(emotion.rawValue)
+                }
+            case .action, .command:
+                break
+            }
+        }
+        recordingTurns[turnID] = turn
+    }
+
+    private func startRecordingSession(at date: Date) {
+        guard let onRecordingEvent, recordingSessionID == nil else { return }
+        let id = UUID()
+        recordingSessionID = id
+        onRecordingEvent(.sessionStarted(id, date))
+    }
+
+    private func finishRecordingTurn(_ turnID: UUID, interrupted: Bool) {
+        guard let snapshot = recordingTurns.removeValue(forKey: turnID),
+              let sessionID = recordingSessionID,
+              !interrupted || !snapshot.userText.isEmpty || !snapshot.assistantText.isEmpty ||
+                snapshot.hasAssistantResponse || runtimes[turnID]?.hasPlayedAudio == true
+        else { return }
+
+        let answerLatencyMs = metricsByTurn[turnID]?.mAnswer.flatMap { answer in
+            answer >= 0 ? Int(exactly: (answer * 1000).rounded()) : nil
+        }
+        onRecordingEvent?(.turnFinished(sessionID, RecordedTurn(
+            id: turnID,
+            startedAt: snapshot.startedAt,
+            endedAt: max(clock.now, snapshot.startedAt),
+            userText: snapshot.userText,
+            userEmotion: snapshot.userEmotion,
+            assistantText: snapshot.assistantText,
+            assistantEmotions: snapshot.assistantEmotions,
+            wasInterrupted: interrupted,
+            answerLatencyMs: answerLatencyMs
+        )))
     }
 
     private func archiveTurnIfNeeded(_ turnID: UUID) {
