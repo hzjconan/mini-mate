@@ -1,6 +1,6 @@
 # 004 M3 记忆文本 prompt 快速迭代执行单
 
-- **状态**：已拍板定稿（待实施）
+- **状态**：已完成并收口（快速 prompt 迭代实验已完成；生产适配未授权）
 - **Git 基线**：`main` @ `6b2d84f`（设计时工作区已有上一轮未提交实施/文档改动，严禁 revert/清理：`.devin/agents/designer.md`、`Packages/MiniMateKit/Package.swift`、`Packages/MiniMateKit/Sources/MMMemory/MemoryMaintenance.swift`、`Packages/MiniMateKit/Sources/MMProbeCore/{ProbeArguments,ProbeReport,ProbeRunner}.swift`、`docs/handoffs/004-m3-memory-provider-validation-handoff.md`、`specs/004-m3-memory-offline/research.md` 已修改；`MemoryTextProbe.swift`、`MemoryTextProbeTests.swift`、thinking-control/prompt-diagnostics 执行单为未跟踪文件）
 - **关键基线**：qwen3.8-flash + thinking-off，probe-only；上一轮 12/12 JSON/schema pass，production S2/S3 均 0/2，merge-aware S2 2/2 且 S3 0/2，merge-aware-strict S2 1/2 且 S3 2/2；上一轮 usage 合计 3774/1646/5420、粗估 ¥0.00746；用户已授权本轮新增真实调用总硬上限 **16 次 / ¥0.08**
 - **拍板决议摘要**：用户已明确要求继续 prompt 快速试错、授权 16 次/¥0.08 且不要求逐轮 review；据此按推荐项 1A 定稿：新增 `merge-aware-strict-v2` 与 `merge-aware-strict-example`，首批固定 8 次真实调用。

@@ -1,6 +1,6 @@
 # 004 M3 记忆文本模型 thinking-off 小矩阵续探执行单
 
-- **状态**：已拍板定稿（待实施）
+- **状态**：已完成并收口（thinking-off probe 实验已完成；生产适配未授权）
 - **Git 基线**：`main` @ `6b2d84f`（HEAD `6b2d84f3acd80ea962f34517ea9d390f804f91f5`；设计时工作区已存在上一轮未提交实施与文档改动，严禁 revert/清理：`.devin/agents/designer.md`、`Packages/MiniMateKit/Package.swift`、`Packages/MiniMateKit/Sources/MMMemory/MemoryMaintenance.swift`、`Packages/MiniMateKit/Sources/MMProbeCore/{ProbeArguments,ProbeReport,ProbeRunner}.swift`、`docs/handoffs/004-m3-memory-provider-validation-handoff.md`、`specs/004-m3-memory-offline/research.md` 已修改，`MemoryTextProbe.swift` 与 `MemoryTextProbeTests.swift` 为未跟踪新文件）
 - **关键基线**：首轮 qwen3.8-flash 受控探测 13/13 exit0 且证据已落 `specs/004-m3-memory-offline/research.md`；适配前置因 S2/S3 语义 fail 与 token 校准覆盖不足而不通过；生产适配未授权
 - **拍板决议摘要**：用户确认不单独审阅执行单并直接开工，按推荐项执行：1A 使用请求体顶层 `enable_thinking: false`；2A 采用一次性定向读取 `MM_MEMORY_TEXT_KEY` 赋值行注入 probe 子进程，但真实执行前仍需按红线当场逐实例确认。
@@ -336,4 +336,4 @@ git status --short
 - Round 1 门禁实测：`MemoryTextProbeTests` 27/27；重点回归 33+10；`mm-probe` build 通过；全量 swift test 460 项通过；App Debug/Release iOS Simulator 构建均 BUILD SUCCEEDED；`git diff --check` exit0。
 - 真实矩阵：按授权执行 P1/P2/P5/P6/P5/P6 共 6 次，全部 exit0/HTTP200；累计真实调用 25/25，未执行第 7 次。
 - Round 2（真实矩阵与 research 复审，同一 reviewer）：阻断项 0；确认 research 与日志逐格一致、无 secret/原文泄漏、无过度结论。非阻断格式建议：可补逐次 `elapsedMs/completionTokens` 与重复样本 min/max；wrapper 自动核对形式实质合规，后续执行单可显式允许。
-- 最终结论：复审一致通过；生产适配仍因 S2/S3 语义 fail 禁止。尚未 commit/push，未勾选 tasks，未更新 `HANDOFF_LEDGER.md` / `CODEBASE_MAP.md`。
+- 最终结论：复审一致通过；生产适配仍因 S2/S3 语义 fail 禁止。本执行单已随 probe 实验收口提交并推送；未勾选 T017/T021，`HANDOFF_LEDGER.md` / `CODEBASE_MAP.md` 已在最终收口时按 probe 候选状态更新。

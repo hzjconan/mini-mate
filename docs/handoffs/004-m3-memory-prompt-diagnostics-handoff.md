@@ -1,6 +1,6 @@
 # 004 M3 记忆文本 probe prompt 诊断执行单
 
-- **状态**：已拍板定稿（待实施）
+- **状态**：已完成并收口（probe prompt 诊断实验已完成；生产适配未授权）
 - **Git 基线**：`main` @ `6b2d84f`（HEAD `6b2d84f3acd80ea962f34517ea9d390f804f91f5`；设计时工作区已存在上一轮未提交实施与文档改动，严禁 revert/清理：`.devin/agents/designer.md`、`Packages/MiniMateKit/Package.swift`、`Packages/MiniMateKit/Sources/MMMemory/MemoryMaintenance.swift`、`Packages/MiniMateKit/Sources/MMProbeCore/{ProbeArguments,ProbeReport,ProbeRunner}.swift`、`docs/handoffs/004-m3-memory-provider-validation-handoff.md`、`specs/004-m3-memory-offline/research.md` 已修改，`MemoryTextProbe.swift` 与 `MemoryTextProbeTests.swift` 为未跟踪新文件）
 - **关键基线**：qwen3.8-flash + thinking-off 6/6 HTTP200/JSON/schema pass，P2/S1 pass，P5/S2 与 P6/S3 各两次 semantic fail；累计历史真实调用已达旧授权硬上限 25/25，本轮必须重新拍板新调用次数与费用上限
 - **拍板决议摘要**：用户全按推荐项拍板：1A 修正现有 S2 为 v2-production-merge；2A 使用 production/merge-aware/merge-aware-strict 三递进变体；3A 真实调用硬上限 12 次/¥0.05；4A 实验时一次性定向读取 `MM_MEMORY_TEXT_KEY` 赋值行并内存注入 probe 子进程。
@@ -460,4 +460,4 @@ git status --short
 - Round 1 门禁实测：`MemoryTextProbeTests` 42/42；重点回归通过；`mm-probe` build 通过；全量 swift test 475 项 0 失败；App Debug/Release iOS Simulator 构建均 BUILD SUCCEEDED；`git diff --check` exit0。
 - 真实矩阵：12/12 按计划执行，全部 exit0/HTTP200/JSON/schema pass；production S2/S3 0/2，merge-aware S2 2/2 且 S3 0/2，merge-aware-strict S2 1/2 且 S3 2/2；未执行第 13 次。
 - Round 2（真实矩阵与 research 复审）：阻断项 0；确认 research 与日志逐格一致、统计/费用正确、v1/v2 边界与生产适配禁止表述无过度、无 secret/原文泄漏、次数与凭证纪律合规。
-- 最终结论：复审一致通过；merge-aware 与 strict 分别对 S2/S3 有 probe 级改善证据，但无 variant 同时 2/2 通过，生产适配仍禁止。尚未 commit/push，未勾选 tasks，未更新 `HANDOFF_LEDGER.md` / `CODEBASE_MAP.md`。
+- 最终结论：复审一致通过；merge-aware 与 strict 分别对 S2/S3 有 probe 级改善证据，但无 variant 同时 2/2 通过，生产适配仍禁止。本执行单已随 probe 实验收口提交并推送；未勾选 T017/T021，`HANDOFF_LEDGER.md` / `CODEBASE_MAP.md` 已在最终收口时按 probe 候选状态更新。

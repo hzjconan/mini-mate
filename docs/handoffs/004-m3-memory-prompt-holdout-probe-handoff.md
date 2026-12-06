@@ -1,6 +1,6 @@
 # 004 M3 记忆 Prompt Holdout Probe 实验执行单
 
-- 状态：实验快速迭代中（用户已批准本实验所需真实调用与 `MM_MEMORY_TEXT_KEY` 读取）
+- 状态：已完成并收口（holdout probe 实验完成，`compact-contract-v12` 冻结为 probe 候选；生产适配未授权）
 - 日期：2026-12-05
 - 设计通道：当前会话直出（沿用用户“实验阶段快速试错”指令；最终收口前仍须统一复审）
 - 上游：`004-m3-memory-prompt-fast-iteration-handoff.md`、thinking-control 与 prompt-diagnostics 执行单
