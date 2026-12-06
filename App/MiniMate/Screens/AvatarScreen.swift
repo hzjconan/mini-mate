@@ -1903,6 +1903,16 @@ struct AvatarScreen: View {
         }
         .navigationTitle("小瓜")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    SettingsView()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .accessibilityLabel("设置")
+            }
+        }
     }
 
     private var conversationStatusCapsule: some View {

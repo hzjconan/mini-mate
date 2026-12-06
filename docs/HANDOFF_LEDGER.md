@@ -48,6 +48,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[009-avatar-first-launch]` 完成首屏 avatar-first 并经真机验收：`HomeView` 收敛为 `NavigationStack { AvatarScreen() }`；`AvatarScreen` 导航栏右上齿轮 push `SettingsView`；移除 M0 占位计数器与 `-showAvatar` 特判；Round 1 独立复审零阻断，全量单测 **549/549（61 suites）**，Debug/Release 模拟器构建通过。
 - `[app-icon]` 完成 App Icon 接入：从 `Assets/avatar/reference/expression-sheet.jpg` 左上角第一张开心表情裁取构图，生成 1024×1024 无透明 PNG 并接入 `AppIcon.appiconset` universal iOS 单图配置；模拟器构建成功，独立复审 1 轮零阻断通过。
 - `[Issue 004 AVAudioEngineIO 启动闪退修复]` 完成高频切页重启对话 `SIGABRT` 闪退三层根因修复并获真机验收关闭：新增零第三方依赖内部 ObjC 目标 `MMAudioObjC`（`MMObjCExceptionCatcher`）；`MMCore` 新增 `@MainActor ConversationLifecycleCoordinator` 由 `AppComposition` 持有并接入 `AvatarScene` 消除离页 `[weak self]` 泄漏；`MMAudio` 新增 `AudioSessionLeaseCoordinator` 进程级租约、`ObjCExceptionBridge`（含 `performIsolatedSteps`）、`AudioEngineFormatValidation` 与 `AudioEngineStartOrchestrator`（6 步严格构图 + 120 ms 瞬态重试 1 次 + 独立隔离 `teardownEngineSafely` 销毁 + 全链路 `AVAudioPlayerNode` 异常兜底）；Round 2 独立复审零阻断通过，全量单测基线 **530/530（58 suites）**。
 - `[004 US4 记忆管理]` 完成 T041–T042 与真机 SC-008 验收：`MMMemory` 公开 `MemoryStore.deleteFact`/`deleteSummary`/`clear`/`tableCounts`、`MemoryTableCounts`、`MemoryFactGrouping`（5 类中文分组与确定性全序）及 `TurnRecorder.invalidate()`；`AppComposition` 新增 `activeRecorders` 弱追踪与 `memoryClearGeneration` 世代守卫防清空尾写竞态；App 新增正式「设置 > 记忆」页 `MemoryView`（Debug/Release 均可用，事实分组/过时标记/左滑删事实与摘要/四表统计/二次确认全清）并在 `#if DEBUG` 调试面板补四表计数；Round 1 独立复审零阻断通过，全量单测基线 **512/512（56 suites）**。
