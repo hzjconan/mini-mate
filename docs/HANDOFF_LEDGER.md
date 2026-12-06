@@ -16,6 +16,7 @@
 - `[003-m2-phase10 / issue-003]` M2b 实测 `M_answer`（常态 1541.4 ms / 晚间对比 1532.5 ms，>1500 ms，800 ms 本地拖尾占 >50%）与常态 `M_feedback`（108.4 ms vs 100 ms；晚间对比 98.9 ms）略超预期，用户确认 003 里程碑放行收口并归档原始 CSV 至 `docs/issues/003-m2b-latency-threshold-overshoot.md` 待后续专项优化；另保留 2 条低优先级微调（`RealtimeTextConversationEngine.swift:1033-1039` 提前求值估算停声点、补 1 条唤醒/flush close 正向单测）。
 - `[004 US1 生产适配]` 低优先级非阻断备忘：`MemoryMaintenance.complete` 与 `BailianTextLLMProvider.completeJSON` 均使用 30 s 超时，真实 30 s 超时时外层通常略早取消内层，对外仍正确抛 `TextLLMError.timedOut`，仅 Debug 遥测可能记为 `失败(cancelled)`。
 - `[004 US4 记忆管理]` 极轻 UI 备忘：`MemoryView.swift:102-110`「已过时」胶囊可按需补 `.fixedSize()` 防极长文本挤压；`SettingsView.swift:261-265` `#Preview` 可补内存库注入。
+- `[app-icon]` 非阻断遗留：当前 App Icon 由 `expression-sheet.jpg` 左上角单格（约 384×384）上采样至 1024×1024，视觉略软；后续若获取高分辨率源图可重裁替换。
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
@@ -46,6 +47,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[app-icon]` 完成 App Icon 接入：从 `Assets/avatar/reference/expression-sheet.jpg` 左上角第一张开心表情裁取构图，生成 1024×1024 无透明 PNG 并接入 `AppIcon.appiconset` universal iOS 单图配置；模拟器构建成功，独立复审 1 轮零阻断通过。
 - `[Issue 004 AVAudioEngineIO 启动闪退修复]` 完成高频切页重启对话 `SIGABRT` 闪退三层根因修复并获真机验收关闭：新增零第三方依赖内部 ObjC 目标 `MMAudioObjC`（`MMObjCExceptionCatcher`）；`MMCore` 新增 `@MainActor ConversationLifecycleCoordinator` 由 `AppComposition` 持有并接入 `AvatarScene` 消除离页 `[weak self]` 泄漏；`MMAudio` 新增 `AudioSessionLeaseCoordinator` 进程级租约、`ObjCExceptionBridge`（含 `performIsolatedSteps`）、`AudioEngineFormatValidation` 与 `AudioEngineStartOrchestrator`（6 步严格构图 + 120 ms 瞬态重试 1 次 + 独立隔离 `teardownEngineSafely` 销毁 + 全链路 `AVAudioPlayerNode` 异常兜底）；Round 2 独立复审零阻断通过，全量单测基线 **530/530（58 suites）**。
 - `[004 US4 记忆管理]` 完成 T041–T042 与真机 SC-008 验收：`MMMemory` 公开 `MemoryStore.deleteFact`/`deleteSummary`/`clear`/`tableCounts`、`MemoryTableCounts`、`MemoryFactGrouping`（5 类中文分组与确定性全序）及 `TurnRecorder.invalidate()`；`AppComposition` 新增 `activeRecorders` 弱追踪与 `memoryClearGeneration` 世代守卫防清空尾写竞态；App 新增正式「设置 > 记忆」页 `MemoryView`（Debug/Release 均可用，事实分组/过时标记/左滑删事实与摘要/四表统计/二次确认全清）并在 `#if DEBUG` 调试面板补四表计数；Round 1 独立复审零阻断通过，全量单测基线 **512/512（56 suites）**。
 - `[004 US1 第二阶段生产适配]` 已完成生产适配并通过真机 SC-001 / SC-002 / SC-003 及 Release 回归验收（T017 真实部分、T021 收口）：`ProviderProfile` 新增可选 `memoryModelName`（兼容旧 JSON、设置页编辑补填免重填 Keychain）；`MMConversation` 新增 `HTTPDataTransport`、`BailianTextLLMProvider`（同域 `wss→https` 推导、`enable_thinking: false`、单源 JSON Schema、脱敏遥测）与 `RealtimeTextLLMCapableDriver`/`ProviderRegistry.makeTextLLMProvider`；`MemoryMaintenance` 单源晋升 `compact-contract-v12` 并加固失败安全与 `recoverPending` 早停；`MMProbeCore` 单源复用且 15 个历史变体冻结 hash 零破坏；彻底删除第一阶段旧 Mock 记忆实现与 `MemoryMock-v1`，Debug/Release 统一生产 `MemoryStore()` + `#if os(iOS)` `beginBackgroundTask` 保活与令牌/世代守卫；真机实测 `1733 ms`、`L=1184 / T=1010 (+17.2%) / C=106 / reasoning=no`、`M_feedback` p50 `88.3 ms`、`M_answer` p50 `1589.2 ms`；独立复审 2 轮零阻断通过，全量单测基线 **505/505（52 suites）**。
