@@ -1,6 +1,7 @@
 import Foundation
 import os
 import MMCore
+import MMAudioObjC
 
 /// mach host time 换算纯逻辑；`mach_timebase_info` 的 numer/denominator 表示 1 host tick = numer/denominator 纳秒。
 enum MachHostTimeMath {
@@ -611,26 +612,169 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
     }
 }
 
+enum ObjCExceptionBridge {
+    static let errorDomain: String = MMObjCExceptionErrorDomain
+
+    static func catching<T>(_ body: () throws -> T) throws -> T {
+        var outcome: Result<T, any Error>?
+        try MMObjCExceptionCatcher.perform {
+            do {
+                outcome = .success(try body())
+            } catch {
+                outcome = .failure(error)
+            }
+        }
+        guard let outcome else {
+            throw AudioIOError.engineStartFailed("Unexpected empty ObjC bridge outcome")
+        }
+        return try outcome.get()
+    }
+
+    /// 逐条独立隔离执行清理步骤：任一步抛出 Swift `Error` 或 Objective-C `NSException` 时，
+    /// 仅捕获该步异常并继续执行后续所有清理步骤，防止半清理泄漏。
+    static func performIsolatedSteps(_ steps: [() throws -> Void]) {
+        for step in steps {
+            _ = try? catching(step)
+        }
+    }
+}
+
+enum AudioEngineFormatValidation {
+    static func isValid(sampleRate: Double, channelCount: UInt32) -> Bool {
+        sampleRate.isFinite && sampleRate > 0 && channelCount > 0
+    }
+}
+
+/// 跨平台启动编排器：强制固定构图顺序（会话激活 → 启用 VPIO → 校验硬件格式 → 连接播放图 → 安装输入 tap → 启动引擎），
+/// 任一步失败时由编排器驱动回滚，并在可恢复瞬态错误下执行至多 1 次退避重试（退避期响应取消与 stop）。
+struct AudioEngineStartOrchestrator: Sendable {
+    struct AttemptSteps {
+        let activateSession: () throws -> Void
+        let enableVPIO: () throws -> Void
+        let validateFormats: () throws -> Void
+        let buildPlaybackGraph: () throws -> Void
+        let installTap: () throws -> Void
+        let startEngine: () throws -> Void
+        let rollback: () -> Void
+    }
+
+    static let defaultMaxAttempts = 2
+    static let defaultRetryBackoff: Duration = .milliseconds(120)
+
+    let maxAttempts: Int
+    let retryBackoff: Duration
+
+    init(
+        maxAttempts: Int = defaultMaxAttempts,
+        retryBackoff: Duration = defaultRetryBackoff
+    ) {
+        self.maxAttempts = max(1, maxAttempts)
+        self.retryBackoff = retryBackoff
+    }
+
+    static func isRetryable(_ error: any Error) -> Bool {
+        if let audioError = error as? AudioIOError {
+            switch audioError {
+            case .microphonePermissionDenied:
+                return false
+            case .invalidInputFormat, .audioSessionConfigurationFailed, .engineStartFailed:
+                return true
+            }
+        }
+        return true
+    }
+
+    static func mapError(_ error: any Error) -> AudioIOError {
+        if let audioError = error as? AudioIOError {
+            return audioError
+        }
+        return .engineStartFailed(error.localizedDescription)
+    }
+
+    /// 强制固定构图顺序执行单次尝试；任一步抛错时立即短路并由编排器驱动 `rollback`。
+    func runOrderedAttempt(_ steps: AttemptSteps) throws {
+        do {
+            try steps.activateSession()
+            try steps.enableVPIO()
+            try steps.validateFormats()
+            try steps.buildPlaybackGraph()
+            try steps.installTap()
+            try steps.startEngine()
+        } catch {
+            steps.rollback()
+            throw error
+        }
+    }
+
+    /// 执行一次完整启动（含至多 `maxAttempts - 1` 次退避重试）。
+    /// - `shouldContinue`: 每次尝试前与退避唤醒后检查是否仍允许继续（未取消且未被 `stop()`）。
+    /// - `withAttempt`: 在调用方锁上下文内构造单次尝试环境，并调用传入的 `runOrderedSteps` 执行严格 6 步构图与失败回滚；
+    ///   返回 `false` 表示锁内检测到已中止/取消而不启动。
+    /// - `sleep`: 锁外退避函数（生产传 `Task.sleep(for:)`，测试注入可控假睡眠）。
+    /// - 返回：`true` 表示成功启动；`false` 表示因中途 `stop()` 或取消而安全中止（不抛错）。
+    func execute(
+        shouldContinue: @Sendable () -> Bool,
+        withAttempt: @Sendable (@Sendable (AttemptSteps) throws -> Void) throws -> Bool,
+        sleep: @Sendable (Duration) async throws -> Void
+    ) async throws -> Bool {
+        var lastError: AudioIOError?
+        for attempt in 1...maxAttempts {
+            if Task.isCancelled || !shouldContinue() {
+                return false
+            }
+            do {
+                return try withAttempt { steps in
+                    try self.runOrderedAttempt(steps)
+                }
+            } catch {
+                let mapped = Self.mapError(error)
+                lastError = mapped
+                guard attempt < maxAttempts,
+                      Self.isRetryable(mapped),
+                      !Task.isCancelled,
+                      shouldContinue()
+                else {
+                    throw mapped
+                }
+                do {
+                    try await sleep(retryBackoff)
+                } catch {
+                    return false
+                }
+            }
+        }
+        throw lastError ?? .engineStartFailed("Audio engine start failed")
+    }
+}
+
 #if os(iOS)
 import AVFoundation
 
 /// iOS 单引擎采集/播放实现：输入启用系统 voice processing（AEC），播放经双 `AVAudioPlayerNode` 汇入同一引擎（IO-2 / AF-2 / AF-3）。
 public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
+    private struct EngineGraph {
+        let engine: AVAudioEngine
+        let interruptiblePlayerNode: AVAudioPlayerNode
+        let nonInterruptiblePlayerNode: AVAudioPlayerNode
+        let playbackMixerNode: AVAudioMixerNode
+    }
+
     private struct PlaybackState {
         var tracker = PlaybackLaneTracker()
         var waiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
         var playbackGain: Float = 0.85
         var outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
         var isStarted = false
+        var startGeneration: UInt64 = 0
         var outputLevelSmoother = OutputLevelSmoother()
         var didEmitActiveOutputLevel = false
         var isInterruptedPaused = false
     }
 
-    private let engine = AVAudioEngine()
-    private let interruptiblePlayerNode = AVAudioPlayerNode()
-    private let nonInterruptiblePlayerNode = AVAudioPlayerNode()
-    private let playbackMixerNode = AVAudioMixerNode()
+    /// 进程级音频硬件启停互斥锁；固定锁序：`hardwareLock -> lifecycleLock -> (playbackState | leaseCoordinator)`。
+    private static let hardwareLock = OSAllocatedUnfairLock(initialState: ())
+
+    private var graph: EngineGraph?
     private let playbackFormat: AVAudioFormat
     private let sessionController: AudioSessionController
     private let pcmConverter = try? PCMConverter(targetSampleRate: 24_000)
@@ -641,10 +785,11 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     private let sessionEventsContinuation: AsyncStream<AudioSessionEvent>.Continuation
 
     private let outputLevelQueue = DispatchQueue(label: "com.minimate.audioio.output-level", qos: .userInteractive)
+    private let recoveryQueue = DispatchQueue(label: "com.minimate.audioio.recovery", qos: .userInitiated)
     private var outputLevelTimer: DispatchSourceTimer?
     private var configurationObserver: NSObjectProtocol?
     private var eventForwardingTask: Task<Void, Never>?
-    /// 串行保护 `AVAudioEngine` 图、tap、启停、中断/路由重配置与 player 启停；锁序恒为 `lifecycleLock -> playbackState`。
+    /// 实例级生命周期锁，串行保护 `graph`、tap、启停、中断/路由重配置与 player 启停。
     private let lifecycleLock = OSAllocatedUnfairLock(initialState: ())
 
     public let input: AsyncStream<AudioChunk>
@@ -667,81 +812,221 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         self.outputLevelContinuation = outputPair.1
         self.sessionEvents = sessionPair.0
         self.sessionEventsContinuation = sessionPair.1
-
-        engine.attach(interruptiblePlayerNode)
-        engine.attach(nonInterruptiblePlayerNode)
-        engine.attach(playbackMixerNode)
-        engine.connect(interruptiblePlayerNode, to: playbackMixerNode, format: format)
-        engine.connect(nonInterruptiblePlayerNode, to: playbackMixerNode, format: format)
-        engine.connect(playbackMixerNode, to: engine.mainMixerNode, format: nil)
-        playbackMixerNode.outputVolume = playbackState.withLock { $0.playbackGain }
     }
 
     public func start() async throws {
-        let alreadyStarted = playbackState.withLock { s -> Bool in
-            if s.isStarted { return true }
+        let startGeneration: UInt64? = playbackState.withLock { s in
+            if s.isStarted { return nil }
             s.isStarted = true
-            return false
+            s.startGeneration &+= 1
+            return s.startGeneration
         }
-        guard !alreadyStarted else { return }
+        guard let generation = startGeneration else { return }
 
         guard await sessionController.requestMicrophonePermission() else {
-            playbackState.withLock { $0.isStarted = false }
+            playbackState.withLock { s in
+                if s.startGeneration == generation {
+                    s.isStarted = false
+                }
+            }
             throw AudioIOError.microphonePermissionDenied
         }
 
-        try lifecycleLock.withLock {
-            guard playbackState.withLock({ $0.isStarted }) else { return }
-            var sessionActivated = false
-            do {
-                try sessionController.configureAndActivate()
-                sessionActivated = true
-                try engine.inputNode.setVoiceProcessingEnabled(true)
-                try installInputTap()
-                engine.prepare()
-                try engine.start()
-                startOutputLevelTimerLocked()
-                sessionController.startObserving()
-                startEventForwardingLocked()
-                startObservingConfigurationChangesLocked()
-            } catch let error as AudioIOError {
-                rollbackStartLocked(sessionActivated: sessionActivated)
-                throw error
-            } catch {
-                rollbackStartLocked(sessionActivated: sessionActivated)
-                throw AudioIOError.engineStartFailed(error.localizedDescription)
+        if Task.isCancelled || !playbackState.withLock({ $0.isStarted && $0.startGeneration == generation }) {
+            playbackState.withLock { s in
+                if s.startGeneration == generation {
+                    s.isStarted = false
+                }
             }
+            return
+        }
+
+        do {
+            let started = try await AudioEngineStartOrchestrator().execute(
+                shouldContinue: { [weak self] in
+                    guard let self else { return false }
+                    return !Task.isCancelled && self.playbackState.withLock {
+                        $0.isStarted && $0.startGeneration == generation
+                    }
+                },
+                withAttempt: { [weak self] runOrderedSteps in
+                    guard let self else { return false }
+                    return try Self.hardwareLock.withLock {
+                        try self.lifecycleLock.withLock {
+                            guard !Task.isCancelled,
+                                  self.playbackState.withLock({ $0.isStarted && $0.startGeneration == generation })
+                            else {
+                                self.playbackState.withLock { s in
+                                    if s.startGeneration == generation {
+                                        s.isStarted = false
+                                    }
+                                }
+                                return false
+                            }
+
+                            var sessionActivated = false
+                            var candidateEngine: AVAudioEngine?
+                            var candidateInterruptible: AVAudioPlayerNode?
+                            var candidateNonInterruptible: AVAudioPlayerNode?
+                            var candidateMixer: AVAudioMixerNode?
+                            var tapInstalled = false
+
+                            try runOrderedSteps(.init(
+                                activateSession: {
+                                    try self.sessionController.configureAndActivate()
+                                    sessionActivated = true
+                                },
+                                enableVPIO: {
+                                    let engine = AVAudioEngine()
+                                    candidateEngine = engine
+                                    // 启用 VPIO（严禁在此前访问 mainMixerNode）
+                                    try ObjCExceptionBridge.catching {
+                                        try engine.inputNode.setVoiceProcessingEnabled(true)
+                                    }
+                                },
+                                validateFormats: {
+                                    guard let engine = candidateEngine else {
+                                        throw AudioIOError.engineStartFailed("Missing candidate AVAudioEngine")
+                                    }
+                                    let inputFormat = try ObjCExceptionBridge.catching {
+                                        engine.inputNode.outputFormat(forBus: 0)
+                                    }
+                                    let outputFormat = try ObjCExceptionBridge.catching {
+                                        engine.outputNode.outputFormat(forBus: 0)
+                                    }
+                                    guard AudioEngineFormatValidation.isValid(
+                                        sampleRate: inputFormat.sampleRate,
+                                        channelCount: inputFormat.channelCount
+                                    ),
+                                    AudioEngineFormatValidation.isValid(
+                                        sampleRate: outputFormat.sampleRate,
+                                        channelCount: outputFormat.channelCount
+                                    ) else {
+                                        throw AudioIOError.invalidInputFormat
+                                    }
+                                },
+                                buildPlaybackGraph: {
+                                    guard let engine = candidateEngine else {
+                                        throw AudioIOError.engineStartFailed("Missing candidate AVAudioEngine")
+                                    }
+                                    let interruptibleNode = AVAudioPlayerNode()
+                                    let nonInterruptibleNode = AVAudioPlayerNode()
+                                    let mixerNode = AVAudioMixerNode()
+                                    candidateInterruptible = interruptibleNode
+                                    candidateNonInterruptible = nonInterruptibleNode
+                                    candidateMixer = mixerNode
+                                    let gain = self.playbackState.withLock { $0.playbackGain }
+
+                                    try ObjCExceptionBridge.catching {
+                                        engine.attach(interruptibleNode)
+                                        engine.attach(nonInterruptibleNode)
+                                        engine.attach(mixerNode)
+                                        engine.connect(interruptibleNode, to: mixerNode, format: self.playbackFormat)
+                                        engine.connect(nonInterruptibleNode, to: mixerNode, format: self.playbackFormat)
+                                        engine.connect(mixerNode, to: engine.mainMixerNode, format: nil)
+                                        mixerNode.outputVolume = gain
+                                    }
+                                },
+                                installTap: {
+                                    guard let engine = candidateEngine else {
+                                        throw AudioIOError.engineStartFailed("Missing candidate AVAudioEngine")
+                                    }
+                                    try self.installInputTap(on: engine)
+                                    tapInstalled = true
+                                },
+                                startEngine: {
+                                    guard let engine = candidateEngine else {
+                                        throw AudioIOError.engineStartFailed("Missing candidate AVAudioEngine")
+                                    }
+                                    try ObjCExceptionBridge.catching {
+                                        engine.prepare()
+                                        try engine.start()
+                                    }
+                                },
+                                rollback: {
+                                    self.rollbackAttemptLocked(
+                                        engine: candidateEngine,
+                                        interruptiblePlayerNode: candidateInterruptible,
+                                        nonInterruptiblePlayerNode: candidateNonInterruptible,
+                                        tapInstalled: tapInstalled,
+                                        sessionActivated: sessionActivated
+                                    )
+                                }
+                            ))
+
+                            guard let engine = candidateEngine,
+                                  let interruptibleNode = candidateInterruptible,
+                                  let nonInterruptibleNode = candidateNonInterruptible,
+                                  let mixerNode = candidateMixer
+                            else {
+                                throw AudioIOError.engineStartFailed("Incomplete audio engine graph")
+                            }
+
+                            // 提交活跃图并启动定时器与通知观察
+                            self.graph = EngineGraph(
+                                engine: engine,
+                                interruptiblePlayerNode: interruptibleNode,
+                                nonInterruptiblePlayerNode: nonInterruptibleNode,
+                                playbackMixerNode: mixerNode
+                            )
+                            self.startOutputLevelTimerLocked()
+                            self.sessionController.startObserving()
+                            self.startEventForwardingLocked()
+                            self.startObservingConfigurationChangesLocked(for: engine)
+                            return true
+                        }
+                    }
+                },
+                sleep: { duration in
+                    try await Task.sleep(for: duration)
+                }
+            )
+            if !started {
+                resetPlaybackStateIfCurrent(generation: generation)
+            }
+        } catch {
+            resetPlaybackStateIfCurrent(generation: generation)
+            throw AudioEngineStartOrchestrator.mapError(error)
         }
     }
 
     public func stop() async {
-        let shouldEmitZero: Bool = lifecycleLock.withLock {
-            stopOutputLevelTimerLocked()
-            eventForwardingTask?.cancel()
-            eventForwardingTask = nil
-            if let observer = configurationObserver {
-                NotificationCenter.default.removeObserver(observer)
-                configurationObserver = nil
-            }
+        let shouldEmitZero: Bool = Self.hardwareLock.withLock {
+            lifecycleLock.withLock {
+                stopOutputLevelTimerLocked()
+                eventForwardingTask?.cancel()
+                eventForwardingTask = nil
+                if let observer = configurationObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    configurationObserver = nil
+                }
 
-            interruptiblePlayerNode.stop()
-            nonInterruptiblePlayerNode.stop()
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            sessionController.stopObserving()
-            sessionController.deactivate()
+                let activeGraph = graph
+                graph = nil
+                if let activeGraph {
+                    Self.teardownEngineSafely(
+                        engine: activeGraph.engine,
+                        interruptiblePlayerNode: activeGraph.interruptiblePlayerNode,
+                        nonInterruptiblePlayerNode: activeGraph.nonInterruptiblePlayerNode,
+                        removeInputTap: true
+                    )
+                }
+                sessionController.stopObserving()
+                sessionController.deactivate()
 
-            return playbackState.withLock { s in
-                s.isStarted = false
-                s.isInterruptedPaused = false
-                s.tracker.resetAll()
-                s.outputLevelSmoother.reset()
-                let emitZero = s.didEmitActiveOutputLevel
-                s.didEmitActiveOutputLevel = false
-                let waiters = s.waiters.values.flatMap { $0 }
-                s.waiters.removeAll()
-                for waiter in waiters { waiter.resume() }
-                return emitZero
+                return playbackState.withLock { s in
+                    s.isStarted = false
+                    s.startGeneration &+= 1
+                    s.isInterruptedPaused = false
+                    s.tracker.resetAll()
+                    s.outputLevelSmoother.reset()
+                    let emitZero = s.didEmitActiveOutputLevel
+                    s.didEmitActiveOutputLevel = false
+                    let waiters = s.waiters.values.flatMap { $0 }
+                    s.waiters.removeAll()
+                    for waiter in waiters { waiter.resume() }
+                    return emitZero
+                }
             }
         }
         if shouldEmitZero {
@@ -756,8 +1041,8 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         let envelope = OutputLevelEnvelope.build(from: chunk)
 
         lifecycleLock.withLock {
-            guard let buffer = makePlaybackBuffer(from: chunk) else { return }
-            let player = interruptible ? interruptiblePlayerNode : nonInterruptiblePlayerNode
+            guard let g = graph, let buffer = makePlaybackBuffer(from: chunk) else { return }
+            let player = interruptible ? g.interruptiblePlayerNode : g.nonInterruptiblePlayerNode
             let now = ProcessInfo.processInfo.systemUptime
             let generation = playbackState.withLock { s in
                 s.tracker.enqueue(
@@ -768,11 +1053,23 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     at: now
                 )
             }
-            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                self?.playbackBufferDidComplete(in: lane, generation: generation)
+            do {
+                try ObjCExceptionBridge.catching {
+                    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                        self?.playbackBufferDidComplete(in: lane, generation: generation)
+                    }
+                }
+            } catch {
+                playbackState.withLock { s in
+                    _ = s.tracker.completeBuffer(in: lane, generation: generation, at: now)
+                    resumeFinishedWaitersLocked(&s)
+                }
+                return
             }
-            if engine.isRunning, !player.isPlaying {
-                player.play()
+            _ = try? ObjCExceptionBridge.catching {
+                if g.engine.isRunning, !player.isPlaying {
+                    player.play()
+                }
             }
         }
     }
@@ -780,7 +1077,9 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     /// IO-5 / AF-2：仅清除可打断 lane；不可打断 lane 继续播放。
     public func flush() async {
         let shouldEmitZero: Bool = lifecycleLock.withLock {
-            interruptiblePlayerNode.stop()
+            _ = try? ObjCExceptionBridge.catching {
+                graph?.interruptiblePlayerNode.stop()
+            }
             let emitZero = playbackState.withLock { s -> Bool in
                 s.tracker.flushInterruptible()
                 resumeFinishedWaitersLocked(&s)
@@ -791,11 +1090,14 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 }
                 return false
             }
-            if engine.isRunning,
-               playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) }),
-               !interruptiblePlayerNode.isPlaying
+            if let g = graph,
+               playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) })
             {
-                interruptiblePlayerNode.play()
+                _ = try? ObjCExceptionBridge.catching {
+                    if g.engine.isRunning, !g.interruptiblePlayerNode.isPlaying {
+                        g.interruptiblePlayerNode.play()
+                    }
+                }
             }
             return emitZero
         }
@@ -810,8 +1112,16 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             let lanes = playbackState.withLock { s in
                 s.tracker.lanesContaining(turnID: turnID)
             }
-            if lanes.interruptible { interruptiblePlayerNode.stop() }
-            if lanes.nonInterruptible { nonInterruptiblePlayerNode.stop() }
+            if lanes.interruptible {
+                _ = try? ObjCExceptionBridge.catching {
+                    graph?.interruptiblePlayerNode.stop()
+                }
+            }
+            if lanes.nonInterruptible {
+                _ = try? ObjCExceptionBridge.catching {
+                    graph?.nonInterruptiblePlayerNode.stop()
+                }
+            }
 
             return playbackState.withLock { s -> Bool in
                 s.tracker.clearLanes(
@@ -863,10 +1173,12 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
 
     public func setPlaybackGain(_ gain: Float) async {
         let clamped = min(1.0, max(0.0, gain))
-        playbackState.withLock { s in
-            s.playbackGain = clamped
+        lifecycleLock.withLock {
+            playbackState.withLock { s in
+                s.playbackGain = clamped
+            }
+            graph?.playbackMixerNode.outputVolume = clamped
         }
-        playbackMixerNode.outputVolume = clamped
     }
 
     public func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
@@ -878,7 +1190,43 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
     }
 
-    private func rollbackStartLocked(sessionActivated: Bool) {
+    private func resetPlaybackStateIfCurrent(generation: UInt64) {
+        playbackState.withLock { s in
+            guard s.startGeneration == generation else { return }
+            s.isStarted = false
+            s.isInterruptedPaused = false
+            s.tracker.resetAll()
+            s.outputLevelSmoother.reset()
+            s.didEmitActiveOutputLevel = false
+        }
+    }
+
+    private static func teardownEngineSafely(
+        engine: AVAudioEngine?,
+        interruptiblePlayerNode: AVAudioPlayerNode?,
+        nonInterruptiblePlayerNode: AVAudioPlayerNode?,
+        removeInputTap: Bool
+    ) {
+        ObjCExceptionBridge.performIsolatedSteps([
+            { interruptiblePlayerNode?.stop() },
+            { nonInterruptiblePlayerNode?.stop() },
+            {
+                if removeInputTap {
+                    engine?.inputNode.removeTap(onBus: 0)
+                }
+            },
+            { engine?.stop() },
+            { engine?.reset() },
+        ])
+    }
+
+    private func rollbackAttemptLocked(
+        engine: AVAudioEngine?,
+        interruptiblePlayerNode: AVAudioPlayerNode?,
+        nonInterruptiblePlayerNode: AVAudioPlayerNode?,
+        tapInstalled: Bool,
+        sessionActivated: Bool
+    ) {
         stopOutputLevelTimerLocked()
         eventForwardingTask?.cancel()
         eventForwardingTask = nil
@@ -886,22 +1234,16 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             NotificationCenter.default.removeObserver(observer)
             configurationObserver = nil
         }
-        interruptiblePlayerNode.stop()
-        nonInterruptiblePlayerNode.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        if engine.isRunning {
-            engine.stop()
-        }
+        graph = nil
+        Self.teardownEngineSafely(
+            engine: engine,
+            interruptiblePlayerNode: interruptiblePlayerNode,
+            nonInterruptiblePlayerNode: nonInterruptiblePlayerNode,
+            removeInputTap: tapInstalled
+        )
         sessionController.stopObserving()
         if sessionActivated {
             sessionController.deactivate()
-        }
-        playbackState.withLock { s in
-            s.isStarted = false
-            s.isInterruptedPaused = false
-            s.tracker.resetAll()
-            s.outputLevelSmoother.reset()
-            s.didEmitActiveOutputLevel = false
         }
     }
 
@@ -925,42 +1267,47 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         return buffer
     }
 
-    private func installInputTap() throws {
-        let inputNode = engine.inputNode
-        inputNode.removeTap(onBus: 0)
-        let hardwareFormat = inputNode.outputFormat(forBus: 0)
-        guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
-            throw AudioIOError.invalidInputFormat
-        }
-
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, time in
-            guard let self else { return }
-            let sampleRate = Int(buffer.format.sampleRate.rounded())
-            guard sampleRate > 0, buffer.frameLength > 0 else { return }
-            let count = Int(buffer.frameLength)
-            var samples = [Int16]()
-            samples.reserveCapacity(count)
-
-            if let floatChannels = buffer.floatChannelData {
-                let channel = floatChannels[0]
-                for index in 0..<count {
-                    let value = max(-1.0, min(1.0, channel[index]))
-                    samples.append(Int16((value * 32767.0).rounded()))
-                }
-            } else if let intChannels = buffer.int16ChannelData {
-                let channel = intChannels[0]
-                for index in 0..<count {
-                    samples.append(channel[index])
-                }
-            } else {
-                return
+    private func installInputTap(on engine: AVAudioEngine) throws {
+        try ObjCExceptionBridge.catching {
+            let inputNode = engine.inputNode
+            inputNode.removeTap(onBus: 0)
+            let hardwareFormat = inputNode.outputFormat(forBus: 0)
+            guard AudioEngineFormatValidation.isValid(
+                sampleRate: hardwareFormat.sampleRate,
+                channelCount: hardwareFormat.channelCount
+            ) else {
+                throw AudioIOError.invalidInputFormat
             }
 
-            self.inputContinuation.yield(AudioChunk(
-                samples: samples,
-                sampleRate: sampleRate,
-                hostTime: time.hostTime
-            ))
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, time in
+                guard let self else { return }
+                let sampleRate = Int(buffer.format.sampleRate.rounded())
+                guard sampleRate > 0, buffer.frameLength > 0 else { return }
+                let count = Int(buffer.frameLength)
+                var samples = [Int16]()
+                samples.reserveCapacity(count)
+
+                if let floatChannels = buffer.floatChannelData {
+                    let channel = floatChannels[0]
+                    for index in 0..<count {
+                        let value = max(-1.0, min(1.0, channel[index]))
+                        samples.append(Int16((value * 32767.0).rounded()))
+                    }
+                } else if let intChannels = buffer.int16ChannelData {
+                    let channel = intChannels[0]
+                    for index in 0..<count {
+                        samples.append(channel[index])
+                    }
+                } else {
+                    return
+                }
+
+                self.inputContinuation.yield(AudioChunk(
+                    samples: samples,
+                    sampleRate: sampleRate,
+                    hostTime: time.hostTime
+                ))
+            }
         }
     }
 
@@ -1051,8 +1398,12 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 switch event {
                 case .interruptionBegan:
                     let shouldEmitZero: Bool = self.lifecycleLock.withLock {
-                        guard self.playbackState.withLock({ $0.isStarted }) else { return false }
-                        self.engine.pause()
+                        guard self.playbackState.withLock({ $0.isStarted }),
+                              let g = self.graph
+                        else { return false }
+                        _ = try? ObjCExceptionBridge.catching {
+                            g.engine.pause()
+                        }
                         let now = ProcessInfo.processInfo.systemUptime
                         return self.playbackState.withLock { s -> Bool in
                             s.isInterruptedPaused = true
@@ -1070,16 +1421,20 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     }
                 case .interruptionEnded(let shouldResume):
                     if shouldResume {
-                        self.recoverEngineAfterRouteOrInterruption()
+                        self.recoveryQueue.async { [weak self] in
+                            self?.recoverEngineAfterRouteOrInterruption()
+                        }
                     }
                 case .routeChanged:
-                    self.recoverEngineAfterRouteOrInterruption()
+                    self.recoveryQueue.async { [weak self] in
+                        self?.recoverEngineAfterRouteOrInterruption()
+                    }
                 }
             }
         }
     }
 
-    private func startObservingConfigurationChangesLocked() {
+    private func startObservingConfigurationChangesLocked(for engine: AVAudioEngine) {
         if let observer = configurationObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -1090,38 +1445,60 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         ) { [weak self] _ in
             guard let self else { return }
             self.sessionEventsContinuation.yield(.routeChanged(reason: "configurationChange"))
-            self.recoverEngineAfterRouteOrInterruption()
+            self.recoveryQueue.async { [weak self] in
+                self?.recoverEngineAfterRouteOrInterruption()
+            }
         }
     }
 
     private func recoverEngineAfterRouteOrInterruption() {
-        lifecycleLock.withLock {
-            let started = playbackState.withLock { $0.isStarted }
-            guard started else { return }
-            do {
-                try installInputTap()
-                if !engine.isRunning {
-                    engine.prepare()
-                    try engine.start()
+        Self.hardwareLock.withLock {
+            lifecycleLock.withLock {
+                let started = playbackState.withLock { $0.isStarted }
+                guard started, let g = graph else { return }
+                do {
+                    try ObjCExceptionBridge.catching {
+                        let inputFormat = g.engine.inputNode.outputFormat(forBus: 0)
+                        let outputFormat = g.engine.outputNode.outputFormat(forBus: 0)
+                        guard AudioEngineFormatValidation.isValid(
+                            sampleRate: inputFormat.sampleRate,
+                            channelCount: inputFormat.channelCount
+                        ),
+                        AudioEngineFormatValidation.isValid(
+                            sampleRate: outputFormat.sampleRate,
+                            channelCount: outputFormat.channelCount
+                        ) else {
+                            throw AudioIOError.invalidInputFormat
+                        }
+                        try installInputTap(on: g.engine)
+                        if !g.engine.isRunning {
+                            g.engine.prepare()
+                            try g.engine.start()
+                        }
+                    }
+                    guard g.engine.isRunning else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    playbackState.withLock { s in
+                        s.isInterruptedPaused = false
+                        s.tracker.resume(at: now)
+                    }
+                    if playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) }) {
+                        _ = try? ObjCExceptionBridge.catching {
+                            if g.engine.isRunning, !g.interruptiblePlayerNode.isPlaying {
+                                g.interruptiblePlayerNode.play()
+                            }
+                        }
+                    }
+                    if playbackState.withLock({ $0.tracker.hasItems(in: .nonInterruptible) }) {
+                        _ = try? ObjCExceptionBridge.catching {
+                            if g.engine.isRunning, !g.nonInterruptiblePlayerNode.isPlaying {
+                                g.nonInterruptiblePlayerNode.play()
+                            }
+                        }
+                    }
+                } catch {
+                    // 路由切换瞬间格式可能暂不可用或发生瞬态异常；下一次 route/configuration 通知会再次恢复。
                 }
-                guard engine.isRunning else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                playbackState.withLock { s in
-                    s.isInterruptedPaused = false
-                    s.tracker.resume(at: now)
-                }
-                if playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) }),
-                   !interruptiblePlayerNode.isPlaying
-                {
-                    interruptiblePlayerNode.play()
-                }
-                if playbackState.withLock({ $0.tracker.hasItems(in: .nonInterruptible) }),
-                   !nonInterruptiblePlayerNode.isPlaying
-                {
-                    nonInterruptiblePlayerNode.play()
-                }
-            } catch {
-                // 路由切换瞬间格式可能暂不可用；下一次 route/configuration 通知会再次恢复。
             }
         }
     }
@@ -1134,9 +1511,16 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         if let observer = configurationObserver {
             NotificationCenter.default.removeObserver(observer)
         }
-        interruptiblePlayerNode.stop()
-        nonInterruptiblePlayerNode.stop()
-        engine.stop()
+        if let g = graph {
+            Self.teardownEngineSafely(
+                engine: g.engine,
+                interruptiblePlayerNode: g.interruptiblePlayerNode,
+                nonInterruptiblePlayerNode: g.nonInterruptiblePlayerNode,
+                removeInputTap: true
+            )
+        }
+        sessionController.stopObserving()
+        sessionController.deactivate()
         inputContinuation.finish()
         outputLevelContinuation.finish()
         sessionEventsContinuation.finish()

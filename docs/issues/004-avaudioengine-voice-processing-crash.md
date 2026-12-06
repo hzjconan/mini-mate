@@ -1,6 +1,6 @@
 # Issue 004：频繁切页重启对话时 `AVAudioEngineIO.start()` 调用 `setVoiceProcessingEnabled(true)` 偶发 `SIGABRT` 闪退
 
-- **状态**：已复现待修复
+- **状态**：已修复（2026-12-06 真机验收通过）
 - **严重程度**：高（前台直接闪退）
 - **首次发现**：2026-12-06（`iPhone17,2` / iPhone OS 27.2.1 (24B156)，Debug 构建）
 - **关联任务**：在 `004-m3-memory-offline` US4 真机验收期间频繁切页触发，根因归属 `MMAudio` / `AvatarScreen` 对话生命周期（与 US4 记忆管理改动无关）
@@ -41,3 +41,4 @@
 
 ## 5. 后续处置记录
 - 2026-12-06：归档崩溃日志与根因定位，待单开专项修复任务处理。
+- 2026-12-06：依据 [issue-004-avaudioengine-voice-processing-crash-handoff.md](../handoffs/issue-004-avaudioengine-voice-processing-crash-handoff.md) 完成三层根因修复（① 新增零第三方依赖内部 ObjC target `MMAudioObjC` 兜底 `AVAudioEngine` `NSException` 并实现独立隔离 `teardownEngineSafely`；② `AVAudioEngineIO` 移出 `init()` 构图、加进程级硬件锁与 `AudioSessionLeaseCoordinator` 租约守卫、经 `AudioEngineStartOrchestrator` 严格按「激活会话 → 开启 VPIO → 校验格式 → 构图 → 装 tap → 启动」执行并支持瞬态退避重试 1 次；③ `MMCore` 新增 `ConversationLifecycleCoordinator` 由 `AppComposition` 持有，彻底消除 `AvatarScene.handleScreenDisappear()` `[weak self]` 丢清理导致的旧 `AURemoteIO::IOThread` 泄漏），全量单测 **530/530（58 suites）**、Round 2 独立复审零阻断通过，用户真机高频切页验证确认修复并关闭。

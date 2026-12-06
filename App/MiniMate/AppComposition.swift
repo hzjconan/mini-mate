@@ -40,6 +40,7 @@ final class AppComposition {
     let profileStore: any ProviderProfileStore
     let providerRegistry: ProviderRegistry
     let profileStoreLoadError: String?
+    @ObservationIgnored let conversationLifecycle = ConversationLifecycleCoordinator()
     @ObservationIgnored private let memoryStore: MemoryStore?
     @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []

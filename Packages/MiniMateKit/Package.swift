@@ -27,7 +27,8 @@ let package = Package(
         .target(name: "MMPerception", dependencies: ["MMCore"]),
         .target(name: "MMEmotion", dependencies: ["MMCore", "MMPerception"], resources: [.process("Resources")]),
         .target(name: "MMAvatar", dependencies: ["MMCore", "MMEmotion"]),
-        .target(name: "MMAudio", dependencies: ["MMCore"]),
+        .target(name: "MMAudioObjC"),
+        .target(name: "MMAudio", dependencies: ["MMCore", "MMAudioObjC"]),
         .target(
             name: "MMConversation",
             dependencies: ["MMCore", "MMAudio", "MMSecurity"],

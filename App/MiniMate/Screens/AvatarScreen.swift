@@ -132,7 +132,8 @@ final class AvatarScene {
     @ObservationIgnored private var stateMachine: any EmotionStateMachine
     @ObservationIgnored private var composition: AppComposition?
     @ObservationIgnored private var isConfiguredFromComposition = false
-    @ObservationIgnored private var conversationStopTask: Task<Void, Never>?
+    @ObservationIgnored private let conversationOwnerID = UUID()
+    @ObservationIgnored private var isStartingConversation = false
     @ObservationIgnored private var turnRecorder: TurnRecorder?
     @ObservationIgnored private var conversationEngine: (any ConversationEngine & ConversationEngineDiagnostics)?
     @ObservationIgnored private var conversationStreamTask: Task<Void, Never>?
@@ -593,9 +594,7 @@ final class AvatarScene {
             cancelTTSNetworkProbe()
             #endif
             stopPerception()
-            Task { [weak self] in
-                await self?.stopConversation()
-            }
+            _ = detachAndBeginConversationStop(resetAvatarState: false)
         }
     }
 
@@ -733,11 +732,10 @@ final class AvatarScene {
     // MARK: - M2 语音对话生命周期与调参
 
     func startConversation() async {
-        if let conversationStopTask { await conversationStopTask.value }
         #if DEBUG
         if debugFreezeIdle { return }
         #endif
-        guard conversationStopTask == nil, !isConversationRunning, conversationEngine == nil else { return }
+        guard !isConversationRunning, !isStartingConversation, conversationEngine == nil else { return }
         guard let composition else {
             conversationStatusMessage = "未配置语音模型，请前往设置添加"
             return
@@ -745,6 +743,23 @@ final class AvatarScene {
 
         conversationLifecycleGeneration &+= 1
         let generation = conversationLifecycleGeneration
+        isStartingConversation = true
+        defer {
+            if conversationLifecycleGeneration == generation {
+                isStartingConversation = false
+            }
+        }
+
+        guard let lease = await composition.conversationLifecycle.acquireLease(for: conversationOwnerID) else {
+            return
+        }
+        guard !Task.isCancelled,
+              generation == conversationLifecycleGeneration,
+              composition.conversationLifecycle.isCurrent(lease)
+        else {
+            _ = composition.conversationLifecycle.release(lease: lease)
+            return
+        }
 
         let built: AppComposition.BuiltConversation
         do {
@@ -756,37 +771,58 @@ final class AvatarScene {
                 bargeInParams: conversationDiagnostics.bargeInParams
             )
         } catch {
+            _ = composition.conversationLifecycle.release(lease: lease)
             guard generation == conversationLifecycleGeneration else { return }
             conversationStatusMessage = conversationStatusMessage(for: error)
             return
         }
 
         let engine = built.engine
-        guard generation == conversationLifecycleGeneration else {
+        let recorder = built.recorder
+        let teardown: @MainActor () async -> Void = { [engine, recorder, composition] in
             await engine.stop()
-            await composition.finishRecording(built.recorder)
+            await composition.finishRecording(recorder)
+        }
+
+        let attached: Bool
+        if !Task.isCancelled, generation == conversationLifecycleGeneration {
+            attached = composition.conversationLifecycle.attachTeardown(for: lease, teardown: teardown)
+        } else {
+            _ = composition.conversationLifecycle.release(lease: lease)
+            attached = false
+        }
+        guard attached else {
+            await engine.stop()
+            await composition.finishRecording(recorder)
             return
         }
+
         conversationEngine = engine
-        turnRecorder = built.recorder
+        turnRecorder = recorder
         do {
             try await engine.start(context: built.context)
         } catch {
-            guard generation == conversationLifecycleGeneration else {
-                await engine.stop()
+            guard composition.conversationLifecycle.isCurrent(lease) else {
                 return
             }
             conversationEngine = nil
             turnRecorder = nil
-            await composition.finishRecording(built.recorder)
-            guard generation == conversationLifecycleGeneration else { return }
             isConversationRunning = false
+            let rollback = composition.conversationLifecycle.release(lease: lease, teardown: teardown)
+            await rollback?.value
+            guard generation == conversationLifecycleGeneration else { return }
             conversationStatusMessage = conversationStatusMessage(for: error)
             return
         }
 
-        guard generation == conversationLifecycleGeneration, conversationEngine != nil else {
-            await engine.stop()
+        guard !Task.isCancelled,
+              generation == conversationLifecycleGeneration,
+              composition.conversationLifecycle.isCurrent(lease),
+              conversationEngine != nil
+        else {
+            if composition.conversationLifecycle.isCurrent(lease) {
+                _ = detachAndBeginConversationStop(resetAvatarState: false)
+            }
             return
         }
         isConversationRunning = true
@@ -806,43 +842,47 @@ final class AvatarScene {
             engine.setGazeDecision(.normal)
         }
         let diagnostics = await engine.currentDiagnostics()
-        guard generation == conversationLifecycleGeneration else { return }
+        guard !Task.isCancelled,
+              generation == conversationLifecycleGeneration,
+              composition.conversationLifecycle.isCurrent(lease)
+        else {
+            if composition.conversationLifecycle.isCurrent(lease) {
+                _ = detachAndBeginConversationStop(resetAvatarState: false)
+            }
+            return
+        }
         conversationDiagnostics = diagnostics
         startConversationStreamTasks(engine: engine)
     }
 
-    func stopConversation() async {
-        if let conversationStopTask {
-            await conversationStopTask.value
-            return
-        }
+    @discardableResult
+    private func detachAndBeginConversationStop(resetAvatarState: Bool) -> Task<Void, Never>? {
         conversationLifecycleGeneration &+= 1
-        let task = Task { @MainActor in
-            await finishConversationStop()
-            conversationStopTask = nil
-        }
-        conversationStopTask = task
-        await task.value
-    }
-
-    private func finishConversationStop() async {
-        if let engine = conversationEngine {
-            let recorder = turnRecorder
-            conversationEngine = nil
-            turnRecorder = nil
-            await engine.stop()
-            await composition?.finishRecording(recorder)
-        } else {
-            await composition?.finishRecording(nil)
-        }
+        isStartingConversation = false
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
         conversationStreamTask = nil
         conversationDiagnosticsTask = nil
+        conversationEngine = nil
+        turnRecorder = nil
         isConversationRunning = false
         conversationStatusMessage = nil
         mergedConversationMetricTurnIDs.removeAll()
-        resetConversationState()
+        if resetAvatarState {
+            resetConversationState()
+        } else if liveAudioLevel != 0 {
+            liveAudioLevel = 0
+        }
+        return composition?.conversationLifecycle.beginStop(for: conversationOwnerID)
+    }
+
+    func stopConversation() async {
+        let stopTask = detachAndBeginConversationStop(resetAvatarState: true)
+        if let stopTask {
+            await stopTask.value
+        } else {
+            await composition?.finishRecording(nil)
+        }
     }
 
     #if DEBUG
@@ -874,15 +914,18 @@ final class AvatarScene {
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
 
-        conversationStreamTask = Task { [weak self, engine] in
-            for await event in engine.events {
+        let events = engine.events
+        let diagnostics = engine.diagnostics
+
+        conversationStreamTask = Task { [weak self] in
+            for await event in events {
                 guard let self, !Task.isCancelled else { break }
                 self.enqueueConversationItem(.event(event))
             }
         }
 
-        conversationDiagnosticsTask = Task { [weak self, engine] in
-            for await snapshot in engine.diagnostics {
+        conversationDiagnosticsTask = Task { [weak self] in
+            for await snapshot in diagnostics {
                 guard let self, !Task.isCancelled else { break }
                 self.conversationDiagnostics = snapshot
                 self.mergeCompletedConversationMetrics(from: snapshot)
