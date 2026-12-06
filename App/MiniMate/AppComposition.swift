@@ -19,6 +19,18 @@ enum ConversationSetupError: Error, Equatable {
     case personaLoadFailed(String)
 }
 
+enum MemoryManagementError: LocalizedError, Equatable {
+    case storeUnavailable
+
+    var errorDescription: String? { "记忆存储不可用" }
+}
+
+struct MemoryManagementSnapshot: Equatable {
+    let factGroups: [MemoryFactGroup]
+    let summaries: [SummarySnapshot]
+    let tableCounts: MemoryTableCounts
+}
+
 /// Composition root: creates and holds module implementations, injected into the view tree.
 @MainActor
 @Observable
@@ -29,7 +41,9 @@ final class AppComposition {
     let providerRegistry: ProviderRegistry
     let profileStoreLoadError: String?
     @ObservationIgnored private let memoryStore: MemoryStore?
+    @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
+    @ObservationIgnored private var memoryClearGeneration: UInt64 = 0
     private var failedMemoryWriters: Set<UUID> = []
     private(set) var memoryRevision: UInt64 = 0
     private(set) var memoryProviderSummary = "未配置"
@@ -62,26 +76,107 @@ final class AppComposition {
         return try memoryStore.preview()
     }
 
+    var isMemoryStoreAvailable: Bool { memoryStore != nil }
     var hasMemoryWriteFailure: Bool { !failedMemoryWriters.isEmpty }
     private enum MemoryPreviewError: Error { case unavailable }
+    private struct WeakRecorder {
+        weak var value: TurnRecorder?
+    }
+
+    @MainActor
+    func memoryTableCounts() throws -> MemoryTableCounts {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        return try memoryStore.tableCounts()
+    }
+
+    @MainActor
+    func memoryManagementSnapshot() throws -> MemoryManagementSnapshot {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let facts = try memoryStore.memoryFacts()
+        let summaries = try memoryStore.memorySummaries()
+        let counts = try memoryStore.tableCounts()
+        return MemoryManagementSnapshot(
+            factGroups: MemoryFactGrouping.group(facts),
+            summaries: MemoryFactGrouping.sortSummaries(summaries),
+            tableCounts: counts
+        )
+    }
+
+    @MainActor
+    func deleteMemoryFact(id: UUID) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        try memoryStore.deleteFact(id)
+        memoryRevision &+= 1
+    }
+
+    @MainActor
+    func deleteMemorySummary(id: UUID) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        try memoryStore.deleteSummary(id)
+        memoryRevision &+= 1
+    }
+
+    @MainActor
+    func clearAllMemory() throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        defer { memoryRevision &+= 1 }
+        memoryClearGeneration &+= 1
+
+        memoryRecoveryTask?.cancel()
+        memoryRecoveryTask = nil
+        memoryRecoveryToken = nil
+        for task in memoryTasks.values {
+            task.cancel()
+        }
+        memoryTasks.removeAll()
+        memoryBackgroundExpiry?.cancel()
+        memoryBackgroundExpiry = nil
+        endBackgroundMemoryTaskIfNeeded()
+        memoryMaintenance?.cancel()
+
+        for entry in activeRecorders {
+            entry.value?.invalidate()
+        }
+        activeRecorders.removeAll()
+        for recorder in pendingRecorders {
+            recorder.invalidate()
+        }
+        pendingRecorders.removeAll()
+        failedMemoryWriters.removeAll()
+
+        try memoryStore.clear()
+
+        if memoryMaintenance != nil {
+            memoryMaintenanceStatus = "已清空记忆"
+        }
+        #if DEBUG
+        memoryContextDiagnostic = ""
+        memoryLastCallDiagnostic = ""
+        #endif
+    }
 
     @MainActor
     init(
         clock: any MMCore.Clock = SystemClock(),
         credentialStore: any CredentialStore = KeychainCredentialStore(),
         profileStore: (any ProviderProfileStore)? = nil,
-        providerRegistry: ProviderRegistry = .makeDefault()
+        providerRegistry: ProviderRegistry = .makeDefault(),
+        memoryStore: MemoryStore? = nil
     ) {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
-        do {
-            let store = try MemoryStore()
-            try store.recoverOpenSessions()
-            self.memoryStore = store
-        } catch {
-            self.memoryStore = nil
-            self.memoryMaintenanceStatus = "记忆存储不可用"
+        if let memoryStore {
+            self.memoryStore = memoryStore
+        } else {
+            do {
+                let store = try MemoryStore()
+                try store.recoverOpenSessions()
+                self.memoryStore = store
+            } catch {
+                self.memoryStore = nil
+                self.memoryMaintenanceStatus = "记忆存储不可用"
+            }
         }
         if let profileStore {
             self.profileStore = profileStore
@@ -254,14 +349,19 @@ final class AppComposition {
 
         let recorder = memoryStore.map { store in
             let writerID = UUID()
-            return TurnRecorder(store: store, vendor: realtimeProfile.driverID, onWriteStatus: { [weak self] succeeded in
-                guard let self else { return }
+            let expectedClearGeneration = memoryClearGeneration
+            let recorder = TurnRecorder(store: store, vendor: realtimeProfile.driverID, onWriteStatus: { [weak self] succeeded in
+                guard let self, self.memoryClearGeneration == expectedClearGeneration else { return }
                 if succeeded { self.failedMemoryWriters.remove(writerID) }
                 else { self.failedMemoryWriters.insert(writerID) }
                 self.memoryRevision &+= 1
             }, onCommittedEvent: { [weak self] event in
-                if case .sessionEnded(let id, _) = event { self?.scheduleFinalMemory(id) }
+                guard let self, self.memoryClearGeneration == expectedClearGeneration else { return }
+                if case .sessionEnded(let id, _) = event { self.scheduleFinalMemory(id) }
             })
+            activeRecorders.removeAll { $0.value == nil }
+            activeRecorders.append(WeakRecorder(value: recorder))
+            return recorder
         }
         var extra: String? = nil
         do {
@@ -350,6 +450,7 @@ final class AppComposition {
         guard let maintenance = memoryMaintenance else { return }
         let taskID = UUID()
         let startedAt = clock.now
+        let expectedClearGeneration = memoryClearGeneration
         memoryMaintenanceStatus = "记忆整理中..."
         memoryTasks[taskID] = Task { @MainActor [weak self] in
             defer {
@@ -365,16 +466,16 @@ final class AppComposition {
             }
             do {
                 _ = try await maintenance.maintain(sessionID: sessionID, kind: "final", recorder: nil)
-                if let self, self.memoryMaintenance === maintenance {
+                if let self, self.memoryClearGeneration == expectedClearGeneration, self.memoryMaintenance === maintenance {
                     let elapsed = max(0, self.clock.now.timeIntervalSince(startedAt))
                     self.memoryMaintenanceStatus = String(format: "已整理（%.1f s）", elapsed)
                 }
             } catch is CancellationError {
-                if let self, self.memoryMaintenance === maintenance {
+                if let self, self.memoryClearGeneration == expectedClearGeneration, self.memoryMaintenance === maintenance {
                     self.memoryMaintenanceStatus = "待前台恢复"
                 }
             } catch {
-                if let self, self.memoryMaintenance === maintenance {
+                if let self, self.memoryClearGeneration == expectedClearGeneration, self.memoryMaintenance === maintenance {
                     self.memoryMaintenanceStatus = "待下次前台重试"
                 }
             }

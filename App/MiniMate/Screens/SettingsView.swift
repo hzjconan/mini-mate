@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var statusesByID: [UUID: CredentialStatus] = [:]
     @State private var editorContext: EditorContext?
     @State private var errorMessage: String?
+    @State private var memorySummaryText = "暂无"
 
     private struct EditorContext: Identifiable {
         let id = UUID()
@@ -31,6 +32,14 @@ struct SettingsView: View {
                 roleSection(for: role)
             }
 
+            Section("记忆") {
+                NavigationLink {
+                    MemoryView()
+                } label: {
+                    LabeledContent("记忆", value: memorySummaryText)
+                }
+            }
+
             Section("诊断") {
                 NavigationLink("能力探测") {
                     DiagnosticsView()
@@ -39,6 +48,9 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .onAppear(perform: refresh)
+        .task(id: composition.memoryRevision) {
+            refreshMemorySummary()
+        }
         .sheet(item: $editorContext) { context in
             ProviderProfileEditorSheet(
                 role: context.role,
@@ -169,6 +181,26 @@ struct SettingsView: View {
         profilesByRole = nextProfiles
         activeIDByRole = nextActive
         statusesByID = nextStatuses
+        refreshMemorySummary()
+    }
+
+    private func refreshMemorySummary() {
+        guard composition.isMemoryStoreAvailable else {
+            memorySummaryText = "不可用"
+            return
+        }
+        do {
+            let counts = try composition.memoryTableCounts()
+            if counts.facts > 0 {
+                memorySummaryText = "\(counts.facts) 条事实"
+            } else if !counts.isEmpty {
+                memorySummaryText = "\(counts.turns) 轮对话"
+            } else {
+                memorySummaryText = "暂无"
+            }
+        } catch {
+            memorySummaryText = "不可用"
+        }
     }
 }
 

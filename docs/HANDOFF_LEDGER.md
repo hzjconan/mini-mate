@@ -15,6 +15,8 @@
 - `[006-avatar-glb-upgrade / issue-002]` `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚且上方自带浅褐色折痕（高清 62 MB 源无此瑕疵），已归档至 `docs/issues/002-glb-lite-right-eye-baking-artifact.md`，待后续择机基于高清源减面修复；`render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim。
 - `[003-m2-phase10 / issue-003]` M2b 实测 `M_answer`（常态 1541.4 ms / 晚间对比 1532.5 ms，>1500 ms，800 ms 本地拖尾占 >50%）与常态 `M_feedback`（108.4 ms vs 100 ms；晚间对比 98.9 ms）略超预期，用户确认 003 里程碑放行收口并归档原始 CSV 至 `docs/issues/003-m2b-latency-threshold-overshoot.md` 待后续专项优化；另保留 2 条低优先级微调（`RealtimeTextConversationEngine.swift:1033-1039` 提前求值估算停声点、补 1 条唤醒/flush close 正向单测）。
 - `[004 US1 生产适配]` 低优先级非阻断备忘：`MemoryMaintenance.complete` 与 `BailianTextLLMProvider.completeJSON` 均使用 30 s 超时，真实 30 s 超时时外层通常略早取消内层，对外仍正确抛 `TextLLMError.timedOut`，仅 Debug 遥测可能记为 `失败(cancelled)`。
+- `[004 US4 记忆管理]` 极轻 UI 备忘：`MemoryView.swift:102-110`「已过时」胶囊可按需补 `.fixedSize()` 防极长文本挤压；`SettingsView.swift:261-265` `#Preview` 可补内存库注入。
+- `[MMAudio / issue-004]` 高优先级待修复：真机频繁切页重启对话时 `AVAudioEngineIO.start()`（`AudioIO.swift:699`）调用 `setVoiceProcessingEnabled(true)` 偶发 `AVAudioEngineGraph::_Connect` 未捕获 ObjC `NSException`（`SIGABRT`）闪退，已归档至 `docs/issues/004-avaudioengine-voice-processing-crash.md`。
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
@@ -44,6 +46,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[004 US4 记忆管理]` 完成 T041–T042 与真机 SC-008 验收：`MMMemory` 公开 `MemoryStore.deleteFact`/`deleteSummary`/`clear`/`tableCounts`、`MemoryTableCounts`、`MemoryFactGrouping`（5 类中文分组与确定性全序）及 `TurnRecorder.invalidate()`；`AppComposition` 新增 `activeRecorders` 弱追踪与 `memoryClearGeneration` 世代守卫防清空尾写竞态；App 新增正式「设置 > 记忆」页 `MemoryView`（Debug/Release 均可用，事实分组/过时标记/左滑删事实与摘要/四表统计/二次确认全清）并在 `#if DEBUG` 调试面板补四表计数；Round 1 独立复审零阻断通过，全量单测基线 **512/512（56 suites）**。
 - `[004 US1 第二阶段生产适配]` 已完成生产适配并通过真机 SC-001 / SC-002 / SC-003 及 Release 回归验收（T017 真实部分、T021 收口）：`ProviderProfile` 新增可选 `memoryModelName`（兼容旧 JSON、设置页编辑补填免重填 Keychain）；`MMConversation` 新增 `HTTPDataTransport`、`BailianTextLLMProvider`（同域 `wss→https` 推导、`enable_thinking: false`、单源 JSON Schema、脱敏遥测）与 `RealtimeTextLLMCapableDriver`/`ProviderRegistry.makeTextLLMProvider`；`MemoryMaintenance` 单源晋升 `compact-contract-v12` 并加固失败安全与 `recoverPending` 早停；`MMProbeCore` 单源复用且 15 个历史变体冻结 hash 零破坏；彻底删除第一阶段旧 Mock 记忆实现与 `MemoryMock-v1`，Debug/Release 统一生产 `MemoryStore()` + `#if os(iOS)` `beginBackgroundTask` 保活与令牌/世代守卫；真机实测 `1733 ms`、`L=1184 / T=1010 (+17.2%) / C=106 / reasoning=no`、`M_feedback` p50 `88.3 ms`、`M_answer` p50 `1589.2 ms`；独立复审 2 轮零阻断通过，全量单测基线 **505/505（52 suites）**。
 - `[004 US1 第二阶段/probe]` memory-text probe 实验收口：`MMProbeCore` 新增 `memory-text`、thinking off、strict/merge 双口径、脱敏诊断与 v3-production-merge-benign-redundancy scorer；`compact-contract-v12` 冻结为 probe 候选，最终 16/18 strict、18/18 merge、18/18 关键目标命中、0 harmful violation，累计真实调用约 335 次/¥0.334；probe targets 不进入 App target。
 - `[004 Phase 1–2 / T001–T009]` 已收口，用户真机验收通过。App 使用 `MMMemory` 的 SwiftData 磁盘库，完成四模型、增删查、冷启动补齐 `endedAt` 和带 10% 余量的 `TokenEstimator`。`ConversationRecordingEvent` 从实时引擎顺序交付给 `TurnRecorder`，使用原始轮次 ID 去重，停止时等待最后一批写入。Debug 对话面板从同一磁盘库显示计数、最早一轮和最近两轮的双方文本。三轮复审通过，全量 **395/395（45 suites）**，Debug/Release 模拟器构建及生成权限文案核对通过。离线意图与预置短句资源仍待 T025、T036 填充。

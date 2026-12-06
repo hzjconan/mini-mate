@@ -9,6 +9,7 @@
 | [001](./001-periodic-bottom-left-head-drop.md) | 静止注视时偶发约每 14–15 秒向左下方低头约 3 秒后回平视 | `002-m1-presence` US4（T039–T043） | 观察中（暂未复现） | 2026-11-26 | 偶发 |
 | [002](./002-glb-lite-right-eye-baking-artifact.md) | `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚及上方浅褐色折痕 | `006-avatar-glb-upgrade` | 已归档待修复 | 2026-11-30 | 必现 |
 | [003](./003-m2b-latency-threshold-overshoot.md) | M2b 实测 `M_answer`（~1533–1541 ms）与常态 `M_feedback`（108.4 ms）略超预期阈值 | `003-m2-voice-conversation` Phase 10（T059–T062 / SC-004 / SC-005） | 已归档待优化 | 2026-12-04 | 必现 |
+| [004](./004-avaudioengine-voice-processing-crash.md) | 频繁切页重启对话时 `AVAudioEngineIO.start()` 调用 `setVoiceProcessingEnabled(true)` 偶发 `SIGABRT` 闪退 | `MMAudio` / `AvatarScreen`（`004` US4 验收期间发现） | 已复现待修复 | 2026-12-06 | 偶发 |
 
 ---
 

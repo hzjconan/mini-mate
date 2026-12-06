@@ -1,7 +1,7 @@
 import Foundation
 import MMCore
 
-public struct MemoryFactSnapshot: Sendable, Equatable {
+public struct MemoryFactSnapshot: Identifiable, Sendable, Equatable {
     public let id: UUID
     public let category: String
     public let key: String
@@ -22,7 +22,7 @@ public struct MemoryFactSnapshot: Sendable, Equatable {
     }
 }
 
-public struct SummarySnapshot: Sendable, Equatable {
+public struct SummarySnapshot: Identifiable, Sendable, Equatable {
     public let id: UUID
     public let sessionID: UUID
     public let kind: String
@@ -38,6 +38,24 @@ public struct SummarySnapshot: Sendable, Equatable {
         self.firstTurn = firstTurn
         self.lastTurn = lastTurn
         self.createdAt = createdAt
+    }
+}
+
+public struct MemoryTableCounts: Equatable, Sendable {
+    public let sessions: Int
+    public let turns: Int
+    public let summaries: Int
+    public let facts: Int
+
+    public init(sessions: Int, turns: Int, summaries: Int, facts: Int) {
+        self.sessions = sessions
+        self.turns = turns
+        self.summaries = summaries
+        self.facts = facts
+    }
+
+    public var isEmpty: Bool {
+        sessions == 0 && turns == 0 && summaries == 0 && facts == 0
     }
 }
 

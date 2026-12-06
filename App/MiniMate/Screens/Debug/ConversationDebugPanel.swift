@@ -10,6 +10,7 @@ struct ConversationDebugPanel: View {
 
     #if DEBUG
     @State private var savedMemory: MemoryPreview?
+    @State private var memoryTableCounts: MemoryTableCounts?
     @State private var memoryReadFailed = false
     @State private var memoryFacts: [MemoryFactSnapshot] = []
     @State private var memorySummaries: [SummarySnapshot] = []
@@ -371,12 +372,14 @@ struct ConversationDebugPanel: View {
         .task(id: scene.savedMemoryRevision) {
             do {
                 savedMemory = try scene.savedMemoryPreview()
+                memoryTableCounts = try scene.memoryTableCounts()
                 let snapshot = try scene.memoryDebugSnapshot()
                 memoryFacts = snapshot.facts
                 memorySummaries = snapshot.summaries
                 memoryReadFailed = savedMemory == nil
             } catch {
                 savedMemory = nil
+                memoryTableCounts = nil
                 memoryReadFailed = true
             }
         }
@@ -411,6 +414,12 @@ struct ConversationDebugPanel: View {
             if memoryReadFailed {
                 Text("读取失败").foregroundStyle(.orange)
             } else if let savedMemory {
+                if let counts = memoryTableCounts {
+                    LabeledContent(
+                        "各表记录数",
+                        value: "会话 \(counts.sessions) · 轮次 \(counts.turns) · 摘要 \(counts.summaries) · 事实 \(counts.facts)"
+                    )
+                }
                 LabeledContent("已保存轮次", value: savedMemory.count.formatted())
                 if savedMemory.count == 0 {
                     Text("暂无已保存轮次").foregroundStyle(.secondary)

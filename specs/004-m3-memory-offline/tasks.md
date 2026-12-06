@@ -125,8 +125,8 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 **Independent Test**：quickstart 第三节。
 
-- [ ] T041 [US4] `App/MiniMate/Screens/Settings/MemoryView.swift`：按类别列出事实（含过时标记与来源时间）、滑动删除、"清空全部"二次确认
-- [ ] T042 [US4] 真机执行 quickstart 第三节，记录 SC-008
+- [x] T041 [US4] `App/MiniMate/Screens/Settings/MemoryView.swift`：按类别列出事实（含过时标记与来源时间）、滑动删除、"清空全部"二次确认（含近期会话摘要分区单删、四表计数与清空并发世代守卫）
+- [x] T042 [US4] 真机执行 quickstart 第三节，记录 SC-008（2026-12-06 真机功能验收通过，详见 [执行单](../../docs/handoffs/004-m3-us4-memory-management-handoff.md) 与 `research.md`）
 
 ---
 

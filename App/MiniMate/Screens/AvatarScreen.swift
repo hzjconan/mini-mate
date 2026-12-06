@@ -862,6 +862,10 @@ final class AvatarScene {
     func savedMemoryPreview() throws -> MemoryPreview? {
         try composition?.savedMemoryPreview()
     }
+
+    func memoryTableCounts() throws -> MemoryTableCounts? {
+        try composition?.memoryTableCounts()
+    }
     #endif
 
     private func startConversationStreamTasks(

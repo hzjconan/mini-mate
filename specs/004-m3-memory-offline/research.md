@@ -732,3 +732,12 @@ broad 覆盖 P2/S1、P5/S2、P6/S3、P7/S4、P16/H1、P17/H2、P18/H3、P19/H4�
 | `#6` | Release 构建回归（`--configuration Release`） | 通过：记忆相关 Debug 区块与滑块在 Release 隐藏，生产库既有真实记忆在 Release 新会话中正常回忆且会话后继续完成真实整理 |
 
 **结论**：`TokenEstimator` 维持现有保守系数（系统性高估、零低估风险），`compact-contract-v12` 与百炼同域 `qwen3.8-flash`（`enable_thinking: false`）通过生产真机验收，未推翻 `docs/tech-selection.md` 选型结论。
+
+---
+
+## US4 记忆管理与真机验收实测（2026-12-06）
+
+依据定稿执行单 `docs/handoffs/004-m3-us4-memory-management-handoff.md`（决议 `1A 2A 3A`）完成 T041–T042：
+- **`MMMemory` 公开契约补齐**：`MemoryFactSnapshot`/`SummarySnapshot` 遵循 `Identifiable`；新增 `MemoryTableCounts` 与纯逻辑 `MemoryFactGrouping`（5 类中文标题、有效在前/过时在后确定性全序与摘要排序）；`MemoryStore` 公开 `deleteFact(_:)`、`deleteSummary(_:)`（保持 `isSummarized = true`）、`clear()`（单事务四表显式删除）与 `tableCounts()`；`TurnRecorder` 新增 `@MainActor public func invalidate()` 防清空后滞后尾写回流。
+- **App 接线与 UI**：`AppComposition` 新增 `activeRecorders` 弱追踪与 `memoryClearGeneration` 世代守卫，清空前同步取消后台整理/恢复并失效全部录制器；新增正式页 `App/MiniMate/Screens/Settings/MemoryView.swift`（Debug/Release 均可用）并在 `SettingsView` 与 `#if DEBUG` `ConversationDebugPanel` 分别提供入口与四表记录数展示。
+- **门禁与验收**：离线全量门禁 **512/512（56 suites）**（`MMMemoryTests` **45/45 / 11 suites**）、`MMMemory` iOS build 与 `MiniMate` Simulator Debug/Release 构建零告警通过，独立高思考只读复审 1 轮零阻断通过；2026-12-06 真机执行 `quickstart.md §3`（SC-008）功能验收通过。验收频繁切页期间捕获的 `AVAudioEngineIO.start()` `setVoiceProcessingEnabled(true)` `NSException` 闪退已确认与 US4 无关并归档至 `docs/issues/004-avaudioengine-voice-processing-crash.md`。

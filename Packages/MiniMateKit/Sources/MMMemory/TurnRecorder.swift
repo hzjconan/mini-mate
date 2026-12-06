@@ -2,22 +2,40 @@ import MMCore
 
 /// A single consumer owns this engine's uncommitted events, including across save failures.
 public final class TurnRecorder: Sendable {
+    @MainActor
+    private final class InvalidationState {
+        var isInvalidated = false
+    }
+
     private enum Input: Sendable {
         case event(ConversationRecordingEvent)
         case barrier(CheckedContinuation<Void, any Error>)
+        case invalidate
     }
 
     private let input: AsyncStream<Input>.Continuation
+    private let invalidation: InvalidationState
 
     @MainActor
     public init(store: MemoryStore, vendor: String,
                 onWriteStatus: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
                 onCommittedEvent: @escaping @MainActor @Sendable (ConversationRecordingEvent) -> Void = { _ in }) {
         let (stream, input) = AsyncStream<Input>.makeStream()
+        let invalidation = InvalidationState()
         self.input = input
+        self.invalidation = invalidation
         Task { @MainActor in
             var pending: [ConversationRecordingEvent] = []
             for await command in stream {
+                if invalidation.isInvalidated {
+                    pending.removeAll(keepingCapacity: false)
+                    if case .barrier(let waiter) = command { waiter.resume() }
+                    continue
+                }
+                if case .invalidate = command {
+                    pending.removeAll(keepingCapacity: false)
+                    continue
+                }
                 if case .event(let event) = command { pending.append(event) }
                 var committed = 0
                 do {
@@ -53,7 +71,17 @@ public final class TurnRecorder: Sendable {
 
     public func enqueue(_ event: ConversationRecordingEvent) { input.yield(.event(event)) }
 
+    @MainActor
+    public func invalidate() {
+        invalidation.isInvalidated = true
+        input.yield(.invalidate)
+    }
+
     public func flush() async throws {
-        try await withCheckedThrowingContinuation { waiter in input.yield(.barrier(waiter)) }
+        try await withCheckedThrowingContinuation { waiter in
+            if case .terminated = input.yield(.barrier(waiter)) {
+                waiter.resume()
+            }
+        }
     }
 }

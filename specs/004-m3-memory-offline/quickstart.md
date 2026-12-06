@@ -60,5 +60,5 @@ CLANG_MODULE_CACHE_PATH=/tmp/minimate-clang-cache SWIFT_DRIVER_SWIFT_SCAN_LIB_CA
 - [ ] SC-005 恢复在线 ≤ 10 s
 - [ ] SC-006 短句延迟 < 50 ms，音色一致
 - [ ] SC-007 垫场触发符合规则
-- [ ] SC-008 删除与清空生效
+- [x] SC-008 删除与清空生效（2026-12-06 真机验收通过）
 - [ ] SC-009（可选）快速指令 p50 < 500 ms

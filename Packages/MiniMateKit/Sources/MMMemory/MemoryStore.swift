@@ -135,7 +135,7 @@ public final class MemoryStore {
         try write { if let session = try findSession(id) { context.delete(session) } }
     }
 
-    func deleteFact(_ id: UUID) throws {
+    public func deleteFact(_ id: UUID) throws {
         try write {
             for fact in try context.fetch(FetchDescriptor<MemoryFact>(predicate: #Predicate { $0.id == id })) {
                 context.delete(fact)
@@ -143,11 +143,29 @@ public final class MemoryStore {
         }
     }
 
-    func clear() throws {
+    public func deleteSummary(_ id: UUID) throws {
         try write {
+            for summary in try context.fetch(FetchDescriptor<SessionSummary>(predicate: #Predicate { $0.id == id })) {
+                context.delete(summary)
+            }
+        }
+    }
+
+    public func clear() throws {
+        try write {
+            for summary in try context.fetch(FetchDescriptor<SessionSummary>()) { context.delete(summary) }
+            for turn in try context.fetch(FetchDescriptor<Turn>()) { context.delete(turn) }
             for session in try context.fetch(FetchDescriptor<ConversationSession>()) { context.delete(session) }
             for fact in try context.fetch(FetchDescriptor<MemoryFact>()) { context.delete(fact) }
         }
+    }
+
+    public func tableCounts() throws -> MemoryTableCounts {
+        let sessions = try context.fetchCount(FetchDescriptor<ConversationSession>())
+        let turns = try context.fetchCount(FetchDescriptor<Turn>())
+        let summaries = try context.fetchCount(FetchDescriptor<SessionSummary>())
+        let facts = try context.fetchCount(FetchDescriptor<MemoryFact>())
+        return MemoryTableCounts(sessions: sessions, turns: turns, summaries: summaries, facts: facts)
     }
 
     public func preview() throws -> MemoryPreview {
