@@ -85,6 +85,62 @@ public struct RecordFixtureOptions: Sendable, Equatable {
     public let timeoutSeconds: Double
 }
 
+public enum MemoryTextThinkingMode: String, Sendable, Equatable {
+    case providerDefault = "default"
+    case off
+}
+
+public enum MemoryTextPromptVariant: String, CaseIterable, Sendable, Equatable {
+    case production
+    case mergeAware = "merge-aware"
+    case mergeAwareStrict = "merge-aware-strict"
+    case mergeAwareStrictV2 = "merge-aware-strict-v2"
+    case mergeAwareStrictExample = "merge-aware-strict-example"
+    case compactContract = "compact-contract"
+    case compactContractV2 = "compact-contract-v2"
+    case compactContractV3 = "compact-contract-v3"
+    case compactContractV4 = "compact-contract-v4"
+    case compactContractV5 = "compact-contract-v5"
+    case compactContractV6 = "compact-contract-v6"
+    case compactContractV7 = "compact-contract-v7"
+    case compactContractV8 = "compact-contract-v8"
+    case compactContractV9 = "compact-contract-v9"
+    case compactContractV10 = "compact-contract-v10"
+    case compactContractV11 = "compact-contract-v11"
+    case compactContractV12 = "compact-contract-v12"
+}
+
+public struct MemoryTextProbeOptions: Sendable, Equatable {
+    public let baseURL: String
+    public let model: String
+    public let keyEnv: String
+    public let maxCalls: Int
+    public let timeoutSeconds: Double
+    public let onlyProbeIDs: [MemoryTextProbeID]
+    public let thinkingMode: MemoryTextThinkingMode
+    public let promptVariant: MemoryTextPromptVariant
+
+    public init(
+        baseURL: String,
+        model: String,
+        keyEnv: String,
+        maxCalls: Int,
+        timeoutSeconds: Double,
+        onlyProbeIDs: [MemoryTextProbeID],
+        thinkingMode: MemoryTextThinkingMode = .providerDefault,
+        promptVariant: MemoryTextPromptVariant = .production
+    ) {
+        self.baseURL = baseURL
+        self.model = model
+        self.keyEnv = keyEnv
+        self.maxCalls = maxCalls
+        self.timeoutSeconds = timeoutSeconds
+        self.onlyProbeIDs = onlyProbeIDs
+        self.thinkingMode = thinkingMode
+        self.promptVariant = promptVariant
+    }
+}
+
 public enum ProbeCommand: Sendable, Equatable {
     case help
     case listDrivers(role: ProviderRole?)
@@ -92,6 +148,7 @@ public enum ProbeCommand: Sendable, Equatable {
     case toneSuite(ToneSuiteOptions)
     case tts(TTSProbeOptions)
     case recordFixture(RecordFixtureOptions)
+    case memoryText(MemoryTextProbeOptions)
 }
 
 public enum ProbeArguments {
@@ -103,10 +160,14 @@ public enum ProbeArguments {
       mm-probe tone-suite --driver <id> [--samples-dir <dir>] [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>] [--allow-partial]
       mm-probe tts --driver <id> --text <string> (--all-emotions | --emotion <tag>) --out <dir> [--voice <id>] [--endpoint <url>] [--model <id>] [--mapping <json>] [--key-env <VAR>] [--secondary-env <VAR>]
       mm-probe record-fixture --driver <id> --input <path.wav> --out <path.jsonl> [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>]
+      mm-probe memory-text [--base-url <url>] [--model <id>] [--key-env <VAR>]
+                           [--max-calls <n>] [--timeout-s <seconds>] [--only <P1[,P2,...]>]
+                           [--thinking <default|off>] [--prompt-variant <production|merge-aware|merge-aware-strict|merge-aware-strict-v2|merge-aware-strict-example|compact-contract|compact-contract-v2|compact-contract-v3|compact-contract-v4|compact-contract-v5|compact-contract-v6|compact-contract-v7|compact-contract-v8|compact-contract-v9|compact-contract-v10|compact-contract-v11|compact-contract-v12>]
 
     Default credential environment variables:
       Realtime / tone-suite / record-fixture: MM_REALTIME_KEY (optional: MM_REALTIME_SECONDARY_SECRET)
       TTS:                                    MM_TTS_KEY      (optional: MM_TTS_SECONDARY_SECRET)
+      Memory text:                            MM_MEMORY_TEXT_KEY
     """
 
     public static func parse(_ arguments: [String]) throws -> ProbeCommand {
@@ -130,6 +191,8 @@ public enum ProbeArguments {
             return try parseTTS(rest)
         case "record-fixture":
             return try parseRecordFixture(rest)
+        case "memory-text":
+            return try parseMemoryText(rest)
         default:
             throw ProbeArgumentError.unknownSubcommand(first)
         }
@@ -453,6 +516,126 @@ public enum ProbeArguments {
             silenceMs: silenceMs,
             pace: pace,
             timeoutSeconds: timeoutSeconds
+        ))
+    }
+
+    private static func parseMemoryText(_ args: [String]) throws -> ProbeCommand {
+        var baseURL = MemoryTextProbePlan.defaultBaseURL
+        var model = MemoryTextProbePlan.defaultModel
+        var keyEnv = "MM_MEMORY_TEXT_KEY"
+        var maxCalls = 25
+        var timeoutSeconds = 30.0
+        var selectedProbeIDs = Set<MemoryTextProbeID>()
+        var thinkingMode: MemoryTextThinkingMode = .providerDefault
+        var promptVariant: MemoryTextPromptVariant = .production
+
+        var index = 0
+        while index < args.count {
+            let token = args[index]
+            switch token {
+            case "--help", "-h":
+                return .help
+            case "--base-url":
+                baseURL = try nextValue(for: token, in: args, index: &index)
+            case "--model":
+                model = try nextValue(for: token, in: args, index: &index)
+            case "--key-env":
+                keyEnv = try nextValue(for: token, in: args, index: &index)
+            case "--max-calls":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let parsed = Int(raw), (1...25).contains(parsed) else {
+                    throw ProbeArgumentError.invalidValue(option: token, value: raw, reason: "expected integer in 1...25")
+                }
+                maxCalls = parsed
+            case "--timeout-s":
+                timeoutSeconds = try parsePositiveDouble(for: token, in: args, index: &index)
+            case "--only":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
+                    let text = String(part)
+                    guard !text.isEmpty, let id = MemoryTextProbeID(rawValue: text.uppercased()) else {
+                        throw ProbeArgumentError.invalidValue(option: token, value: raw, reason: "expected probe IDs P1...P25")
+                    }
+                    guard MemoryTextProbePlan.networkProbeIDs.contains(id) else {
+                        throw ProbeArgumentError.invalidValue(option: token, value: raw, reason: "\(id.rawValue) is a derived check, not a network call")
+                    }
+                    selectedProbeIDs.insert(id)
+                }
+            case "--thinking":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                switch raw.lowercased() {
+                case "default":
+                    thinkingMode = .providerDefault
+                case "off":
+                    thinkingMode = .off
+                default:
+                    throw ProbeArgumentError.invalidValue(option: token, value: raw, reason: "expected 'default' or 'off'")
+                }
+            case "--prompt-variant":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                switch raw.lowercased() {
+                case "production":
+                    promptVariant = .production
+                case "merge-aware":
+                    promptVariant = .mergeAware
+                case "merge-aware-strict":
+                    promptVariant = .mergeAwareStrict
+                case "merge-aware-strict-v2":
+                    promptVariant = .mergeAwareStrictV2
+                case "merge-aware-strict-example":
+                    promptVariant = .mergeAwareStrictExample
+                case "compact-contract":
+                    promptVariant = .compactContract
+                case "compact-contract-v2":
+                    promptVariant = .compactContractV2
+                case "compact-contract-v3":
+                    promptVariant = .compactContractV3
+                case "compact-contract-v4":
+                    promptVariant = .compactContractV4
+                case "compact-contract-v5":
+                    promptVariant = .compactContractV5
+                case "compact-contract-v6":
+                    promptVariant = .compactContractV6
+                case "compact-contract-v7":
+                    promptVariant = .compactContractV7
+                case "compact-contract-v8":
+                    promptVariant = .compactContractV8
+                case "compact-contract-v9":
+                    promptVariant = .compactContractV9
+                case "compact-contract-v10":
+                    promptVariant = .compactContractV10
+                case "compact-contract-v11":
+                    promptVariant = .compactContractV11
+                case "compact-contract-v12":
+                    promptVariant = .compactContractV12
+                default:
+                    throw ProbeArgumentError.invalidValue(option: token, value: raw, reason: "expected 'production', 'merge-aware', 'merge-aware-strict', 'merge-aware-strict-v2', 'merge-aware-strict-example', 'compact-contract', 'compact-contract-v2', 'compact-contract-v3', 'compact-contract-v4', 'compact-contract-v5', 'compact-contract-v6', 'compact-contract-v7', 'compact-contract-v8', 'compact-contract-v9', 'compact-contract-v10', 'compact-contract-v11', or 'compact-contract-v12'")
+                }
+            default:
+                throw ProbeArgumentError.unknownOption(token)
+            }
+            index += 1
+        }
+
+        guard let normalizedBaseURL = MemoryTextProbeConfigurationValidator.normalizedBaseURL(baseURL) else {
+            throw ProbeArgumentError.invalidValue(option: "--base-url", value: baseURL, reason: "expected an https base URL without credentials, query, fragment, whitespace, or /chat/completions suffix")
+        }
+        guard let normalizedModel = MemoryTextProbeConfigurationValidator.normalizedModel(model) else {
+            throw ProbeArgumentError.invalidValue(option: "--model", value: model, reason: "expected a non-empty model ID without whitespace or control characters")
+        }
+        guard let normalizedKeyEnv = MemoryTextProbeConfigurationValidator.normalizedKeyEnvironmentVariableName(keyEnv) else {
+            throw ProbeArgumentError.invalidValue(option: "--key-env", value: keyEnv, reason: "expected a non-empty environment variable name")
+        }
+        let orderedOnly = MemoryTextProbePlan.networkProbeIDs.filter { selectedProbeIDs.contains($0) }
+        return .memoryText(MemoryTextProbeOptions(
+            baseURL: normalizedBaseURL,
+            model: normalizedModel,
+            keyEnv: normalizedKeyEnv,
+            maxCalls: maxCalls,
+            timeoutSeconds: timeoutSeconds,
+            onlyProbeIDs: orderedOnly,
+            thinkingMode: thinkingMode,
+            promptVariant: promptVariant
         ))
     }
 

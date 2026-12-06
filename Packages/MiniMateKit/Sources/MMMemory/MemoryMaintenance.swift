@@ -168,7 +168,7 @@ public final class MemoryMaintenance {
         }
     }
 
-    static func request(turns: [RecordedTurn], facts: [MemoryFactSnapshot], rolling: Bool) -> (system: String, user: String) {
+    package static func request(turns: [RecordedTurn], facts: [MemoryFactSnapshot], rolling: Bool) -> (system: String, user: String) {
         var system = """
         你是对话记忆整理助手。根据给出的对话记录与已知事实，输出 JSON，不要输出任何其他内容。
         规则：

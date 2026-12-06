@@ -32,13 +32,23 @@ public struct ProbeRunner: Sendable {
 
     private let registry: ProviderRegistry
     private let clock: any MMCore.Clock
+    private let memoryTextTransport: (any MemoryTextHTTPTransport)?
 
     public init(
         registry: ProviderRegistry = .makeDefault(),
         clock: any MMCore.Clock = SystemClock()
     ) {
+        self.init(registry: registry, clock: clock, memoryTextTransport: nil)
+    }
+
+    init(
+        registry: ProviderRegistry = .makeDefault(),
+        clock: any MMCore.Clock = SystemClock(),
+        memoryTextTransport: (any MemoryTextHTTPTransport)?
+    ) {
         self.registry = registry
         self.clock = clock
+        self.memoryTextTransport = memoryTextTransport
     }
 
     public func run(
@@ -66,6 +76,8 @@ public struct ProbeRunner: Sendable {
             return await runTTS(options, environment: environment)
         case .recordFixture(let options):
             return await runRecordFixture(options, environment: environment)
+        case .memoryText(let options):
+            return await runMemoryText(options, environment: environment)
         }
     }
 
@@ -422,6 +434,36 @@ public struct ProbeRunner: Sendable {
             return ProbeExecutionResult(
                 exitCode: 1,
                 stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+            )
+        }
+    }
+
+    private func runMemoryText(
+        _ options: MemoryTextProbeOptions,
+        environment: [String: String]
+    ) async -> ProbeExecutionResult {
+        guard let apiKey = environment[options.keyEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !apiKey.isEmpty
+        else {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: "Missing required credential environment variable '\(options.keyEnv)'.\n"
+            )
+        }
+
+        let transport = memoryTextTransport ?? URLSessionMemoryTextHTTPTransport()
+        do {
+            let report = try await MemoryTextProbeRunner(transport: transport, clock: clock).run(
+                options: options,
+                apiKey: apiKey
+            )
+            let rendered = ProbeReport.renderMemoryTextReport(report)
+            let exitCode: Int32 = (report.stopReason == nil || report.stopReason == "max-calls-reached") ? 0 : 1
+            return ProbeExecutionResult(exitCode: exitCode, stdout: rendered + "\n")
+        } catch {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: [apiKey]) + "\n"
             )
         }
     }

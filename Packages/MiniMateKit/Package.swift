@@ -37,7 +37,7 @@ let package = Package(
         .target(name: "MMMemory", dependencies: ["MMCore"]),
         .target(
             name: "MMProbeCore",
-            dependencies: ["MMCore", "MMAudio", "MMConversation", "MMSecurity"]
+            dependencies: ["MMCore", "MMAudio", "MMConversation", "MMSecurity", "MMMemory"]
         ),
         .executableTarget(
             name: "MMProbeCLI",
@@ -51,7 +51,7 @@ let package = Package(
         .testTarget(name: "MMAudioTests", dependencies: ["MMAudio", "MMCore"]),
         .testTarget(
             name: "MMConversationTests",
-            dependencies: ["MMConversation", "MMAudio", "MMCore", "MMSecurity", "MMProbeCore"],
+            dependencies: ["MMConversation", "MMAudio", "MMCore", "MMSecurity", "MMProbeCore", "MMMemory"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(name: "MMMemoryTests", dependencies: ["MMMemory", "MMCore", "MMConversation"]),

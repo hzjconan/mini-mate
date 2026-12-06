@@ -169,4 +169,136 @@ public enum ProbeReport {
         lines.append("- **V6 TTFB p50**: \(p50Text)")
         return lines.joined(separator: "\n")
     }
+
+    public static func renderMemoryTextReport(_ report: MemoryTextProbeRunReport) -> String {
+        func escapeCell(_ value: String) -> String {
+            value.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
+        }
+        func optionalInt(_ value: Int?) -> String {
+            value.map(String.init) ?? "-"
+        }
+        func usageText(_ usage: MemoryTextProbeUsage) -> String {
+            "\(optionalInt(usage.promptTokens))/\(optionalInt(usage.completionTokens))/\(optionalInt(usage.totalTokens))"
+        }
+        func protocolErrorClass(_ result: MemoryTextProbeCallResult) -> MemoryTextProbeErrorClass? {
+            result.envelopeErrorClass ?? (result.errorClass == .unexpectedSuccess ? nil : result.errorClass)
+        }
+        func jsonText(_ result: MemoryTextProbeCallResult) -> String {
+            let protocolError = protocolErrorClass(result)
+            if result.httpStatus != 200 || protocolError == .invalidHTTPResponse { return "-" }
+            if protocolError == .noContent || !result.output.contentPresent { return "no-content" }
+            return result.output.jsonValid ? "pass" : "fail"
+        }
+        func schemaText(_ result: MemoryTextProbeCallResult) -> String {
+            guard result.output.contentPresent else { return "-" }
+            return result.output.schemaViolationCodes.isEmpty ? "pass" : result.output.schemaViolationCodes.joined(separator: ",")
+        }
+        func semanticText(_ result: MemoryTextProbeCallResult) -> String {
+            switch result.semantic.status {
+            case .pass: "pass"
+            case .fail: "fail"
+            case .inconclusive: "inconclusive"
+            case .notApplicable: "n/a"
+            }
+        }
+        func semanticDiagnosticsText(_ result: MemoryTextProbeCallResult) -> String {
+            let semantic = result.semantic
+            guard semantic.status != .notApplicable else { return "-" }
+            var text = "k=\(semantic.expectedKeyHits)/\(semantic.expectedKeyTotal);o=\(semantic.expectedObsoleteHits)/\(semantic.expectedObsoleteTotal);f=\(semantic.forbiddenEvidenceHits)"
+            if !semantic.diagnosticCodes.isEmpty {
+                text += ";flags=\(semantic.diagnosticCodes.joined(separator: ","))"
+            }
+            return text
+        }
+        func mergeText(_ result: MemoryTextProbeCallResult) -> String {
+            switch result.semantic.productionMergeStatus {
+            case .pass: "pass"
+            case .fail: "fail"
+            case .inconclusive: "inconclusive"
+            case .notApplicable: "n/a"
+            }
+        }
+        func mergeDiagnosticsText(_ result: MemoryTextProbeCallResult) -> String {
+            let codes = result.semantic.productionMergeDiagnosticCodes
+            guard result.semantic.productionMergeStatus != .notApplicable, !codes.isEmpty else { return "-" }
+            return codes.joined(separator: ",")
+        }
+
+        let thinkingControl: String
+        switch report.thinkingMode {
+        case .providerDefault:
+            thinkingControl = "default (enable_thinking omitted)"
+        case .off:
+            thinkingControl = "off (enable_thinking=false)"
+        }
+
+        var lines: [String] = [
+            "### Memory Text Probe (`\(report.model)`)",
+            "",
+            "- **Model**: `\(escapeCell(report.model))`",
+            "- **Base URL**: `\(escapeCell(report.baseURL))`",
+            "- **Endpoint**: `\(escapeCell(report.endpointURL))`",
+            "- **Key Env**: `\(escapeCell(report.keyEnv))`",
+            "- **Thinking Control**: `\(thinkingControl)`",
+            "- **Prompt Variant**: `\(report.promptVariant.rawValue)`",
+            "- **Semantic Rules**: `\(report.semanticRuleVersion)`",
+            "- **Network Calls**: planned \(report.plannedNetworkCallCount), executed \(report.executedNetworkCallCount), max-calls \(report.maxCalls)",
+            "- **Stop Reason**: \(report.stopReason ?? "(none)")",
+            "",
+            "| Probe | Sample | Purpose | HTTP | ms | usage p/c/t | JSON | Schema | Semantic | Merge | sem diag | merge diag | summary chars | facts | obsolete | markdown | reasoning | reasoning content | reasoning tokens | L | L-T | Error |",
+            "| :--- | :--- | :--- | ---: | ---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- | ---: | ---: | ---: | :--- |",
+        ]
+
+        for result in report.results {
+            let sample = "\(result.sampleID) sha256:\(result.promptSHA256Prefix) s=\(result.systemCharacterCount) u=\(result.userCharacterCount)"
+            let delta = result.usage.promptTokens.map { String(result.localEstimatedTokens - $0) } ?? "-"
+            let markdown = result.output.contentPresent ? (result.output.containsMarkdown ? "yes" : "no") : "-"
+            let reasoning = result.httpStatus == 200 && protocolErrorClass(result) != .invalidHTTPResponse
+                ? (result.output.hasReasoningField ? "yes" : "no")
+                : "-"
+            let reasoningContent = result.httpStatus == 200 && protocolErrorClass(result) != .invalidHTTPResponse
+                ? (result.output.hasReasoningContent ? "yes" : "no")
+                : "-"
+            lines.append(
+                "| \(result.probeID.rawValue) | \(escapeCell(sample)) | \(escapeCell(result.purpose)) | \(optionalInt(result.httpStatus)) | \(String(format: "%.1f", result.elapsedMs)) | \(usageText(result.usage)) | \(jsonText(result)) | \(schemaText(result)) | \(semanticText(result)) | \(mergeText(result)) | \(semanticDiagnosticsText(result)) | \(mergeDiagnosticsText(result)) | \(optionalInt(result.output.summaryCharacterCount)) | \(optionalInt(result.output.factCount)) | \(optionalInt(result.output.obsoleteCount)) | \(markdown) | \(reasoning) | \(reasoningContent) | \(optionalInt(result.usage.reasoningTokens)) | \(result.localEstimatedTokens) | \(delta) | \(result.errorClass?.rawValue ?? "-") |"
+            )
+        }
+
+        lines.append("")
+        lines.append("#### Derived Checks")
+        lines.append("| Probe | Status | Summary |")
+        lines.append("| :--- | :--- | :--- |")
+        for id in [MemoryTextProbeID.p8, MemoryTextProbeID.p11] {
+            let check = report.derivedChecks.first(where: { $0.probeID == id })
+                ?? MemoryTextProbeDerivedCheck(probeID: id, status: .notRun, summary: "not computed")
+            lines.append("| \(id.rawValue) | \(check.status.rawValue) | \(escapeCell(check.summary)) |")
+        }
+
+        let perCallUsage = report.results.map { "\($0.probeID.rawValue):\(usageText($0.usage))" }.joined(separator: ", ")
+        let usageComplete = report.missingUsageCount == 0
+        var httpCounts: [Int: Int] = [:]
+        var errorCounts: [String: Int] = [:]
+        for result in report.results {
+            if let status = result.httpStatus { httpCounts[status, default: 0] += 1 }
+            if let error = result.errorClass { errorCounts[error.rawValue, default: 0] += 1 }
+        }
+        let httpSummary = httpCounts.keys.sorted().map { "\($0):\(httpCounts[$0] ?? 0)" }.joined(separator: ", ")
+        let errorSummary = errorCounts.keys.sorted().map { "\($0):\(errorCounts[$0] ?? 0)" }.joined(separator: ", ")
+        let responseModels = Array(Set(report.results.compactMap(\.responseModel))).sorted()
+        let elapsed = report.results.map(\.elapsedMs)
+        let median = nearestRankPercentile(elapsed, percentile: 0.50)
+        let slowest = elapsed.max()
+
+        lines.append("")
+        lines.append("#### Summary")
+        lines.append("- **Per-call usage p/c/t**: \(perCallUsage.isEmpty ? "(none)" : perCallUsage)")
+        lines.append("- **Summed usage p/c/t**: \(report.summedPromptTokens)/\(report.summedCompletionTokens)/\(report.summedTotalTokens)\(usageComplete ? "" : " (partial; missing usage in \(report.missingUsageCount) call(s))")")
+        lines.append("- **HTTP status counts**: \(httpSummary.isEmpty ? "(none)" : httpSummary)")
+        lines.append("- **Error class counts**: \(errorSummary.isEmpty ? "(none)" : errorSummary)")
+        lines.append("- **Response model metadata**: \(responseModels.isEmpty ? "(none)" : responseModels.map { "`\($0)`" }.joined(separator: ", "))")
+        lines.append("- **Elapsed ms median / slowest**: \(median.map { String(format: "%.1f", $0) } ?? "-") / \(slowest.map { String(format: "%.1f", $0) } ?? "-")")
+        lines.append("")
+        lines.append("Raw model content, request bodies, Authorization headers, and key material are intentionally omitted.")
+        return lines.joined(separator: "\n")
+    }
 }

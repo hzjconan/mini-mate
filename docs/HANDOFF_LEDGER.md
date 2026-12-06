@@ -14,6 +14,7 @@
 - `[003-m2-phase8-us6]` 非阻断观察：`AvatarScreen.setOutputLevelHoldDuration` 与 `setPlaybackGain` 沿用每次拖动起独立 `Task` 模式，极端快速拖动下存在 actor 重入乱序可能，后续可统一串行合并同步；`render_glb_ab.py` 的 `mt_rows` 内联 4 组简化权重字典，后续若调 `expression-presets.json` 可改复用 `gc.load_expression_presets()`。
 - `[006-avatar-glb-upgrade / issue-002]` `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚且上方自带浅褐色折痕（高清 62 MB 源无此瑕疵），已归档至 `docs/issues/002-glb-lite-right-eye-baking-artifact.md`，待后续择机基于高清源减面修复；`render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim。
 - `[003-m2-phase10 / issue-003]` M2b 实测 `M_answer`（常态 1541.4 ms / 晚间对比 1532.5 ms，>1500 ms，800 ms 本地拖尾占 >50%）与常态 `M_feedback`（108.4 ms vs 100 ms；晚间对比 98.9 ms）略超预期，用户确认 003 里程碑放行收口并归档原始 CSV 至 `docs/issues/003-m2b-latency-threshold-overshoot.md` 待后续专项优化；另保留 2 条低优先级微调（`RealtimeTextConversationEngine.swift:1033-1039` 提前求值估算停声点、补 1 条唤醒/flush close 正向单测）。
+- `[004 US1 第二阶段/probe]` `compact-contract-v12` 已冻结为 memory-text probe 候选但最终 scorer 证据为 16/18 strict、18/18 merge、18/18 关键目标命中、0 harmful violation（2/18 unclassified extra pollution）；生产适配仍待新 handoff 完成真实 `TextLLMProvider`、`MemoryMaintenance` 接入、FactMerger 失败安全、token 校准与真机 SC-001/002/003，禁止把 probe 结果当作生产验收。
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
@@ -44,6 +45,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[004 US1 第二阶段/probe]` memory-text probe 实验收口：`MMProbeCore` 新增 `memory-text`、thinking off、strict/merge 双口径、脱敏诊断与 v3-production-merge-benign-redundancy scorer；`MemoryMaintenance.request` 仅开放 `package` 供 probe 逐字复用生产 prompt，生产 prompt/合并行为未改；`compact-contract-v12` 冻结为 probe 候选，最终 16/18 strict、18/18 merge、18/18 关键目标命中、0 harmful violation，累计真实调用约 335 次/¥0.334；probe targets 不进入 App target。
 - `[004 Phase 1–2 / T001–T009]` 已收口，用户真机验收通过。App 使用 `MMMemory` 的 SwiftData 磁盘库，完成四模型、增删查、冷启动补齐 `endedAt` 和带 10% 余量的 `TokenEstimator`。`ConversationRecordingEvent` 从实时引擎顺序交付给 `TurnRecorder`，使用原始轮次 ID 去重，停止时等待最后一批写入。Debug 对话面板从同一磁盘库显示计数、最早一轮和最近两轮的双方文本。三轮复审通过，全量 **395/395（45 suites）**，Debug/Release 模拟器构建及生成权限文案核对通过。离线意图与预置短句资源仍待 T025、T036 填充。
 
 - `[003-m2-phase10-polish]` 完成 003 M2 Phase 10 Polish 收口（T059–T062；2026-12-04 真机 Release 全矩阵 N0/N1/N2/N3/P1 + Debug TTS 探针脱敏扫描 `candidate_hits=0`）：`TurnMetrics` 新增 `estimatedSpeechEndAt`、`manualCommitStartedAt`/`FinishedAt`、`manualCommitLatency` 与 `turn_manual_commit`；`RealtimeTextConversationEngine` 在三条 Energy close 路径透传输入块 `now` 并在 `finishUserTurn()` 前后记录耗时；`ConversationDebugPanel` 补齐展示；同步澄清 `spec.md`、`data-model.md`、`quickstart.md`、回写 `research.md` 与 `docs/tech-selection.md`（升至 `v3.10`，V8/V9 达成），原始 CSV 与轻微越线项归档至 `docs/issues/003-m2b-latency-threshold-overshoot.md`；全量单测基线 **384/384（42 suites）**。
