@@ -167,6 +167,17 @@ final class AppComposition {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-offlineIntentCalibration") {
+            self.memoryStore = nil
+            self.profileStore = InMemoryProviderProfileStore()
+            self.profileStoreLoadError = nil
+            Task.detached(priority: .utility) {
+                print(OfflineConversationEngine.intentCalibrationReport())
+            }
+            return
+        }
+        #endif
         if let memoryStore {
             self.memoryStore = memoryStore
         } else {
@@ -399,7 +410,7 @@ final class AppComposition {
                 }
             }
         } else { refresh = nil }
-        let engine = RealtimeTextConversationEngine(
+        let engine = OfflineConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
             ttsProvider: ttsProvider,
@@ -416,7 +427,14 @@ final class AppComposition {
             onRecordingEvent: recorder.map { recorder in
                 { @Sendable event in recorder.enqueue(event) }
             },
-            refreshMemoryContext: refresh
+            refreshMemoryContext: refresh,
+            refreshRecoveryContext: { [weak self] in
+                try Task.checkCancellation()
+                return try await MainActor.run {
+                    guard let self else { throw CancellationError() }
+                    return try self.buildMemoryContext(persona: persona, currentSessionID: nil)
+                }
+            }
         )
         return BuiltConversation(engine: engine, context: SessionContext(persona: persona, extraInstructions: extra), recorder: recorder)
     }

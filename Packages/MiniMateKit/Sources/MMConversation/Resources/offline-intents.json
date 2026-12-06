@@ -1,1 +1,136 @@
-[]
+[
+  {
+    "id": "greet",
+    "patterns": [
+      "^你好$",
+      "^嗨$",
+      "^早上好$",
+      "^我回来了$"
+    ],
+    "examples": [
+      "你好",
+      "嗨",
+      "早上好",
+      "我回来了"
+    ],
+    "action": "wave",
+    "emotion": "happy",
+    "replyCategory": "greet"
+  },
+  {
+    "id": "bye",
+    "patterns": [
+      "^再见$",
+      "^拜拜$",
+      "^我走了$",
+      "^晚安$"
+    ],
+    "examples": [
+      "再见",
+      "拜拜",
+      "我走了",
+      "晚安"
+    ],
+    "action": "wave",
+    "emotion": "gentle",
+    "replyCategory": "bye"
+  },
+  {
+    "id": "praise",
+    "patterns": [
+      "^你真可爱$",
+      "^好棒$",
+      "^喜欢你$"
+    ],
+    "examples": [
+      "你真可爱",
+      "好棒",
+      "喜欢你"
+    ],
+    "action": "shyCover",
+    "emotion": "shy",
+    "replyCategory": "praise"
+  },
+  {
+    "id": "smile",
+    "patterns": [
+      "^笑一个$",
+      "^笑一下$",
+      "^开心点$"
+    ],
+    "examples": [
+      "笑一个",
+      "笑一下",
+      "开心点"
+    ],
+    "action": null,
+    "emotion": "happy",
+    "replyCategory": "action.smile"
+  },
+  {
+    "id": "spin",
+    "patterns": [
+      "^转个圈$",
+      "^转一下$",
+      "^绕一圈看看$"
+    ],
+    "examples": [
+      "转个圈",
+      "转一下",
+      "绕一圈看看"
+    ],
+    "action": "spin",
+    "emotion": "playful",
+    "replyCategory": "action.spin"
+  },
+  {
+    "id": "nod",
+    "patterns": [
+      "^点点头$",
+      "^点个头$"
+    ],
+    "examples": [
+      "点点头",
+      "点个头"
+    ],
+    "action": "nod",
+    "emotion": "gentle",
+    "replyCategory": "action.nod"
+  },
+  {
+    "id": "wave",
+    "patterns": [
+      "^挥挥手$",
+      "^招招手$"
+    ],
+    "examples": [
+      "挥挥手",
+      "招招手"
+    ],
+    "action": "wave",
+    "emotion": "playful",
+    "replyCategory": "action.wave"
+  },
+  {
+    "id": "heart",
+    "patterns": [
+      "^比个心$",
+      "^比心$"
+    ],
+    "examples": [
+      "比个心",
+      "比心"
+    ],
+    "action": "heart",
+    "emotion": "playful",
+    "replyCategory": "action.heart"
+  },
+  {
+    "id": "fallback",
+    "patterns": [],
+    "examples": [],
+    "action": null,
+    "emotion": "gentle",
+    "replyCategory": "offlineFallback"
+  }
+]

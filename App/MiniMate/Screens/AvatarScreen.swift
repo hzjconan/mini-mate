@@ -1938,6 +1938,14 @@ struct AvatarScreen: View {
         case .closed, .open:
             break
         }
+        switch scene.conversationDiagnostics.offlineStatus {
+        case .voice:
+            return scene.conversationDiagnostics.gateState.isUploading ? "离线收音" : "离线待机"
+        case .perceptionOnly:
+            return "离线 · 仅感知"
+        case .inactive:
+            break
+        }
         switch scene.conversationDiagnostics.connectionState {
         case .connecting:
             return "连接中"
@@ -1960,6 +1968,7 @@ struct AvatarScreen: View {
         case .closed, .open:
             break
         }
+        if scene.conversationDiagnostics.offlineStatus != .inactive { return .orange }
         switch scene.conversationDiagnostics.connectionState {
         case .connecting, .reconnecting:
             return .orange

@@ -56,11 +56,11 @@
 |---|---|---|
 | SC-001 回忆正确数 / 10 | 待填 | |
 | SC-002 摘要耗时 | 待填 | |
-| SC-004 离线指令正确数 / 10 | 待填 | |
-| SC-005 恢复在线耗时 | 待填 | |
+| SC-004 离线指令正确数 / 10 | 用户报告 9/10 | `笑一个` / `笑一下` 命中偏低；是否为单轮未注明，详见 T032 |
+| SC-005 恢复在线耗时 | 目测约 5 s | 用户报告；无逐次计时与分布，详见 T032 |
 | SC-006 短句播放延迟 | 待填 | |
 | SC-007 垫场触发情况 | 待填 | |
-| `NLEmbedding` 阈值 | 待填 | |
+| `NLEmbedding` 阈值 | 校准未过放行门槛 | 保持关键词，见 US2 真机校准 |
 | SC-009 快速指令 p50（可选） | 待填 | |
 
 ## 第一阶段工程实测（2026-12-05）
@@ -741,3 +741,42 @@ broad 覆盖 P2/S1、P5/S2、P6/S3、P7/S4、P16/H1、P17/H2、P18/H3、P19/H4�
 - **`MMMemory` 公开契约补齐**：`MemoryFactSnapshot`/`SummarySnapshot` 遵循 `Identifiable`；新增 `MemoryTableCounts` 与纯逻辑 `MemoryFactGrouping`（5 类中文标题、有效在前/过时在后确定性全序与摘要排序）；`MemoryStore` 公开 `deleteFact(_:)`、`deleteSummary(_:)`（保持 `isSummarized = true`）、`clear()`（单事务四表显式删除）与 `tableCounts()`；`TurnRecorder` 新增 `@MainActor public func invalidate()` 防清空后滞后尾写回流。
 - **App 接线与 UI**：`AppComposition` 新增 `activeRecorders` 弱追踪与 `memoryClearGeneration` 世代守卫，清空前同步取消后台整理/恢复并失效全部录制器；新增正式页 `App/MiniMate/Screens/Settings/MemoryView.swift`（Debug/Release 均可用）并在 `SettingsView` 与 `#if DEBUG` `ConversationDebugPanel` 分别提供入口与四表记录数展示。
 - **门禁与验收**：离线全量门禁 **512/512（56 suites）**（`MMMemoryTests` **45/45 / 11 suites**）、`MMMemory` iOS build 与 `MiniMate` Simulator Debug/Release 构建零告警通过，独立高思考只读复审 1 轮零阻断通过；2026-12-06 真机执行 `quickstart.md §3`（SC-008）功能验收通过。验收频繁切页期间捕获的 `AVAudioEngineIO.start()` `setVoiceProcessingEnabled(true)` `NSException` 闪退已确认与 US4 无关并归档至 `docs/issues/004-avaudioengine-voice-processing-crash.md`。
+
+
+## US2 断网与端侧指令
+
+### T031 固定样本真机校准
+
+在 iPhone 16 Pro Max（iOS 27.2.1）上用 Debug 硬件构建运行 `-offlineIntentCalibration`。简体中文系统句向量成功加载，计算使用 App 随附的意图示例。拟合集 24 条正例和 10 条负例，盲验集 16 条词表外正例和 10 条负例。测试入口只读固定样本，无语音、个人配置或云端调用。
+
+| 项 | 实测 |
+|---|---|
+| 拟合集选出的余弦距离阈值 | 0.03487719196684725 |
+| 至次近意图的最小距离差 | 0.006508688926931017 |
+| 盲验关键词基线 | 0/16 |
+| 盲验加句向量 | 0/16 |
+| 盲验错动作与负例误触 | 0 次与 0/10 |
+
+例如「在原地转一个圈给我看看」的前两意图为 spin 0.056706 和 smile 0.074018。两个距离均高于拟合阈值。「把头点一下」的前两意图为 heart 0.077553 和 smile 0.085402。盲验没有找回词表外说法，因此生产阈值保持空值，关键词和固定兜底继续生效。
+
+### T032 真机对话验收
+
+已收到一组在线与离线混合的真机对话聚合数据，未保留模式分组，因此只记录为混合样本，不据此推断任一模式的独立延迟表现。
+
+| metric | p50_ms | p90_ms | count |
+|---|---:|---:|---:|
+| M_feedback | 97.3 | 114.6 | 7 |
+| M_answer | 1659.9 | 4424.5 | 7 |
+| turn_endpoint | 801.4 | 802.1 | 7 |
+| turn_first_text | 377.2 | 661.1 | 7 |
+| turn_first_sentence | 183.3 | 253.0 | 7 |
+| turn_tts_first_chunk | 249.6 | 2961.9 | 7 |
+| turn_manual_commit | 1.0 | 1.9 | 5 |
+
+该组 M_feedback p50 为 97.3 ms，M_answer p50 为 1659.9 ms。样本量为 7，Manual commit 有效样本为 5。尚无 M_bargein 统计。该聚合不能替代在线与离线分组记录，也不能替代 M_feedback / M_answer / M_bargein 的分组 p50/p90。
+
+用户报告 SC-004 离线闭集指令 **9/10**。其中「笑一个」「笑一下」端到端响应命中偏低，尚未单独定位在转写、匹配或动作反馈环节。报告未注明这是两轮中的单轮成绩还是合并成绩，因此不推断第二轮成绩。
+
+用户目测 SC-005 网络恢复到「网回来啦」反应约 **5 秒**，低于 10 秒目标。该值为近似观察，未提供五次逐次计时、样本数及 p50/p90/最大值，不视为完整的量化恢复延迟分布。
+
+固定文本校准只验证系统句向量能加载和分类门槛。SFSpeechRecognizer 备选待真机飞行模式验证，生产关闭。

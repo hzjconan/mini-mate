@@ -107,6 +107,10 @@ public enum OnDeviceListeningMode: String, Sendable, Equatable {
     case mutedWakeWord
 }
 
+public enum OfflineConversationStatus: Sendable, Equatable {
+    case inactive, voice, perceptionOnly
+}
+
 /// 对话引擎实时诊断快照；故意不要求 Equatable（LatencyRecorder 非 Equatable，遵循最小改动）。
 public struct ConversationDiagnosticsSnapshot: Sendable {
     public var connectionState: ConnectionState
@@ -135,6 +139,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var isWakeTurnReplaying: Bool
     public var latestOutputLevel: Float
     public var outputLevelHoldDuration: TimeInterval
+    public var offlineStatus: OfflineConversationStatus
+    public var offlineRecoveryMilliseconds: Double?
 
     public init(
         connectionState: ConnectionState,
@@ -162,7 +168,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         lastMatchedWakeWord: String? = nil,
         isWakeTurnReplaying: Bool = false,
         latestOutputLevel: Float = 0,
-        outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
+        outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
+        offlineStatus: OfflineConversationStatus = .inactive,
+        offlineRecoveryMilliseconds: Double? = nil
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -190,6 +198,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.isWakeTurnReplaying = isWakeTurnReplaying
         self.latestOutputLevel = latestOutputLevel
         self.outputLevelHoldDuration = outputLevelHoldDuration
+        self.offlineStatus = offlineStatus
+        self.offlineRecoveryMilliseconds = offlineRecoveryMilliseconds
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {

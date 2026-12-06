@@ -1,4 +1,71 @@
 {
-  "catalogVersion": 0,
-  "phrases": []
+  "catalogVersion": 1,
+  "phrases": [
+    {
+      "id": "greet.01",
+      "category": "greet",
+      "text": "你来啦！",
+      "emotion": "happy"
+    },
+    {
+      "id": "bye.01",
+      "category": "bye",
+      "text": "拜拜，下次见！",
+      "emotion": "gentle"
+    },
+    {
+      "id": "praise.01",
+      "category": "praise",
+      "text": "哎呀，你这么说我会害羞的。",
+      "emotion": "shy"
+    },
+    {
+      "id": "action.smile.01",
+      "category": "action.smile",
+      "text": "嘿嘿！",
+      "emotion": "happy"
+    },
+    {
+      "id": "action.spin.01",
+      "category": "action.spin",
+      "text": "看我转一圈！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.nod.01",
+      "category": "action.nod",
+      "text": "嗯嗯！",
+      "emotion": "gentle"
+    },
+    {
+      "id": "action.wave.01",
+      "category": "action.wave",
+      "text": "嗨，挥挥手！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.heart.01",
+      "category": "action.heart",
+      "text": "给你比个心！",
+      "emotion": "playful"
+    },
+    {
+      "id": "offlineNotice.01",
+      "category": "offlineNotice",
+      "text": "网好像断了，不过我还在这儿陪你。",
+      "emotion": "concerned"
+    },
+    {
+      "id": "offlineFallback.01",
+      "category": "offlineFallback",
+      "text": "这个等网好了我们再聊吧。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "reconnected.01",
+      "category": "reconnected",
+      "text": "网回来啦！",
+      "emotion": "happy"
+    }
+  ]
 }

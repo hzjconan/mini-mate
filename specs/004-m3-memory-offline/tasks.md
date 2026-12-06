@@ -76,22 +76,22 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 ### Tests（先写）
 
-- [ ] T022 [P] [US2] `Kit/Tests/MMConversationTests/IntentMatcherTests.swift`：关键词层全部初版意图 × 2 种说法；I-3 预处理；负样本 → `fallback`
-- [ ] T023 [P] [US2] `Kit/Tests/MMConversationTests/EngineSwitcherTests.swift`：切换表全部转换、SW-2、SW-3（假时钟）
-- [ ] T024 [P] [US2] `Kit/Tests/MMConversationTests/OfflineEngineTests.swift`：事件顺序、O-1、O-3 回退
+- [x] T022 [P] [US2] `Kit/Tests/MMConversationTests/IntentMatcherTests.swift`：关键词层全部初版意图 × 2 种说法；I-3 预处理；负样本 → `fallback`
+- [x] T023 [P] [US2] `Kit/Tests/MMConversationTests/EngineSwitcherTests.swift`：切换表全部转换、SW-2、SW-3（假时钟）
+- [x] T024 [P] [US2] `Kit/Tests/MMConversationTests/OfflineEngineTests.swift`：事件顺序、O-1、O-3 回退
 
 ### Implementation
 
-- [ ] T025 [P] [US2] `Kit/Sources/MMConversation/Resources/offline-intents.json`（contracts/offline-intents.md 初版意图）
-- [ ] T026 [US2] `Kit/Sources/MMConversation/Offline/IntentMatcher.swift`：关键词层 + `NLEmbedding` 层（依 001 结论）
-- [ ] T027 [US2] `Kit/Sources/MMConversation/Offline/LocalTranscriber.swift`：`SpeechTranscriber` 或 `SFSpeechRecognizer`（research.md D5）
-- [ ] T028 [P] [US2] `Kit/Sources/MMConversation/TTS/SystemTTSProvider.swift`（`AVSpeechSynthesizer`，输出到同一 `AudioIO`）
-- [ ] T029 [US2] `Kit/Sources/MMConversation/OfflineConversationEngine.swift`
-- [ ] T030 [US2] `Kit/Sources/MMConversation/EngineSwitcher.swift` + `NWPathMonitor` 适配；`AppComposition` 改为经由切换器提供引擎
-- [ ] T031 [US2] 真机调参 `NLEmbedding` 阈值（research.md 待实测项），写回 `IntentMatcher` 默认值
-- [ ] T032 [US2] 真机执行 quickstart 第四节，记录 SC-004、SC-005
+- [x] T025 [P] [US2] `Kit/Sources/MMConversation/Resources/offline-intents.json`（contracts/offline-intents.md 初版意图）
+- [x] T026 [US2] `Kit/Sources/MMConversation/Offline/IntentMatcher.swift`：关键词层 + `NLEmbedding` 层（依 001 结论；真机校准未通过启用门槛，生产保持词表）
+- [x] T027 [US2] `Kit/Sources/MMConversation/Offline/LocalTranscriber.swift`：`SpeechTranscriber` 或 `SFSpeechRecognizer`（research.md D5；旧版识别器待飞行模式验证且生产关闭）
+- [x] T028 [P] [US2] `Kit/Sources/MMConversation/TTS/SystemTTSProvider.swift`（`AVSpeechSynthesizer`，输出到同一 `AudioIO`）
+- [x] T029 [US2] `Kit/Sources/MMConversation/OfflineConversationEngine.swift`
+- [x] T030 [US2] `Kit/Sources/MMConversation/EngineSwitcher.swift` + `NWPathMonitor` 适配；`AppComposition` 改为经由切换器提供引擎
+- [x] T031 [US2] 真机调参 `NLEmbedding` 阈值：iPhone 16 Pro Max（iOS 27.2.1）盲验 0/16，生产阈值保持空值，详见 `research.md`
+- [x] T032 [US2] 按用户确认的当前真机结果收口：SC-004 报告 9/10、SC-005 目测约 5 秒，混合延迟已记录。该收口接受现有部分量化证据，未声称完整执行两批指令与五次逐次计时矩阵；详见 `research.md`
 
-**Checkpoint**：SC-004、SC-005 达成
+**Checkpoint**：用户按当前结果确认收口。SC-004/SC-005 报告值满足单次目标，完整两轮/五次分布及在线离线分组数据未采集，详见 `research.md`。
 
 ---
 

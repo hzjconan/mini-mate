@@ -35,6 +35,13 @@ struct ConversationDebugPanel: View {
             Section("状态与隐私（SC-008）") {
                 LabeledContent("连接状态", value: connectionLabel(scene.conversationDiagnostics.connectionState))
                 LabeledContent("闸门状态", value: gateLabel(scene.conversationDiagnostics.gateState))
+                if scene.conversationDiagnostics.offlineStatus != .inactive {
+                    let voiceAvailable = scene.conversationDiagnostics.offlineStatus == .voice
+                    LabeledContent("离线能力", value: voiceAvailable ? "端侧语音" : "仅感知")
+                }
+                if let recovery = scene.conversationDiagnostics.offlineRecoveryMilliseconds {
+                    LabeledContent("最近回网耗时", value: String(format: "%.0f ms", recovery))
+                }
                 LabeledContent("闸门模式", value: gateKindLabel(scene.conversationDiagnostics.gateKind))
                 LabeledContent(
                     "实时输入电平",
@@ -560,7 +567,8 @@ struct ConversationDebugPanel: View {
         case .closed(let threshold):
             return "关闭（\(threshold.rawValue)）"
         case .open(let threshold):
-            return "打开上传中（\(threshold.rawValue)）"
+            let activity = scene.conversationDiagnostics.offlineStatus == .inactive ? "打开上传中" : "打开本地收音中"
+            return "\(activity)（\(threshold.rawValue)）"
         }
     }
 

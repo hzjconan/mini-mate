@@ -803,7 +803,9 @@ struct AvatarDebugPanel: View {
         case .muted: return "已静音"
         case .paused: return "已暂停"
         case .closed(let threshold): return "关闭（\(threshold.rawValue)）"
-        case .open(let threshold): return "打开上传中（\(threshold.rawValue)）"
+        case .open(let threshold):
+            let activity = scene.conversationDiagnostics.offlineStatus == .inactive ? "打开上传中" : "打开本地收音中"
+            return "\(activity)（\(threshold.rawValue)）"
         }
     }
 
