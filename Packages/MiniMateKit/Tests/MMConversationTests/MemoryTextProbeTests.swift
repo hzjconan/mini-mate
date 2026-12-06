@@ -1,4 +1,5 @@
 import Foundation
+import MMConversation
 import os
 import Testing
 @testable import MMCore
@@ -463,8 +464,9 @@ struct MemoryTextProbeTests {
         let expectedS1 = await MemoryMaintenance.request(turns: s1.turns, facts: s1.facts, rolling: false)
         let preparedS4 = await MemoryTextProbeRequestFactory.prepare(spec: s4, configuration: configuration, apiKey: fakeKey)
         let expectedS4 = await MemoryMaintenance.request(turns: s4.turns, facts: s4.facts, rolling: true)
-        #expect(expectedS4.system.contains("仅生成summary，facts与obsolete为空"))
-        #expect(!expectedS1.system.contains("仅生成summary，facts与obsolete为空"))
+        #expect(expectedS4.system.contains("本轮只需要 summary"))
+        #expect(expectedS4.system.contains("facts 必须是空数组"))
+        #expect(!expectedS1.system.contains("本轮只需要 summary"))
 
         let p1BodyData = try #require(preparedP1.request.httpBody)
         let p1RawBodyObject = try JSONSerialization.jsonObject(with: p1BodyData)
@@ -925,18 +927,43 @@ struct MemoryTextProbeTests {
         return (body, prepared, spec)
     }
 
-    @Test("production variant 逐字复用且 P5/P6 hash 冻结值不变")
+    @Test("production variant 与 compact-contract-v12 单源一致且 P5/P6 hash 冻结")
     func productionVariantVerbatimAndFrozenHashes() async throws {
-        for (probe, expectedHash) in [(MemoryTextProbeID.p5, "f06c3e61037a0dad"), (MemoryTextProbeID.p6, "2744775bf8ebf35a")] {
+        for (probe, expectedHash) in [(MemoryTextProbeID.p5, "1cd1907998d83ed3"), (MemoryTextProbeID.p6, "886da123f2a388eb")] {
             let (body, prepared, spec) = try await preparedBody(probe: probe)
+            let (v12Body, v12Prepared, _) = try await preparedBody(probe: probe, promptVariant: .compactContractV12)
             #expect(prepared.promptSHA256Prefix == expectedHash)
+            #expect(prepared.promptSHA256Prefix == v12Prepared.promptSHA256Prefix)
             #expect(Set(body.keys) == Set(["model", "messages", "response_format"]))
             let messages = try #require(body["messages"] as? [[String: Any]])
+            let v12Messages = try #require(v12Body["messages"] as? [[String: Any]])
             #expect(messages.count == 2)
             let expected = await MemoryMaintenance.request(turns: spec.turns, facts: spec.facts, rolling: spec.rolling)
             #expect(messages[0]["content"] as? String == expected.system)
             #expect(messages[1]["content"] as? String == expected.user)
+            #expect(messages[0]["content"] as? String == v12Messages[0]["content"] as? String)
+            #expect(messages[1]["content"] as? String == v12Messages[1]["content"] as? String)
         }
+
+        // Rolling P7 also matches compact-contract-v12 single source.
+        let (p7ProdBody, p7ProdPrepared, _) = try await preparedBody(probe: .p7, promptVariant: .production)
+        let (p7V12Body, p7V12Prepared, _) = try await preparedBody(probe: .p7, promptVariant: .compactContractV12)
+        let p7ProdMessages = try #require(p7ProdBody["messages"] as? [[String: Any]])
+        let p7V12Messages = try #require(p7V12Body["messages"] as? [[String: Any]])
+        #expect(p7ProdPrepared.promptSHA256Prefix == p7V12Prepared.promptSHA256Prefix)
+        #expect(p7ProdMessages[0]["content"] as? String == p7V12Messages[0]["content"] as? String)
+        #expect(p7ProdMessages[1]["content"] as? String == p7V12Messages[1]["content"] as? String)
+
+        // responseFormat is byte-identical to BailianTextLLMProtocol.memoryExtractionResponseFormat().
+        let probeSchema = try JSONSerialization.data(
+            withJSONObject: MemoryTextProbeRequestFactory.responseFormat(),
+            options: [.sortedKeys]
+        )
+        let prodSchema = try JSONSerialization.data(
+            withJSONObject: BailianTextLLMProtocol.memoryExtractionResponseFormat(),
+            options: [.sortedKeys]
+        )
+        #expect(probeSchema == prodSchema)
 
         // Omitting the variant entirely must produce the identical production hash.
         let spec = MemoryTextProbePlan.networkCalls().first { $0.probeID == .p5 }!
@@ -949,18 +976,19 @@ struct MemoryTextProbeTests {
             onlyProbeIDs: []
         ))
         let implicit = await MemoryTextProbeRequestFactory.prepare(spec: spec, configuration: implicitConfiguration, apiKey: fakeKey)
-        #expect(implicit.promptSHA256Prefix == "f06c3e61037a0dad")
+        #expect(implicit.promptSHA256Prefix == "1cd1907998d83ed3")
     }
 
     @Test("prompt variants 只改 system 文本且 rolling suffix 保持末尾")
     func variantPromptTransformation() async throws {
         for probe in [MemoryTextProbeID.p5, MemoryTextProbeID.p7] {
-            let (productionBody, productionPrepared, spec) = try await preparedBody(probe: probe)
-            let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-            let productionSystem = try #require(productionMessages[0]["content"] as? String)
-            let productionUser = try #require(productionMessages[1]["content"] as? String)
-            #expect(!productionSystem.contains("facts 与 obsolete 的分工"))
-            #expect(!productionSystem.contains("不要把用户尚未决定"))
+            let (_, productionPrepared, spec) = try await preparedBody(probe: probe)
+            let legacySystem = spec.rolling
+                ? MemoryTextPromptVariantRules.legacyPreV12System + "\n" + MemoryTextPromptVariantRules.rollingSuffix
+                : MemoryTextPromptVariantRules.legacyPreV12System
+            let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
+            #expect(!legacySystem.contains("facts 与 obsolete 的分工"))
+            #expect(!legacySystem.contains("不要把用户尚未决定"))
 
             for variant in [
                 MemoryTextPromptVariant.mergeAware,
@@ -975,8 +1003,8 @@ struct MemoryTextProbeTests {
                 #expect(messages[0]["role"] as? String == "system")
                 #expect(messages[1]["role"] as? String == "user")
                 let system = try #require(messages[0]["content"] as? String)
-                // user 逐字复用 production。
-                #expect(messages[1]["content"] as? String == productionUser)
+                // user 逐字复用 baseUserPrompt。
+                #expect(messages[1]["content"] as? String == baseUser)
                 // rule 3 替换精确生效且原文消失。
                 #expect(!system.contains(MemoryTextPromptVariantRules.rule3Source))
                 let expectedRule3Replacement = variant == .mergeAwareStrictV2
@@ -991,9 +1019,8 @@ struct MemoryTextProbeTests {
                     #expect(system.contains(MemoryTextPromptVariantRules.rule4Replacement))
                     #expect(system.contains(MemoryTextPromptVariantRules.syntheticUpdateExample) == (variant == .mergeAwareStrictExample))
                 }
-                // strict rule 4 替换文本逐字以 source 开头，不能用 contains 反向断言；
-                // 精确契约是：variant system == production system 经同一确定性替换后的结果。
-                var expectedSystem = productionSystem.replacingOccurrences(
+                // 精确契约是：variant system == legacyPreV12System 经同一确定性替换后的结果。
+                var expectedSystem = legacySystem.replacingOccurrences(
                     of: MemoryTextPromptVariantRules.rule3Source,
                     with: expectedRule3Replacement
                 )
@@ -1007,7 +1034,7 @@ struct MemoryTextProbeTests {
                     )
                 }
                 #expect(system == expectedSystem)
-                #expect(system.count != productionSystem.count)
+                #expect(system.count != legacySystem.count)
                 // rolling 样本 suffix 仍在末尾。
                 if probe == .p7 {
                     #expect(system.hasSuffix("仅生成summary，facts与obsolete为空"))
@@ -1036,9 +1063,8 @@ struct MemoryTextProbeTests {
             .p7: "bf7d190526415dea",
         ]
         for probe in [MemoryTextProbeID.p2, .p5, .p6, .p7] {
-            let (productionBody, productionPrepared, spec) = try await preparedBody(probe: probe)
-            let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-            let productionUser = try #require(productionMessages[1]["content"] as? String)
+            let (_, productionPrepared, spec) = try await preparedBody(probe: probe)
+            let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
             let (body, prepared, _) = try await preparedBody(probe: probe, promptVariant: .compactContract)
             #expect(Set(body.keys) == Set(["model", "messages", "response_format"]))
             let messages = try #require(body["messages"] as? [[String: Any]])
@@ -1049,7 +1075,7 @@ struct MemoryTextProbeTests {
                 ? MemoryTextPromptVariantRules.compactContractSystem + "\n" + MemoryTextPromptVariantRules.rollingSuffix
                 : MemoryTextPromptVariantRules.compactContractSystem
             #expect(messages[0]["content"] as? String == expectedSystem)
-            #expect(messages[1]["content"] as? String == productionUser)
+            #expect(messages[1]["content"] as? String == baseUser)
             #expect(prepared.promptSHA256Prefix == expectedHashes[probe])
             #expect(prepared.promptSHA256Prefix != productionPrepared.promptSHA256Prefix)
             #expect(spec.probeID == probe)
@@ -1068,9 +1094,8 @@ struct MemoryTextProbeTests {
             .p7: "a3f6f6f7a7eb6605",
         ]
         for probe in [MemoryTextProbeID.p2, .p5, .p6, .p7] {
-            let (productionBody, productionPrepared, spec) = try await preparedBody(probe: probe)
-            let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-            let productionUser = try #require(productionMessages[1]["content"] as? String)
+            let (_, productionPrepared, spec) = try await preparedBody(probe: probe)
+            let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
             let (body, prepared, _) = try await preparedBody(probe: probe, promptVariant: .compactContractV2)
             #expect(Set(body.keys) == Set(["model", "messages", "response_format"]))
             let messages = try #require(body["messages"] as? [[String: Any]])
@@ -1079,9 +1104,11 @@ struct MemoryTextProbeTests {
                 ? MemoryTextPromptVariantRules.compactContractV2RollingSystem
                 : MemoryTextPromptVariantRules.compactContractV2System
             #expect(messages[0]["content"] as? String == expectedSystem)
-            #expect(messages[1]["content"] as? String == productionUser)
+            #expect(messages[1]["content"] as? String == baseUser)
             #expect(prepared.promptSHA256Prefix == expectedHashes[probe])
-            #expect(prepared.promptSHA256Prefix != productionPrepared.promptSHA256Prefix)
+            if probe != .p7 {
+                #expect(prepared.promptSHA256Prefix != productionPrepared.promptSHA256Prefix)
+            }
             #expect(spec.probeID == probe)
             if probe == .p7 {
                 #expect((messages[0]["content"] as? String)?.contains("facts 必须是空数组") == true)
@@ -1092,17 +1119,15 @@ struct MemoryTextProbeTests {
 
     @Test("compact-contract-v3 使用强化 system 且 rolling 复用专用空事实 system")
     func compactContractV3PromptTransformation() async throws {
-        let (productionBody, _, _) = try await preparedBody(probe: .p5)
-        let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-        let productionUser = try #require(productionMessages[1]["content"] as? String)
-        let (body, prepared, _) = try await preparedBody(probe: .p5, promptVariant: .compactContractV3)
+        let (body, prepared, spec) = try await preparedBody(probe: .p5, promptVariant: .compactContractV3)
+        let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
         let messages = try #require(body["messages"] as? [[String: Any]])
         let system = try #require(messages[0]["content"] as? String)
         #expect(system == MemoryTextPromptVariantRules.compactContractV3System)
         #expect(system.contains("已知事实更新（最高优先级）"))
         #expect(system.contains("名称、年龄或时间、偏好、事件等不得合并"))
         #expect(system.contains("我的/我家 + 对象 + 名称"))
-        #expect(messages[1]["content"] as? String == productionUser)
+        #expect(messages[1]["content"] as? String == baseUser)
         #expect(prepared.promptSHA256Prefix == "76f8b548cff0824c")
 
         let (rollingBody, _, _) = try await preparedBody(probe: .p7, promptVariant: .compactContractV3)
@@ -1113,10 +1138,8 @@ struct MemoryTextProbeTests {
 
     @Test("compact-contract-v4 保持 v2 主干并最小强化改期/拆分/名称归属")
     func compactContractV4PromptTransformation() async throws {
-        let (productionBody, _, _) = try await preparedBody(probe: .p5)
-        let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-        let productionUser = try #require(productionMessages[1]["content"] as? String)
-        let (body, prepared, _) = try await preparedBody(probe: .p5, promptVariant: .compactContractV4)
+        let (body, prepared, spec) = try await preparedBody(probe: .p5, promptVariant: .compactContractV4)
+        let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
         let messages = try #require(body["messages"] as? [[String: Any]])
         let system = try #require(messages[0]["content"] as? String)
         #expect(system == MemoryTextPromptVariantRules.compactContractV4System)
@@ -1124,7 +1147,7 @@ struct MemoryTextProbeTests {
         #expect(system.contains("同一对象或同一句话中的名称、年龄、时间、偏好、事件等不同属性必须拆成不同 facts"))
         #expect(system.contains("我的/我家 + 对象 + 名称"))
         #expect(!system.contains("已知事实更新（最高优先级）"))
-        #expect(messages[1]["content"] as? String == productionUser)
+        #expect(messages[1]["content"] as? String == baseUser)
         #expect(prepared.promptSHA256Prefix == "b07c3a464d5e7d8e")
 
         let (rollingBody, _, _) = try await preparedBody(probe: .p7, promptVariant: .compactContractV4)
@@ -1135,16 +1158,14 @@ struct MemoryTextProbeTests {
 
     @Test("compact-contract-v5 直接禁止拆分式 key drift 更新")
     func compactContractV5PromptTransformation() async throws {
-        let (productionBody, _, _) = try await preparedBody(probe: .p5)
-        let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-        let productionUser = try #require(productionMessages[1]["content"] as? String)
-        let (body, prepared, _) = try await preparedBody(probe: .p5, promptVariant: .compactContractV5)
+        let (body, prepared, spec) = try await preparedBody(probe: .p5, promptVariant: .compactContractV5)
+        let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
         let messages = try #require(body["messages"] as? [[String: Any]])
         let system = try #require(messages[0]["content"] as? String)
         #expect(system == MemoryTextPromptVariantRules.compactContractV5System)
         #expect(system.contains("严禁把更新拆成“obsolete 原 key + facts 相近新 key”"))
         #expect(system.contains("只能写 facts 原 key，obsolete 不得出现原 key"))
-        #expect(messages[1]["content"] as? String == productionUser)
+        #expect(messages[1]["content"] as? String == baseUser)
         #expect(prepared.promptSHA256Prefix == "f439dfc0fc34d7c6")
 
         let (rollingBody, _, _) = try await preparedBody(probe: .p7, promptVariant: .compactContractV5)
@@ -1155,15 +1176,14 @@ struct MemoryTextProbeTests {
 
     @Test("compact-contract-v6 使用 v4 system 并追加动态已知 key 检查")
     func compactContractV6PromptTransformation() async throws {
-        let (productionBody, productionPrepared, _) = try await preparedBody(probe: .p5)
-        let productionMessages = try #require(productionBody["messages"] as? [[String: Any]])
-        let productionUser = try #require(productionMessages[1]["content"] as? String)
+        let (_, productionPrepared, spec) = try await preparedBody(probe: .p5)
+        let baseUser = await MemoryMaintenance.baseUserPrompt(turns: spec.turns, facts: spec.facts)
         let (body, prepared, _) = try await preparedBody(probe: .p5, promptVariant: .compactContractV6)
         let messages = try #require(body["messages"] as? [[String: Any]])
         let system = try #require(messages[0]["content"] as? String)
         let user = try #require(messages[1]["content"] as? String)
         #expect(system == MemoryTextPromptVariantRules.compactContractV4System)
-        #expect(user.hasPrefix(productionUser))
+        #expect(user.hasPrefix(baseUser))
         #expect(user.contains("\n\n【已知事实 key 检查】\n"))
         #expect(user.contains("- study.exam：如果对话为这个已知事实提供新值或更正，facts 必须使用完全相同的 key"))
         #expect(user.contains("不要用相近 key 代替，也不要把该 key 放入 obsolete"))
@@ -1354,7 +1374,7 @@ struct MemoryTextProbeTests {
             hashes[variant] = prepared.promptSHA256Prefix
         }
         let expectedP5Hashes: [MemoryTextPromptVariant: String] = [
-            .production: "f06c3e61037a0dad",
+            .production: "1cd1907998d83ed3",
             .mergeAware: "f245cc6d5c6272dd",
             .mergeAwareStrict: "682c989d1804c6dc",
             .mergeAwareStrictV2: "36253cb096c168f5",
@@ -1382,7 +1402,7 @@ struct MemoryTextProbeTests {
             p6Hashes[variant] = prepared.promptSHA256Prefix
         }
         #expect(p6Hashes == [
-            .production: "2744775bf8ebf35a",
+            .production: "886da123f2a388eb",
             .mergeAware: "a8a604d4401d0ca1",
             .mergeAwareStrict: "cb16aec138aa3698",
             .mergeAwareStrictV2: "7a3bf69a4b770578",

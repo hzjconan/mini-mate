@@ -18,6 +18,7 @@ public struct ProviderProfile: Identifiable, Codable, Sendable, Equatable {
     public var driverID: String
     public var customEndpoint: String?
     public var modelName: String?
+    public var memoryModelName: String?
     public var voiceID: String?
     public var createdAt: Date
     public var updatedAt: Date
@@ -29,6 +30,7 @@ public struct ProviderProfile: Identifiable, Codable, Sendable, Equatable {
         driverID: String,
         customEndpoint: String? = nil,
         modelName: String? = nil,
+        memoryModelName: String? = nil,
         voiceID: String? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -39,6 +41,7 @@ public struct ProviderProfile: Identifiable, Codable, Sendable, Equatable {
         self.driverID = driverID
         self.customEndpoint = customEndpoint
         self.modelName = modelName
+        self.memoryModelName = memoryModelName
         self.voiceID = voiceID
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -75,6 +78,7 @@ public struct ProviderProfile: Identifiable, Codable, Sendable, Equatable {
             driverID: trimmedDriverID,
             customEndpoint: normalizedEndpoint,
             modelName: Self.normalizeOptional(modelName),
+            memoryModelName: Self.normalizeOptional(memoryModelName),
             voiceID: Self.normalizeOptional(voiceID),
             createdAt: createdAt,
             updatedAt: updatedAt

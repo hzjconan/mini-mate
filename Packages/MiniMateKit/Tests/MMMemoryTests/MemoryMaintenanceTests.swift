@@ -228,6 +228,7 @@ extension MemoryMaintenanceTests {
         #expect(results.allSatisfy { $0.kind == "final" })
         #expect(await provider.requests.count == 2)
         #expect(await provider.requests.last?.0.contains("仅生成summary") == false)
+        #expect(await provider.requests.last?.0.contains("本轮只需要 summary") == false)
         #expect(try s.memorySession(id:secondID)?.isSummarized == true)
     }
     @Test func cancelledCallerDoesNotCancelSharedWork() async throws {
@@ -291,7 +292,8 @@ extension MemoryMaintenanceTests {
         let provider = ScriptedTextLLMProvider([.data(try JSONEncoder().encode(extraction))])
         _ = try await MemoryMaintenance(store:s,provider:provider).maintain(sessionID:id,kind:"final",recorder:nil)
         let request = try #require(await provider.calls.first)
-        #expect(request.user == "【已知事实】\n- [active] 活动事实\n\n【对话记录】\n#1 用户（语气：calm）：问1\n#1 助手：答1")
+        #expect(request.user.hasPrefix("【已知事实】\n- [active] 活动事实\n\n【对话记录】\n#1 用户（语气：calm）：问1\n#1 助手：答1\n\n【已知事实 key 检查】\n- active（当前已知：活动事实）："))
+        #expect(!request.user.contains("OBSOLETE PRIVATE"))
         let facts = try s.memoryFacts()
         #expect(facts.count == 3)
         #expect(facts.first{$0.key == "new.key"}?.category == "other")
@@ -306,5 +308,163 @@ extension MemoryMaintenanceTests {
         await control.release(try JSONEncoder().encode(goodExtraction))
         await #expect(throws:MemoryMaintenanceError.missingSession) { try await task.value }
         #expect(try s.memoryFacts().isEmpty)
+    }
+
+    @Test func v12PromptsAndPerKeyChecklistMatchContract() {
+        let turns = [fixtureTurn(1)]
+        let cityFact = MemoryFactSnapshot(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            category: "profile",
+            key: "profile.city",
+            content: "用户住在\n上海",
+            sourceSessionID: UUID(),
+            createdAt: fixtureDate,
+            lastConfirmedAt: fixtureDate,
+            isObsolete: false
+        )
+        let studyFact = MemoryFactSnapshot(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!,
+            category: "event",
+            key: "study.exam",
+            content: "11月考日语",
+            sourceSessionID: UUID(),
+            createdAt: fixtureDate,
+            lastConfirmedAt: fixtureDate,
+            isObsolete: false
+        )
+        let obsoleteFact = MemoryFactSnapshot(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000003")!,
+            category: "other",
+            key: "old.secret",
+            content: "不应出现",
+            sourceSessionID: UUID(),
+            createdAt: fixtureDate,
+            lastConfirmedAt: fixtureDate,
+            isObsolete: true
+        )
+
+        let nonRolling = MemoryMaintenance.request(turns: turns, facts: [studyFact, obsoleteFact, cityFact], rolling: false)
+        #expect(nonRolling.system == MemoryMaintenance.extractionSystemPrompt)
+        #expect(nonRolling.system.contains("对象/人物核心原子事实优先"))
+        #expect(nonRolling.user.contains("【已知事实 key 检查】"))
+        #expect(nonRolling.user.contains("- profile.city（当前已知：用户住在 上海）："))
+        #expect(nonRolling.user.contains("搬到、住进或定居某个城市/地点"))
+        #expect(nonRolling.user.contains("- study.exam（当前已知：11月考日语）："))
+        #expect(nonRolling.user.contains("考试、课程或学习计划改到、推迟到、提前到某个时间"))
+        #expect(!nonRolling.user.contains("old.secret"))
+        #expect(!nonRolling.user.contains("不应出现"))
+
+        let rolling = MemoryMaintenance.request(turns: turns, facts: [cityFact, studyFact], rolling: true)
+        #expect(rolling.system == MemoryMaintenance.rollingSystemPrompt)
+        #expect(rolling.system.contains("本轮只需要 summary"))
+        #expect(rolling.system.contains("facts 必须是空数组"))
+        #expect(!rolling.user.contains("【已知事实 key 检查】"))
+
+        let noActiveFacts = MemoryMaintenance.request(turns: turns, facts: [obsoleteFact], rolling: false)
+        #expect(!noActiveFacts.user.contains("【已知事实 key 检查】"))
+    }
+
+    @Test func extractionSanitizesSummaryCategoryControlKeysNewlineContentAndObsolete() async throws {
+        let (s, id) = try store()
+        let existingObsoleteTarget = StoredFact(
+            id: UUID(),
+            category: "preference",
+            key: "food.spicy",
+            content: "喜欢吃辣",
+            sourceSessionID: UUID(),
+            createdAt: fixtureDate,
+            lastConfirmedAt: fixtureDate,
+            isObsolete: false
+        )
+        try s.insert(existingObsoleteTarget)
+
+        let rawExtraction = MemoryExtraction(
+            summary: "  用户今天调整了饮食偏好  \n",
+            facts: [
+                ExtractedFact(category: " Preference ", key: " FOOD.COFFEE ", content: "喜欢\n拿铁\r\n少糖"),
+                ExtractedFact(category: "profile", key: "bad\nkey", content: "应丢弃"),
+                ExtractedFact(category: "profile", key: "bad\u{0007}key", content: "应丢弃"),
+                ExtractedFact(category: "event", key: "empty.content", content: " \n "),
+            ],
+            obsolete: [" FOOD.SPICY ", "food.spicy", " ", "bad\nobsolete"]
+        )
+        let provider = ScriptedTextLLMProvider([.data(try JSONEncoder().encode(rawExtraction))])
+        let service = MemoryMaintenance(store: s, provider: provider)
+        let result = try await service.maintain(sessionID: id, kind: "final", recorder: nil)
+        #expect(result.committed)
+
+        let summaries = try s.memorySummaries()
+        #expect(summaries.count == 1)
+        #expect(summaries[0].text == "用户今天调整了饮食偏好")
+
+        let facts = try s.memoryFacts()
+        let coffee = try #require(facts.first { $0.key == "food.coffee" })
+        #expect(coffee.category == "preference")
+        #expect(coffee.content == "喜欢 拿铁 少糖")
+        #expect(facts.first { $0.key.contains("bad") } == nil)
+        #expect(facts.first { $0.key == "food.spicy" }?.isObsolete == true)
+    }
+
+    @Test func recoverPendingStopsEarlyOnProviderFailureAndContinuesOnSingleSessionInvalidExtraction() async throws {
+        // Case 1: 3 pending sessions, 1st fails with .unavailable -> stops early after 1 call.
+        do {
+            let s = try MemoryStore(inMemory: true)
+            for idx in 1...3 {
+                let id = UUID()
+                try s.start(id, at: fixtureDate.addingTimeInterval(Double(idx)), vendor: "fixture", mode: "online")
+                try s.append(fixtureTurn(idx), to: id)
+                try s.end(id, at: fixtureDate.addingTimeInterval(Double(idx) + 0.5))
+            }
+            let provider = ScriptedTextLLMProvider([.fail(.unavailable), .data(try JSONEncoder().encode(goodExtraction)), .data(try JSONEncoder().encode(goodExtraction))])
+            let summary = await MemoryMaintenance(store: s, provider: provider).recoverPending()
+            #expect(summary.attempted == 1)
+            #expect(summary.committed == 0)
+            #expect(summary.failed == 1)
+            #expect(summary.stoppedEarlyDueToProviderFailure == true)
+            #expect(await provider.calls.count == 1)
+            #expect(try s.pendingMemorySessionIDs().count == 3)
+        }
+
+        // Case 2: 3 pending sessions, 1st fails with .timedOut -> stops early after 1 call.
+        do {
+            let s = try MemoryStore(inMemory: true)
+            for idx in 1...3 {
+                let id = UUID()
+                try s.start(id, at: fixtureDate.addingTimeInterval(Double(idx)), vendor: "fixture", mode: "online")
+                try s.append(fixtureTurn(idx), to: id)
+                try s.end(id, at: fixtureDate.addingTimeInterval(Double(idx) + 0.5))
+            }
+            let provider = ScriptedTextLLMProvider([.fail(.timedOut), .data(try JSONEncoder().encode(goodExtraction))])
+            let summary = await MemoryMaintenance(store: s, provider: provider).recoverPending()
+            #expect(summary.attempted == 1)
+            #expect(summary.failed == 1)
+            #expect(summary.stoppedEarlyDueToProviderFailure == true)
+            #expect(await provider.calls.count == 1)
+        }
+
+        // Case 3: 3 pending sessions, 1st fails twice with invalid JSON -> continues and commits remaining 2 (total 2+1+1 = 4 calls).
+        do {
+            let s = try MemoryStore(inMemory: true)
+            for idx in 1...3 {
+                let id = UUID()
+                try s.start(id, at: fixtureDate.addingTimeInterval(Double(idx)), vendor: "fixture", mode: "online")
+                try s.append(fixtureTurn(idx), to: id)
+                try s.end(id, at: fixtureDate.addingTimeInterval(Double(idx) + 0.5))
+            }
+            let validData = try JSONEncoder().encode(goodExtraction)
+            let provider = ScriptedTextLLMProvider([
+                .data(Data("not-json".utf8)),
+                .data(Data("still-not-json".utf8)),
+                .data(validData),
+                .data(validData),
+            ])
+            let summary = await MemoryMaintenance(store: s, provider: provider).recoverPending()
+            #expect(summary.attempted == 3)
+            #expect(summary.committed == 2)
+            #expect(summary.failed == 1)
+            #expect(summary.stoppedEarlyDueToProviderFailure == false)
+            #expect(await provider.calls.count == 4)
+            #expect(try s.pendingMemorySessionIDs().count == 1)
+        }
     }
 }

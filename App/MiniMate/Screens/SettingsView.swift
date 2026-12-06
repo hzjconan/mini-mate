@@ -43,7 +43,13 @@ struct SettingsView: View {
             ProviderProfileEditorSheet(
                 role: context.role,
                 existing: context.existing,
-                onSaved: refresh
+                onSaved: {
+                    refresh()
+                    if context.role == .realtimeBrain {
+                        composition.reloadMemoryProvider()
+                        composition.recoverMemory()
+                    }
+                }
             )
             .environment(composition)
         }
@@ -112,16 +118,29 @@ struct SettingsView: View {
         do {
             try composition.profileStore.setActive(id: profile.id, for: profile.role)
             refresh()
+            if profile.role == .realtimeBrain {
+                composition.reloadMemoryProvider()
+                composition.recoverMemory()
+            }
         } catch {
             errorMessage = SecretRedactor.sanitizedErrorMessage(error)
         }
     }
 
     private func deleteProfiles(at offsets: IndexSet, in profiles: [ProviderProfile]) {
-        defer { refresh() }
+        var affectedRealtimeBrain = false
+        defer {
+            refresh()
+            if affectedRealtimeBrain {
+                composition.reloadMemoryProvider()
+            }
+        }
         do {
             for index in offsets {
                 let profile = profiles[index]
+                if profile.role == .realtimeBrain {
+                    affectedRealtimeBrain = true
+                }
                 // Delete Keychain credentials first so no orphaned secrets remain.
                 try composition.credentialStore.delete(for: profile.id)
                 try composition.profileStore.delete(id: profile.id)
@@ -185,6 +204,11 @@ private struct ProfileRow: View {
                         Text("\(driverName) · \(credentialStatus?.description ?? "未配置")")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if profile.role == .realtimeBrain, let memoryModel = profile.memoryModelName {
+                            Text("记忆模型：\(memoryModel)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                 }

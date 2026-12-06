@@ -38,18 +38,27 @@ public struct DriverBuildContext: Sendable {
     public let clock: any MMCore.Clock
     public let webSocketTransport: any WebSocketTransport
     public let httpTransport: any HTTPStreamingTransport
+    public let httpDataTransport: any HTTPDataTransport
     public let emotionMappingOverride: TTSEmotionMapping?
+    public let textLLMTelemetryHandler: (@Sendable (TextLLMCallTelemetry) -> Void)?
+    public let textLLMLocalTokenEstimator: (@Sendable (String) -> Int)?
 
     public init(
         clock: any MMCore.Clock = SystemClock(),
         webSocketTransport: any WebSocketTransport = URLSessionWebSocketTransport(),
         httpTransport: any HTTPStreamingTransport = URLSessionHTTPStreamingTransport(),
-        emotionMappingOverride: TTSEmotionMapping? = nil
+        httpDataTransport: any HTTPDataTransport = URLSessionHTTPDataTransport(),
+        emotionMappingOverride: TTSEmotionMapping? = nil,
+        textLLMTelemetryHandler: (@Sendable (TextLLMCallTelemetry) -> Void)? = nil,
+        textLLMLocalTokenEstimator: (@Sendable (String) -> Int)? = nil
     ) {
         self.clock = clock
         self.webSocketTransport = webSocketTransport
         self.httpTransport = httpTransport
+        self.httpDataTransport = httpDataTransport
         self.emotionMappingOverride = emotionMappingOverride
+        self.textLLMTelemetryHandler = textLLMTelemetryHandler
+        self.textLLMLocalTokenEstimator = textLLMLocalTokenEstimator
     }
 }
 
@@ -61,6 +70,16 @@ public protocol RealtimeSessionDriver: Sendable {
         credentials: ProviderCredentials?,
         context: DriverBuildContext
     ) throws -> any RealtimeTextSession
+}
+
+/// Optional capability for a `.realtimeBrain` driver that also provides a same-vendor
+/// non-realtime `TextLLMProvider` (e.g. for memory summarization & fact extraction).
+public protocol RealtimeTextLLMCapableDriver: RealtimeSessionDriver {
+    func makeTextLLMProvider(
+        profile: ProviderProfile,
+        credentials: ProviderCredentials?,
+        context: DriverBuildContext
+    ) throws -> (any TextLLMProvider)?
 }
 
 /// Factory protocol for registering an emotional TTS driver.

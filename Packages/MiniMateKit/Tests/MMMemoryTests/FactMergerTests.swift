@@ -24,4 +24,37 @@ struct FactMergerTests {
         #expect(result.facts.first{$0.id == id}?.content == "猫叫团子")
         #expect(result.facts.map(\.id) == result.facts.map(\.id).sorted{$0.uuidString < $1.uuidString})
     }
+
+    @Test func sanitizesCategoryControlKeysNewlinesAndDeduplicatesMultipleLegacyActiveFacts() {
+        let now = fixtureDate.addingTimeInterval(100)
+        let dupA = fixtureFact("pet.cat.name", content: "猫叫团子", id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
+        let dupB = fixtureFact("pet.cat.name", content: "旧重复条", id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!)
+        let newID = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
+
+        let plan = FactMerger().merge(
+            existing: [dupA, dupB],
+            extracted: [
+                ExtractedFact(category: " Relationship ", key: "pet.cat.name", content: "猫叫团子"),
+                ExtractedFact(category: " Preference ", key: " FOOD.DRINK ", content: "喜欢\n冰美式\r\n不加糖"),
+                ExtractedFact(category: "profile", key: "bad\nkey", content: "非法key"),
+                ExtractedFact(category: "profile", key: "bad\u{0000}key", content: "控制字符"),
+            ],
+            obsolete: ["", "   ", "bad\nobsolete"],
+            sourceSessionID: UUID(),
+            now: now,
+            makeID: { newID }
+        )
+
+        #expect(plan.facts.count == 3)
+        let keptA = plan.facts.first { $0.id == dupA.id }
+        let obsoletedB = plan.facts.first { $0.id == dupB.id }
+        let added = plan.facts.first { $0.id == newID }
+
+        #expect(keptA?.isObsolete == false)
+        #expect(keptA?.lastConfirmedAt == now)
+        #expect(obsoletedB?.isObsolete == true)
+        #expect(added?.category == "preference")
+        #expect(added?.key == "food.drink")
+        #expect(added?.content == "喜欢 冰美式 不加糖")
+    }
 }

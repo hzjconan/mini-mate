@@ -174,4 +174,54 @@ extension SessionContextBuilderTests {
         }
         print("Mood \(emotion.rawValue) complete first segment estimate: \(TokenEstimator().estimate(text + "\n\n" + tail)); minimum 100")
     }
+
+    @Test func bundledPersonaWithFullContextRespectsBudgetsAcrossMoodTiersDeterministically() throws {
+        let persona = try Persona.loadBundled().makeInstructions()
+        let currentSession = UUID()
+        let facts = (1...40).map { idx in
+            fixtureFact(
+                "fact.key.\(idx)",
+                content: "用户第\(idx)条比较详细的日常偏好和背景事实记录",
+                date: fixtureDate.addingTimeInterval(Double(idx)),
+                category: "profile"
+            )
+        }
+        let summaries = [
+            SummarySnapshot(id: UUID(), sessionID: currentSession, kind: "rolling", text: String(repeating: "本次对话讨论了工作与休息安排。", count: 8), firstTurn: 1, lastTurn: 20, createdAt: fixtureDate.addingTimeInterval(50)),
+            SummarySnapshot(id: UUID(), sessionID: UUID(), kind: "final", text: String(repeating: "上次聊天聊到养猫与周末计划。", count: 8), firstTurn: 1, lastTurn: 12, createdAt: fixtureDate.addingTimeInterval(40)),
+            SummarySnapshot(id: UUID(), sessionID: UUID(), kind: "final", text: String(repeating: "更早一次聊天谈到学习进度。", count: 8), firstTurn: 1, lastTurn: 10, createdAt: fixtureDate.addingTimeInterval(30)),
+        ]
+        let recentTurns = (1...6).map { idx in
+            fixtureTurn(idx, text: "最近第\(idx)轮对话内容，包含一些日常细节和心情分享。")
+        }
+        let moodTrend = MoodTrend(sessions: 3, distribution: [.tired: 2, .calm: 1], dominant: .tired)
+
+        for moodBudget in [100, 150, 500] {
+            let budget = ContextBudget(mood: moodBudget)
+            let builder = SessionContextBuilder(budget: budget)
+            let first = try builder.build(
+                personaInstructions: persona,
+                facts: facts,
+                summaries: summaries,
+                currentSessionID: currentSession,
+                moodTrend: moodTrend,
+                recentTurns: recentTurns
+            )
+            let second = try builder.build(
+                personaInstructions: persona,
+                facts: facts,
+                summaries: summaries,
+                currentSessionID: currentSession,
+                moodTrend: moodTrend,
+                recentTurns: recentTurns
+            )
+            #expect(first == second)
+            #expect(first.estimatedTokens[.persona] == TokenEstimator().estimate(persona))
+            #expect(try #require(first.estimatedTokens[.facts]) <= 500)
+            #expect(try #require(first.estimatedTokens[.summaries]) <= 500)
+            let moodTokens = try #require(first.estimatedTokens[.mood])
+            #expect(moodTokens > 0 && moodTokens <= moodBudget)
+            #expect(try #require(first.estimatedTokens[.recentTurns]) <= 300)
+        }
+    }
 }

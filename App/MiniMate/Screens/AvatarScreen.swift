@@ -846,17 +846,15 @@ final class AvatarScene {
     }
 
     #if DEBUG
-    var isMemoryMock: Bool { composition?.isMemoryMock ?? false }
-    var memoryMaintenanceStatus: String { composition?.memoryMaintenanceStatus ?? "未启用" }
+    var memoryProviderSummary: String { composition?.memoryProviderSummary ?? "未配置" }
+    var memoryMaintenanceStatus: String { composition?.memoryMaintenanceStatus ?? "未配置记忆模型（仅记录对话）" }
     var memoryPersonaDiagnostic: String { composition?.memoryPersonaDiagnostic ?? "" }
+    var memoryContextDiagnostic: String { composition?.memoryContextDiagnostic ?? "" }
+    var memoryLastCallDiagnostic: String { composition?.memoryLastCallDiagnostic ?? "" }
     var memoryMoodBudget: Int { composition?.memoryMoodBudget ?? 150 }
     func setMemoryMoodBudget(_ value: Double) { composition?.setMemoryMoodBudget(value) }
     func memoryDebugSnapshot() throws -> (facts: [MemoryFactSnapshot], summaries: [SummarySnapshot]) {
         try composition?.memoryDebugSnapshot() ?? ([], [])
-    }
-    func importMemoryDemo() async {
-        await stopConversation()
-        await composition?.importMemoryDemo()
     }
     var savedMemoryRevision: UInt64 { composition?.memoryRevision ?? 0 }
     var hasMemoryWriteFailure: Bool { composition?.hasMemoryWriteFailure ?? false }

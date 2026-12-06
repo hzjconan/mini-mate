@@ -58,13 +58,13 @@ description: "M3 记忆、离线与预置短句的任务列表"
 - [x] T014 [P] [US1] `Kit/Sources/MMMemory/SessionContextBuilder.swift`
 - [x] T015 [P] [US1] `Kit/Sources/MMMemory/FactMerger.swift`
 - [x] T016 [P] [US1] `Kit/Sources/MMMemory/MoodTrend.swift`
-- [x] T017 [US1] TextLLMProvider 协议与成功 Mock 已完成；真实厂商实现转第二份执行单验证后实施（此项拆分，US1真实门禁未完成）
-- [x] T018 [US1] `Kit/Sources/MMMemory/MemoryMaintenance.swift`：contracts/memory-extraction.md 的请求组装、解析、重试、触发时机
+- [x] T017 [US1] `TextLLMProvider` 协议与真实百炼生产适配器（`BailianTextLLMProvider` + `HTTPDataTransport` + `RealtimeTextLLMCapableDriver` + `ProviderProfile.memoryModelName` 同域推导）已完成，旧 Mock 记忆实现已删除
+- [x] T018 [US1] `Kit/Sources/MMMemory/MemoryMaintenance.swift`：contracts/memory-extraction.md 的 `compact-contract-v12` 单源请求组装、边界加固解析、重试、触发时机与 `recoverPending` 早停
 - [x] T019 [US1] 对话引擎接入：建立会话时调用 `SessionContextBuilder`；会话内 ≥ 20 轮与断线重连时做 rolling 摘要并重建（contracts/session-context.md "会话重建"）
 - [x] T020 [US1] 条件不触发：003 V7 已验证实时接口提供用户转写（9/9），现有引擎已写入 `Turn.userText`，不需端侧转写
-- [ ] T021 [US1] 第一阶段 Mock 工程链路已完成代码与模拟器验证；真实SC-001/SC-002及真机验收转第二份厂商验证任务
+- [x] T021 [US1] 真实生产记忆链路与真机验收矩阵 #1–#6 全部通过（SC-001 跨会话记住/更新/过时、SC-002 在线整理 ~1.73 s ≤ 60 s 与前后台/断网恢复、SC-003 分段预算零超窗与 `L=1184 / T=1010 (L-T=+174) / C=106 / reasoning=no` 校准、Release 构建回归）；详见 [执行单](../../docs/handoffs/004-m3-us1-memory-production-handoff.md) 与 `research.md`
 
-**Checkpoint**：工程链路与SC-003确定性预算测试完成；真实SC-001/SC-002待第二阶段厂商接入与真机验收
+**Checkpoint**：US1 生产适配与真机 SC-001 / SC-002 / SC-003 验收全部通过
 
 ---
 

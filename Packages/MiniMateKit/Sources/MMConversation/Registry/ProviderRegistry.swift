@@ -1,4 +1,5 @@
 import Foundation
+import MMCore
 import MMSecurity
 import os
 
@@ -99,6 +100,38 @@ public final class ProviderRegistry: Sendable {
             }
         }
         return try driver.makeSession(profile: profile, credentials: credentials, context: context)
+    }
+
+    public func makeTextLLMProvider(
+        profile: ProviderProfile,
+        credentials: ProviderCredentials?,
+        context: DriverBuildContext = DriverBuildContext()
+    ) throws -> (any TextLLMProvider)? {
+        guard profile.role == .realtimeBrain else {
+            throw ProviderRegistryError.roleMismatch(expected: .realtimeBrain, actual: profile.role)
+        }
+        let driver = try state.withLock { s -> any RealtimeSessionDriver in
+            guard let found = s.realtimeDrivers[profile.driverID] else {
+                throw ProviderRegistryError.driverNotFound(profile.driverID)
+            }
+            return found
+        }
+        guard let capableDriver = driver as? any RealtimeTextLLMCapableDriver else {
+            return nil
+        }
+        guard let rawMemoryModel = profile.memoryModelName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawMemoryModel.isEmpty
+        else {
+            return nil
+        }
+        if driver.descriptor.requiresPrimarySecret {
+            guard let secret = credentials?.primarySecret.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !secret.isEmpty
+            else {
+                throw ProviderRegistryError.missingPrimarySecret(driverID: profile.driverID)
+            }
+        }
+        return try capableDriver.makeTextLLMProvider(profile: profile, credentials: credentials, context: context)
     }
 
     public func makeTTSProvider(

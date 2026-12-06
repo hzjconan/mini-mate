@@ -658,6 +658,16 @@ enum MemoryTextProbePlan {
 // MARK: - Prompt and request construction
 
 enum MemoryTextPromptVariantRules {
+    static let legacyPreV12System = """
+    你是对话记忆整理助手。根据给出的对话记录与已知事实，输出 JSON，不要输出任何其他内容。
+    规则：
+    1. summary：用第三人称概括这段对话，不超过 200 字，保留情绪与重要事件。
+    2. facts：只抽取关于用户本人的、之后可能有用的事实；每条一句话；为每条给出 category 与 key。
+       category 只能是 profile / preference / relationship / event / other。
+       key 用小写英文点分路径表示主题，如 pet.cat.name、study.exam。
+    3. obsolete：列出已知事实中，被这段对话明确否定或已经过时的 key。
+    4. 不要抽取关于助手自己的内容；不要猜测。
+    """
     static let rule3Source = "3. obsolete：列出已知事实中，被这段对话明确否定或已经过时的 key。"
     static let rule3Replacement = "3. facts 与 obsolete 的分工：如果对话为已知事实提供了新的或更正后的值，在 facts 中沿用该已知事实的 key 输出更新后的事实，并且不要把该 key 放入 obsolete；只有当已知事实被明确否定或已经过时且没有替代值时，才把它的 key 放入 obsolete。"
     static let rule4Source = "4. 不要抽取关于助手自己的内容；不要猜测。"
@@ -766,18 +776,7 @@ enum MemoryTextPromptVariantRules {
 
 合成格式示例（仅说明 key 拆分，不要照抄内容）：如果用户说“我家兔子雪球今年两岁”，即使没有“叫”字，“雪球”也是名称；名称和年龄必须拆成 pet.rabbit.name 与 pet.rabbit.age 两条 facts，不要合并，也不要额外输出“用户有一只兔子”。
 """
-    static let compactContractV12System = """
-你是对话记忆整理助手。根据给出的对话记录与已知事实，只输出 JSON，不要输出任何其他内容。
-规则：
-1. summary：用第三人称概括这段对话，不超过 200 字，保留情绪与重要事件。
-2. facts：只抽取用户本人明确表达、之后可能有用的事实；一条 facts 只描述一个属性、偏好、关系或事件；同一对象或同一句话中的名称、年龄、时间、偏好、事件等不同属性必须拆成不同 facts；同一语义事实只能输出一次，不要输出复述、推论、背景补充或“拥有/存在某对象”这类笼统额外 facts；对象/人物核心原子事实优先：用户明确给出对象名称时必须先输出该对象的 name fact，明确给出亲属或朋友事件时必须先输出该事件 fact；不得用上位归属、拥有或关系事实替代这些核心 facts。亲属婚礼或家庭事件 key 使用 relationship.<亲属类型>.wedding，例如 relationship.cousin.wedding。每条一句话；为每条给出 category 与 key。category 只能是 profile / preference / relationship / event / other；key 用小写英文点分路径表示主题。对象属性 fact 的 key 使用“领域.对象类别.属性”至少三段，对象类别用 cat、dog、rabbit、friend 这类类别英文，不要用对象名字或昵称代替类别；属性用 name、age、bath、wedding 这类属性英文。宠物名称/年龄优先使用 pet.<动物类别>.name / pet.<动物类别>.age；朋友婚礼优先使用 relationship.friend.wedding。事项或偏好 key 必须具体到事项或被偏好对象，如 study.exam、food.cilantro；不要使用 pet.cat、profile.info、pet.<名字> 这类过宽总称或以名字代替类别的 key。
-3. 已知事实处理必须按顺序判断：先判断对话是否给出同一属性的具体正向新值（例如新日期、新城市、新名称、新数量或新年龄）；只要有，就必须在 facts 中逐字沿用该已知事实的原 key 输出完整新事实，且 obsolete 不得包含该 key。不得跳过这一步直接判废弃。“改到”“改成”“搬到”“换成”“现在是”“推迟到”“提前到”等具体变化都是有替代值的更新，不是无替代废弃。已经完成或当前成立的改变是事实；即使后续期限、计划或解释含有“应该/可能/也许”，也只省略不确定部分，不得因此丢弃当前事实。facts 和 obsolete 不得包含同一个 key。该已知事实的更新已经覆盖对应陈述时，不要再输出同语义的额外 facts。
-4. 只有完成规则 3 且确认没有任何同一属性的具体正向新值后，才判断 obsolete：当已知事实被用户明确否定、停止或改掉时，列出该事实的原 key。“不吃”“不再”“不喜欢”“停了”“已经改掉”本身只是停止或否定，不是正向替代值；如果它指向已知事实，必须按本规则 obsolete，不要在 facts 中重复抽取这条否定。
-5. 过滤：不要抽取助手关于自身的内容；不要猜测；不要把用户尚未决定、假设性或未来可能发生的事情抽取为事实；用户用“我的/我家 + 对象 + 名称”明确称呼对象时，该名称是用户事实；用户明确表达的否定偏好仍是用户事实，且 key 必须具体到被否定的对象；但如果它是在否定、停止或改掉某个已知事实，则按规则 4 处理，不重复抽取为新事实。
-6. 输出前检查：确认对每个已知事实都先检查了具体正向更新，再检查无替代废弃；确认 facts 与 obsolete 没有重复 key；确认对象属性 key 至少包含领域、对象类别和属性三段，且没有使用宠物或人物名字代替对象类别；确认同一对象的不同属性已拆分；确认没有同语义重复、笼统拥有/存在、推论或未决定事项 facts；确认没有输出已替换旧值。
-
-合成格式示例（仅说明 key 拆分，不要照抄内容）：如果用户说“我家兔子雪球今年两岁”，即使没有“叫”字，“雪球”也是名称；名称和年龄必须拆成 pet.rabbit.name 与 pet.rabbit.age 两条 facts，不要合并，也不要额外输出“用户有一只兔子”。
-"""
+    static var compactContractV12System: String { MemoryMaintenance.extractionSystemPrompt }
     static let compactContractV11System = """
 你是对话记忆整理助手。根据给出的对话记录与已知事实，只输出 JSON，不要输出任何其他内容。
 规则：
@@ -790,11 +789,7 @@ enum MemoryTextPromptVariantRules {
 
 合成格式示例（仅说明 key 拆分，不要照抄内容）：如果用户说“我家兔子雪球今年两岁”，即使没有“叫”字，“雪球”也是名称；名称和年龄必须拆成 pet.rabbit.name 与 pet.rabbit.age 两条 facts，不要合并，也不要额外输出“用户有一只兔子”。
 """
-    static let compactContractV2RollingSystem = """
-你是对话记忆整理助手。根据给出的对话记录与已知事实，只输出 JSON，不要输出任何其他内容。
-本轮只需要 summary：用第三人称概括这段对话，不超过 200 字，保留情绪与重要事件。
-facts 必须是空数组；obsolete 必须是空数组；不要抽取、更新或废弃任何事实。
-"""
+    static var compactContractV2RollingSystem: String { MemoryMaintenance.rollingSystemPrompt }
     static let rollingSuffix = "仅生成summary，facts与obsolete为空"
 
     static func apply(variant: MemoryTextPromptVariant, system: String, rolling: Bool) -> String {
@@ -903,11 +898,19 @@ private enum MemoryTextPromptBuilder {
         rolling: Bool,
         variant: MemoryTextPromptVariant
     ) -> (system: String, user: String) {
-        let production = MemoryMaintenance.request(turns: turns, facts: facts, rolling: rolling)
-        return (
-            MemoryTextPromptVariantRules.apply(variant: variant, system: production.system, rolling: rolling),
-            MemoryTextPromptVariantRules.applyUser(variant: variant, user: production.user, facts: facts, rolling: rolling)
-        )
+        switch variant {
+        case .production, .compactContractV12:
+            return MemoryMaintenance.request(turns: turns, facts: facts, rolling: rolling)
+        default:
+            let baseUser = MemoryMaintenance.baseUserPrompt(turns: turns, facts: facts)
+            let legacyBase = rolling
+                ? MemoryTextPromptVariantRules.legacyPreV12System + "\n" + MemoryTextPromptVariantRules.rollingSuffix
+                : MemoryTextPromptVariantRules.legacyPreV12System
+            return (
+                MemoryTextPromptVariantRules.apply(variant: variant, system: legacyBase, rolling: rolling),
+                MemoryTextPromptVariantRules.applyUser(variant: variant, user: baseUser, facts: facts, rolling: rolling)
+            )
+        }
     }
 }
 
@@ -922,35 +925,7 @@ struct MemoryTextPreparedRequest {
 
 enum MemoryTextProbeRequestFactory {
     static func responseFormat() -> [String: Any] {
-        return [
-            "type": "json_schema",
-            "json_schema": [
-                "name": "memory_extraction",
-                "strict": true,
-                "schema": [
-                    "type": "object",
-                    "properties": [
-                        "summary": ["type": "string", "minLength": 1, "maxLength": 200],
-                        "facts": [
-                            "type": "array",
-                            "items": [
-                                "type": "object",
-                                "properties": [
-                                    "category": ["type": "string", "enum": ["profile", "preference", "relationship", "event", "other"]],
-                                    "key": ["type": "string", "minLength": 1],
-                                    "content": ["type": "string", "minLength": 1],
-                                ],
-                                "required": ["category", "key", "content"],
-                                "additionalProperties": false,
-                            ],
-                        ],
-                        "obsolete": ["type": "array", "items": ["type": "string"]],
-                    ],
-                    "required": ["summary", "facts", "obsolete"],
-                    "additionalProperties": false,
-                ],
-            ],
-        ]
+        BailianTextLLMProtocol.memoryExtractionResponseFormat()
     }
 
     static func prepare(

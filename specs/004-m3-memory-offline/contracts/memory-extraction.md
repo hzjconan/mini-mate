@@ -11,22 +11,20 @@ public protocol TextLLMProvider: Sendable {
 }
 ```
 
-第一阶段仅成功Mock，真实厂商适配及凭证/窗口/计数验证由第二份执行单处理。生产MMMemory仅依赖MMCore。
+生产实现为 `BailianTextLLMProvider`（位于 `MMConversation/Text`，由 `BailianRealtimeDriver` 通过 `RealtimeTextLLMCapableDriver` 复用 `.realtimeBrain` 的 `customEndpoint` 同域推导 `https://<host>/compatible-mode/v1/chat/completions` 与 Keychain 主密钥，使用 `ProviderProfile.memoryModelName` 指定模型并顶层传 `enable_thinking: false` 与严格 `response_format` JSON Schema）。生产 `MMMemory` 仅依赖 `MMCore`。
 
 ## 请求
 
-**system**
+**system（非 rolling，单源：`MemoryMaintenance.extractionSystemPrompt`，即 `compact-contract-v12`）**
 
-```
-你是对话记忆整理助手。根据给出的对话记录与已知事实，输出 JSON，不要输出任何其他内容。
-规则：
-1. summary：用第三人称概括这段对话，不超过 200 字，保留情绪与重要事件。
-2. facts：只抽取关于用户本人的、之后可能有用的事实；每条一句话；为每条给出 category 与 key。
-   category 只能是 profile / preference / relationship / event / other。
-   key 用小写英文点分路径表示主题，如 pet.cat.name、study.exam。
-3. obsolete：列出已知事实中，被这段对话明确否定或已经过时的 key。
-4. 不要抽取关于助手自己的内容；不要猜测。
-```
+- 严格 JSON 输出，概括不超过 200 字；
+- `facts` 原子拆分、三段点分路径 key（如 `pet.cat.name`、`relationship.cousin.wedding`）、按顺序先判具体正向更新（逐字沿用原 key，不得入 `obsolete`）再判无替代废弃（入 `obsolete` 且不在 `facts` 重复抽取否定）；
+- 过滤助手自身内容、猜测与未决定事项；附合成格式示例；
+- `user` prompt 末尾附加逐条已知事实 per-key checklist。
+
+**system（rolling，单源：`MemoryMaintenance.rollingSystemPrompt`）**
+
+- 仅生成第三人称 `summary`（≤ 200 字），`facts` 与 `obsolete` 必须为空数组；`MemoryMaintenance` 消费侧同时做纵深强清。
 
 **user**
 
@@ -71,6 +69,6 @@ summary非空且≤200 Character；三字段缺失/类型错误/超长均视结�
 单flight FIFO；同会话同kind共享，final替代尚未开始rolling。先flush，再读值快照；请求期间不持有事务。final要求已结束且覆盖全部轮次，过时范围丢弃后重新排队最新快照。同kind+末轮范围幂等，rolling只更新摘要；final摘要/事实合并/isSummarized一次事务，失败全rollback。取消清空队列并唤醒等待者，pending留待下一次恢复。
 事实key/content trim，key小写；重复key最后条有效；obsolete优先；同内容保留ID/source/创建时间并确认；变更使旧条过时并插入；历史不复活。
 
-## Mock与隔离
+## 生产运行与降级边界
 
-Debug构建默认使用唯一持久Mock库 `Application Support/MemoryMock-v1/memory.store`，不读取启用参数，一条recorder链路，无双写/迁移。默认Mock仅对`【对话记录】`后的前180 Character加`[MOCK] `，返回空facts/obsolete；不伪造语义事实。演示脚本仅隔离库可用、严格逐字匹配固定请求；不证明真实质量。Release保留原库/原有录制，无Mock维护和演示脚本。Debug情绪预算滑块独立于provider类型，下一阶段替换Mock后保留。
+Debug 与 Release 统一使用生产 SwiftData 磁盘库 `MemoryStore()`，已移除第一阶段 Mock 记忆实现与 `MemoryMock-v1`。未配置 `memoryModelName`、驱动不支持或凭证缺失时，`AppComposition` 降级为 `memoryMaintenance = nil`（仅记录对话，不阻断语音交互）；设置页编辑/切换/删除 `.realtimeBrain` 后热重载维护器并自动补齐 pending 会话。`#if os(iOS)` 退后台使用 `beginBackgroundTask` 保活叠加 20 s 限时取消与世代守卫；`#if DEBUG` 在对话调试面板展示分段估算、只读事实/摘要与脱敏调用遥测（`L / T / L-T / C / ms / reasoning`）。

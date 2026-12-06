@@ -7,6 +7,9 @@ import MMMemory
 import MMPerception
 import MMSecurity
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// 语音对话组合根错误；所有对外信息均已脱敏且不含密钥。
 enum ConversationSetupError: Error, Equatable {
@@ -29,21 +32,28 @@ final class AppComposition {
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
     private var failedMemoryWriters: Set<UUID> = []
     private(set) var memoryRevision: UInt64 = 0
-    let isMemoryMock: Bool
-    private(set) var memoryMaintenanceStatus = "未启用"
+    private(set) var memoryProviderSummary = "未配置"
+    private(set) var memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
     private(set) var memoryPersonaDiagnostic = ""
     #if DEBUG
     private(set) var memoryMoodBudget: Int = 150
+    private(set) var memoryContextDiagnostic = ""
+    private(set) var memoryLastCallDiagnostic = ""
 
     /// In-memory only; the next context build observes this value without reconnecting.
     func setMemoryMoodBudget(_ value: Double) {
         memoryMoodBudget = ContextBudget.normalizedMoodBudget(value)
     }
     #endif
-    @ObservationIgnored private let memoryMaintenance: MemoryMaintenance?
+    @ObservationIgnored private var memoryMaintenance: MemoryMaintenance?
     @ObservationIgnored private var memoryTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var memoryBackgroundExpiry: Task<Void, Never>?
     @ObservationIgnored private var memoryRecoveryTask: Task<Void, Never>?
+    @ObservationIgnored private var memoryRecoveryToken: UUID?
+    @ObservationIgnored private var memoryBackgroundGeneration: UInt64 = 0
+    #if os(iOS)
+    @ObservationIgnored private var memoryBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    #endif
 
 
     @MainActor
@@ -65,33 +75,13 @@ final class AppComposition {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
-        #if DEBUG
-        self.isMemoryMock = true
-        self.memoryMaintenanceStatus = "Mock 待机"
-        #else
-        self.isMemoryMock = false
-        self.memoryMaintenanceStatus = "未启用"
-        #endif
         do {
-            let store: MemoryStore
-            #if DEBUG
-            let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                appropriateFor: nil, create: true).appending(path: "MemoryMock-v1", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            store = try MemoryStore(url: directory.appending(path: "memory.store"))
-            #else
-            store = try MemoryStore()
-            #endif
+            let store = try MemoryStore()
             try store.recoverOpenSessions()
             self.memoryStore = store
-            #if DEBUG
-            self.memoryMaintenance = MemoryMaintenance(store: store, provider: MockTextLLMProvider(), clock: clock)
-            #else
-            self.memoryMaintenance = nil
-            #endif
         } catch {
             self.memoryStore = nil
-            self.memoryMaintenance = nil
+            self.memoryMaintenanceStatus = "记忆存储不可用"
         }
         if let profileStore {
             self.profileStore = profileStore
@@ -105,7 +95,84 @@ final class AppComposition {
                 self.profileStoreLoadError = SecretRedactor.sanitizedErrorMessage(error)
             }
         }
+        reloadMemoryProvider()
         recoverMemory()
+    }
+
+    @MainActor
+    func reloadMemoryProvider() {
+        memoryRecoveryTask?.cancel()
+        memoryRecoveryTask = nil
+        memoryRecoveryToken = nil
+        memoryBackgroundGeneration &+= 1
+        memoryBackgroundExpiry?.cancel()
+        memoryBackgroundExpiry = nil
+        endBackgroundMemoryTaskIfNeeded()
+        memoryMaintenance?.cancel()
+        memoryMaintenance = nil
+
+        guard let memoryStore else {
+            memoryProviderSummary = "未配置"
+            memoryMaintenanceStatus = "记忆存储不可用"
+            memoryRevision &+= 1
+            return
+        }
+
+        guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
+            memoryProviderSummary = "未配置"
+            memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
+            memoryRevision &+= 1
+            return
+        }
+
+        guard let memoryModel = realtimeProfile.memoryModelName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !memoryModel.isEmpty
+        else {
+            memoryProviderSummary = "\(realtimeProfile.name)（未填记忆模型）"
+            memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
+            memoryRevision &+= 1
+            return
+        }
+
+        var secretsToRedact: [String] = []
+        do {
+            let credentials = try credentialStore.load(for: realtimeProfile.id)
+            secretsToRedact = [credentials?.primarySecret, credentials?.secondarySecret]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            #if DEBUG
+            let driverContext = DriverBuildContext(
+                clock: clock,
+                textLLMTelemetryHandler: { [weak self] telemetry in
+                    Task { @MainActor [weak self] in
+                        self?.recordTextLLMTelemetry(telemetry)
+                    }
+                },
+                textLLMLocalTokenEstimator: { text in
+                    TokenEstimator().estimate(text)
+                }
+            )
+            #else
+            let driverContext = DriverBuildContext(clock: clock)
+            #endif
+            guard let provider = try providerRegistry.makeTextLLMProvider(
+                profile: realtimeProfile,
+                credentials: credentials,
+                context: driverContext
+            ) else {
+                memoryProviderSummary = "\(realtimeProfile.name)（不支持记忆整理）"
+                memoryMaintenanceStatus = "未启用记忆整理（仅记录对话）"
+                memoryRevision &+= 1
+                return
+            }
+            memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
+            memoryProviderSummary = "\(realtimeProfile.name) / \(memoryModel)"
+            memoryMaintenanceStatus = "待机（\(memoryModel)）"
+        } catch {
+            memoryProviderSummary = "\(realtimeProfile.name)（配置无效）"
+            memoryMaintenanceStatus = "记忆模型配置无效：\(SecretRedactor.sanitizedErrorMessage(error, secrets: secretsToRedact))"
+        }
+        memoryRevision &+= 1
     }
 
     func makePerceptionSource() -> (any PerceptionSource)? {
@@ -196,20 +263,31 @@ final class AppComposition {
                 if case .sessionEnded(let id, _) = event { self?.scheduleFinalMemory(id) }
             })
         }
-        try await recorder?.flush()
-        let extra = try buildMemoryContext(persona: persona, currentSessionID: nil)
+        var extra: String? = nil
+        do {
+            try await recorder?.flush()
+            extra = try buildMemoryContext(persona: persona, currentSessionID: nil)
+        } catch {
+            memoryPersonaDiagnostic = "记忆上下文降级（不影响对话）"
+        }
         let refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)?
-        if let memoryMaintenance, let memoryStore, isMemoryMock {
+        if let memoryStore {
             refresh = { [weak self] request in
                 try await recorder?.flush()
                 try Task.checkCancellation()
+                let maintenance = await MainActor.run { self?.memoryMaintenance }
                 if request.completedTurns > 0 {
-                    do {
-                        _ = try await memoryMaintenance.maintain(sessionID: request.sessionID, kind: "rolling", recorder: recorder)
-                    } catch is CancellationError { throw CancellationError() }
-                    catch {
-                        // Reconnect may use the latest committed summary plus recent turns.
-                        if request.reason == .rolling { throw error }
+                    if let maintenance {
+                        do {
+                            _ = try await maintenance.maintain(sessionID: request.sessionID, kind: "rolling", recorder: recorder)
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            // Reconnect may use the latest committed summary plus recent turns.
+                            if request.reason == .rolling { throw error }
+                        }
+                    } else if request.reason == .rolling {
+                        throw TextLLMError.unavailable
                     }
                 }
                 try Task.checkCancellation()
@@ -244,7 +322,7 @@ final class AppComposition {
 
     @MainActor
     private func buildMemoryContext(persona: Persona, currentSessionID: UUID?) throws -> String? {
-        guard isMemoryMock, let memoryStore else { return nil }
+        guard let memoryStore else { return nil }
         let instructions = persona.makeInstructions()
         #if DEBUG
         let budget = ContextBudget(mood: memoryMoodBudget)
@@ -257,97 +335,176 @@ final class AppComposition {
             recentTurns: currentSessionID.flatMap { try memoryStore.memorySession(id: $0)?.turns } ?? [])
         let count = result.estimatedTokens[.persona] ?? 0
         memoryPersonaDiagnostic = "人格本地估算 \(count) / 参考800" + (count > 800 ? "（超参考，仅提示）" : "")
+        #if DEBUG
+        let factsTokens = result.estimatedTokens[.facts] ?? 0
+        let summariesTokens = result.estimatedTokens[.summaries] ?? 0
+        let moodTokens = result.estimatedTokens[.mood] ?? 0
+        let recentTokens = result.estimatedTokens[.recentTurns] ?? 0
+        memoryContextDiagnostic = "事实 \(factsTokens)/\(budget.facts) · 摘要 \(summariesTokens)/\(budget.summaries) · 情绪 \(moodTokens)/\(budget.mood) · 近轮 \(recentTokens)/\(budget.recentTurns) · 丢弃 \(result.droppedFactIDs.count)"
+        #endif
         return result.extraInstructions
     }
 
     @MainActor
     private func scheduleFinalMemory(_ sessionID: UUID) {
-        guard let memoryMaintenance else { return }
+        guard let maintenance = memoryMaintenance else { return }
         let taskID = UUID()
-        memoryMaintenanceStatus = "Mock 整理中"
+        let startedAt = clock.now
+        memoryMaintenanceStatus = "记忆整理中..."
         memoryTasks[taskID] = Task { @MainActor [weak self] in
-            defer { self?.memoryTasks.removeValue(forKey: taskID); self?.memoryRevision &+= 1 }
+            defer {
+                if let self {
+                    self.memoryTasks.removeValue(forKey: taskID)
+                    self.memoryRevision &+= 1
+                    if self.memoryTasks.isEmpty && self.memoryRecoveryTask == nil {
+                        self.memoryBackgroundExpiry?.cancel()
+                        self.memoryBackgroundExpiry = nil
+                        self.endBackgroundMemoryTaskIfNeeded()
+                    }
+                }
+            }
             do {
-                _ = try await memoryMaintenance.maintain(sessionID: sessionID, kind: "final", recorder: nil)
-                self?.memoryMaintenanceStatus = "Mock 已整理"
+                _ = try await maintenance.maintain(sessionID: sessionID, kind: "final", recorder: nil)
+                if let self, self.memoryMaintenance === maintenance {
+                    let elapsed = max(0, self.clock.now.timeIntervalSince(startedAt))
+                    self.memoryMaintenanceStatus = String(format: "已整理（%.1f s）", elapsed)
+                }
+            } catch is CancellationError {
+                if let self, self.memoryMaintenance === maintenance {
+                    self.memoryMaintenanceStatus = "待前台恢复"
+                }
             } catch {
-                self?.memoryMaintenanceStatus = "待下次前台重试"
+                if let self, self.memoryMaintenance === maintenance {
+                    self.memoryMaintenanceStatus = "待下次前台重试"
+                }
             }
         }
     }
 
     @MainActor
     func recoverMemory() {
+        memoryBackgroundGeneration &+= 1
         memoryBackgroundExpiry?.cancel()
         memoryBackgroundExpiry = nil
-        guard let memoryMaintenance, memoryRecoveryTask == nil else { return }
+        endBackgroundMemoryTaskIfNeeded()
+        guard let maintenance = memoryMaintenance, memoryRecoveryTask == nil else { return }
+        let token = UUID()
+        memoryRecoveryToken = token
         memoryRecoveryTask = Task { @MainActor [weak self] in
-            defer { self?.memoryRecoveryTask = nil; self?.memoryRevision &+= 1 }
-            await memoryMaintenance.recoverPending()
+            defer {
+                if let self, self.memoryRecoveryToken == token {
+                    self.memoryRecoveryTask = nil
+                    self.memoryRecoveryToken = nil
+                    self.memoryRevision &+= 1
+                    if self.memoryTasks.isEmpty {
+                        self.memoryBackgroundExpiry?.cancel()
+                        self.memoryBackgroundExpiry = nil
+                        self.endBackgroundMemoryTaskIfNeeded()
+                    }
+                }
+            }
+            let summary = await maintenance.recoverPending()
+            guard let self,
+                  self.memoryRecoveryToken == token,
+                  self.memoryMaintenance === maintenance,
+                  !Task.isCancelled
+            else { return }
+            if summary.committed > 0 {
+                self.memoryMaintenanceStatus = "已补齐 \(summary.committed) 次会话记忆"
+            } else if summary.stoppedEarlyDueToProviderFailure {
+                self.memoryMaintenanceStatus = "待下次前台重试（服务不可用）"
+            } else if summary.failed > 0 {
+                self.memoryMaintenanceStatus = "部分待下次前台重试（\(summary.failed)）"
+            }
         }
     }
 
     @MainActor
     func limitBackgroundMemoryWork() {
-        guard let memoryMaintenance else { return }
-        memoryBackgroundExpiry?.cancel()
-        memoryBackgroundExpiry = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(20)) } catch { return }
-            memoryMaintenance.cancel()
-            self?.memoryMaintenanceStatus = "待前台恢复"
+        guard let maintenance = memoryMaintenance else { return }
+        guard !memoryTasks.isEmpty || memoryRecoveryTask != nil else { return }
+        endBackgroundMemoryTaskIfNeeded()
+        memoryBackgroundGeneration &+= 1
+        let expectedGeneration = memoryBackgroundGeneration
+        #if os(iOS)
+        memoryBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MiniMate.MemoryMaintenance") { [weak self, maintenance] in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.memoryBackgroundGeneration == expectedGeneration,
+                      !Task.isCancelled,
+                      self.memoryMaintenance === maintenance
+                else { return }
+                maintenance.cancel()
+                self.memoryMaintenanceStatus = "待前台恢复"
+                self.memoryBackgroundExpiry?.cancel()
+                self.memoryBackgroundExpiry = nil
+                self.endBackgroundMemoryTaskIfNeeded()
+            }
         }
+        #endif
+        memoryBackgroundExpiry?.cancel()
+        memoryBackgroundExpiry = Task { @MainActor [weak self, maintenance] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard let self,
+                  self.memoryBackgroundGeneration == expectedGeneration,
+                  !Task.isCancelled,
+                  self.memoryMaintenance === maintenance
+            else { return }
+            maintenance.cancel()
+            self.memoryMaintenanceStatus = "待前台恢复"
+            self.endBackgroundMemoryTaskIfNeeded()
+        }
+    }
+
+    @MainActor
+    private func endBackgroundMemoryTaskIfNeeded() {
+        memoryBackgroundGeneration &+= 1
+        #if os(iOS)
+        guard memoryBackgroundTaskID != .invalid else { return }
+        let taskID = memoryBackgroundTaskID
+        memoryBackgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
+        #endif
     }
 
     #if DEBUG
     @MainActor
-    func memoryDebugSnapshot() throws -> (facts: [MemoryFactSnapshot], summaries: [SummarySnapshot]) {
-        guard isMemoryMock, let memoryStore else { return ([], []) }
-        return (try memoryStore.memoryFacts(), try memoryStore.memorySummaries())
+    private func recordTextLLMTelemetry(_ telemetry: TextLLMCallTelemetry) {
+        let elapsedMs = telemetry.elapsedMs.isFinite ? Int(telemetry.elapsedMs.rounded()) : 0
+        var parts: [String] = []
+        if let status = telemetry.httpStatus {
+            parts.append("HTTP \(status)")
+        }
+        if let failure = telemetry.failureCategory {
+            parts.append("失败(\(failure.rawValue))")
+            parts.append("\(elapsedMs) ms")
+            if let local = telemetry.localEstimatedTokens {
+                parts.append("L=\(local)")
+            }
+        } else {
+            parts.append("\(elapsedMs) ms")
+            if let local = telemetry.localEstimatedTokens, let prompt = telemetry.promptTokens {
+                let delta = local - prompt
+                let sign = delta >= 0 ? "+" : ""
+                parts.append("L=\(local) T=\(prompt) (L-T=\(sign)\(delta))")
+            } else if let local = telemetry.localEstimatedTokens {
+                parts.append("L=\(local) T=-")
+            } else if let prompt = telemetry.promptTokens {
+                parts.append("T=\(prompt)")
+            }
+            if let completion = telemetry.completionTokens {
+                parts.append("C=\(completion)")
+            }
+            parts.append("reasoning=\(telemetry.hasReasoningContent ? "yes" : "no")")
+        }
+        memoryLastCallDiagnostic = parts.joined(separator: " · ")
+        memoryRevision &+= 1
     }
 
-    /// Fixed fictional fixture; every write passes through the isolated store's real recorder.
     @MainActor
-    func importMemoryDemo() async {
-        guard isMemoryMock, let memoryStore else { return }
-        memoryRecoveryTask?.cancel()
-        memoryMaintenance?.cancel()
-        memoryBackgroundExpiry?.cancel()
-        memoryMaintenanceStatus = "导入虚构演示中"
-        do {
-            let texts = ["我有一只猫叫团子，正在准备考试。", "我的猫改名叫丸子了。", "我已经完成考试了。"]
-            let summaries = ["[MOCK 演示] 用户养猫团子并准备考试。", "[MOCK 演示] 猫改名为丸子。", "[MOCK 演示] 用户已完成考试。"]
-            let recorder = TurnRecorder(store: memoryStore, vendor: "memory-demo")
-            for index in 0..<3 {
-                let id = UUID(uuidString: "00000000-0000-0000-0004-00000000000\(index + 1)")!
-                if try memoryStore.memorySession(id: id)?.isSummarized == true { continue }
-                let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index * 60))
-                let turn = RecordedTurn(id: UUID(uuidString: "00000000-0000-0000-0005-00000000000\(index + 1)")!,
-                    startedAt: date, endedAt: date.addingTimeInterval(1), userText: texts[index], userEmotion: "calm",
-                    assistantText: "记住啦。", assistantEmotions: ["happy"], wasInterrupted: false, answerLatencyMs: nil)
-                recorder.enqueue(.sessionStarted(id, date))
-                recorder.enqueue(.turnFinished(id, turn))
-                recorder.enqueue(.sessionEnded(id, date.addingTimeInterval(2)))
-                try await recorder.flush()
-                let known = try memoryStore.memoryFacts().filter { !$0.isObsolete }.sorted { $0.id.uuidString < $1.id.uuidString }
-                    .map { "- [\($0.key)] \($0.content)" }.joined(separator: "\n")
-                let expectedUser = "【已知事实】\n" + known + "\n\n【对话记录】\n#1 用户（语气：calm）：" + texts[index] + "\n#1 助手：记住啦。"
-                let facts: [ExtractedFact]
-                if index == 0 {
-                    facts = [ExtractedFact(category: "relationship", key: "pet.cat.name", content: "用户养了一只叫团子的猫"),
-                             ExtractedFact(category: "event", key: "study.exam", content: "用户正在准备考试")]
-                } else if index == 1 {
-                    facts = [ExtractedFact(category: "relationship", key: "pet.cat.name", content: "用户的猫现在叫丸子")]
-                } else { facts = [] }
-                let extraction = MemoryExtraction(summary: summaries[index], facts: facts, obsolete: index == 2 ? ["study.exam"] : [])
-                let provider = MemoryDemoProvider(expectedUser: expectedUser, response: try JSONEncoder().encode(extraction))
-                let maintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
-                _ = try await maintenance.maintain(sessionID: id, kind: "final", recorder: recorder)
-            }
-            memoryMaintenanceStatus = "虚构演示已导入（重复导入幂等）"
-        } catch {
-            memoryMaintenanceStatus = "演示导入失败，独立库保留待重试"
-        }
-        memoryRevision &+= 1
+    func memoryDebugSnapshot() throws -> (facts: [MemoryFactSnapshot], summaries: [SummarySnapshot]) {
+        guard let memoryStore else { return ([], []) }
+        return (try memoryStore.memoryFacts(), try memoryStore.memorySummaries())
     }
     #endif
 
@@ -401,26 +558,3 @@ final class AppComposition {
         }
     }
 }
-
-#if DEBUG
-/// This provider only accepts the exact synthetic fixture request, never arbitrary dialogue.
-private struct MemoryDemoProvider: TextLLMProvider {
-    let expectedUser: String
-    let response: Data
-    func completeJSON(system: String, user: String, timeout: Duration) async throws -> Data {
-        try Task.checkCancellation()
-        let expectedSystem = """
-        你是对话记忆整理助手。根据给出的对话记录与已知事实，输出 JSON，不要输出任何其他内容。
-        规则：
-        1. summary：用第三人称概括这段对话，不超过 200 字，保留情绪与重要事件。
-        2. facts：只抽取关于用户本人的、之后可能有用的事实；每条一句话；为每条给出 category 与 key。
-           category 只能是 profile / preference / relationship / event / other。
-           key 用小写英文点分路径表示主题，如 pet.cat.name、study.exam。
-        3. obsolete：列出已知事实中，被这段对话明确否定或已经过时的 key。
-        4. 不要抽取关于助手自己的内容；不要猜测。
-        """
-        guard system == expectedSystem, user == expectedUser else { throw TextLLMError.invalidResponse }
-        return response
-    }
-}
-#endif

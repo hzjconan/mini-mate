@@ -712,3 +712,23 @@ broad 覆盖 P2/S1、P5/S2、P6/S3、P7/S4、P16/H1、P17/H2、P18/H3、P19/H4�
 统一复审发现 H6/H8 benign-redundancy scorer 可被穿透后，已修复为：必需命中事实不得计入 benign extra；只有纯净、受支持的简明上位归属/亲属关系才可作为 `benign-redundant-extra`；带无依据修饰的 extra 仍 hard fail。由于 raw facts 不落盘，修复前真实矩阵无法 retro-score。
 
 最终 scorer 下重跑 P21/H6×3 + P23/H8×3：两组均 2/3 strict pass、3/3 merge pass；四次 pass 无 extra，两次 fail 均为 `facts=5` 的 unclassified extra pollution，目标组件仍 4/4 全命中。合并 broad regression 后，v12 最终证据修正为 **16/18 strict pass、18/18 merge pass、18/18 关键目标命中、0 harmful violation**。此前“18/18 strict pass”仅适用于修复前 scorer，不能作为最终验收口径。v12 是否仍冻结为 probe 候选取决于用户确认的 pollution 容忍度；生产适配仍禁止。
+
+
+---
+
+## US1 第二阶段生产适配与真机验收实测（2026-12-06）
+
+依据定稿执行单 `docs/handoffs/004-m3-us1-memory-production-handoff.md` 完成真实 `BailianTextLLMProvider`（复用 `.realtimeBrain` 配置新增可选 `memoryModelName` 并按 `customEndpoint` 同域推导 `https://<host>/compatible-mode/v1/chat/completions`）、`compact-contract-v12` 生产单源接入、`MemoryMaintenance`/`FactMerger` 失败安全加固、删除第一阶段旧 Mock 记忆实现与 `MemoryMock-v1`、统一 Debug/Release 生产 `MemoryStore()` 与 `#if os(iOS)` `beginBackgroundTask` 保活。离线门禁全绿（505 项测试 / 52 suites、`mm-probe`、`MMMemory`/`MMConversation` iOS、App Debug & Release 模拟器及静态红线扫描），独立只读复审 2 轮零阻断通过。
+
+### 真机验收矩阵结果（#1–#6 全通过）
+
+| 编号 | 验收项 | 实测结果 |
+| :--- | :--- | :--- |
+| `#1` | 旧配置兼容与无记忆模型优雅降级 | 通过（旧 JSON 零迁移，未填 `memoryModelName` 时对话/录制正常、无报错） |
+| `#2` | 设置页编辑补填 `qwen3.8-flash` 热生效（免重填 API Key） | 通过（保留 Keychain 凭证，不重启即热重载并自动补齐 pending 会话） |
+| `#3` | SC-001 跨会话记住事实、正向更新不复述旧事实、过时失效 | 通过 |
+| `#4` | SC-002 整理时效（≤ 60 s）、前后台/断网恢复与对话延迟无劣化 | 通过：记忆补齐真实调用 `1733 ms`（远低于 60 s）；21 轮真机对话延迟 `M_feedback` p50 `88.3 ms` / p90 `115.2 ms`（count=21），`M_answer` p50 `1589.2 ms` / p90 `1816.4 ms`（count=16，其中 `turn_endpoint` p50 `801.2 ms`、`turn_manual_commit` p50 `1.2 ms`、`turn_first_text` p50 `357.1 ms`、`turn_first_sentence` p50 `135.7 ms`、`turn_tts_first_chunk` p50 `291.0 ms`），对比 003 M2b 无记忆基线 `1541.4 ms` 增量仅 `+48 ms` |
+| `#5` | SC-003 上下文分段预算、情绪滑块与 Token 校准闭环 | 通过：Debug 实测分段估算 `事实 238/500 · 摘要 312/500 · 情绪 51/150 · 近轮 103/300 · 丢弃 0`（人格本地估算 `877 / 参考 800`）；真实调用遥测 `HTTP 200 · 1733 ms · L=1184 T=1010 (L-T=+174, +17.2%) · C=106 · reasoning=no`（本地估算保守高估、零低估、`enable_thinking: false` 生效）；情绪滑块（100–500）拖动无重连无模型调用 |
+| `#6` | Release 构建回归（`--configuration Release`） | 通过：记忆相关 Debug 区块与滑块在 Release 隐藏，生产库既有真实记忆在 Release 新会话中正常回忆且会话后继续完成真实整理 |
+
+**结论**：`TokenEstimator` 维持现有保守系数（系统性高估、零低估风险），`compact-contract-v12` 与百炼同域 `qwen3.8-flash`（`enable_thinking: false`）通过生产真机验收，未推翻 `docs/tech-selection.md` 选型结论。

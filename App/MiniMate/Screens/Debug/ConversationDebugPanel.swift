@@ -13,7 +13,6 @@ struct ConversationDebugPanel: View {
     @State private var memoryReadFailed = false
     @State private var memoryFacts: [MemoryFactSnapshot] = []
     @State private var memorySummaries: [SummarySnapshot] = []
-    @State private var importingMemoryDemo = false
     #endif
 
     private static let metricKeys: [String] = [
@@ -394,16 +393,11 @@ struct ConversationDebugPanel: View {
                 set: { scene.setMemoryMoodBudget($0) }
             ), in: 100...500, step: 10)
             Text("下次上下文组装生效；重启复位150。").font(.caption).foregroundStyle(.secondary)
-            if scene.isMemoryMock {
-                Text("记忆模型：Mock / 独立测试库").font(.headline).foregroundStyle(.orange)
-                Text("虚构演示与原文摘要模拟，不能证明真实模型抽取质量。").font(.caption)
-                Button("导入固定记忆演示脚本") {
-                    importingMemoryDemo = true
-                    Task { await scene.importMemoryDemo(); importingMemoryDemo = false }
-                }.disabled(importingMemoryDemo)
-            }
+            LabeledContent("记忆模型", value: scene.memoryProviderSummary)
             Text(scene.memoryMaintenanceStatus)
             if !scene.memoryPersonaDiagnostic.isEmpty { Text(scene.memoryPersonaDiagnostic).font(.caption) }
+            if !scene.memoryContextDiagnostic.isEmpty { Text(scene.memoryContextDiagnostic).font(.caption) }
+            if !scene.memoryLastCallDiagnostic.isEmpty { Text(scene.memoryLastCallDiagnostic).font(.caption.monospaced()) }
             ForEach(memoryFacts, id: \.id) { fact in
                 Text("\(fact.isObsolete ? "[过时] " : "")\(fact.key)：\(fact.content)")
                     .font(.caption).foregroundStyle(fact.isObsolete ? .secondary : .primary)

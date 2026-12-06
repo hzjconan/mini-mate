@@ -236,4 +236,77 @@ struct ProviderProfileStoreTests {
             try store.setActive(id: sharedID, for: .emotionalTTS)
         }
     }
+
+    @Test func memoryModelNameNormalizesPersistsAndDecodesLegacyJSON() throws {
+        let fileURL = makeTempFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+
+        let store = try JSONFileProviderProfileStore(fileURL: fileURL)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let withModel = ProviderProfile(
+            role: .realtimeBrain,
+            name: "实时大脑",
+            driverID: "bailian-realtime",
+            customEndpoint: "wss://example.invalid",
+            modelName: "realtime-model",
+            memoryModelName: "  qwen3.8-flash  ",
+            createdAt: t0,
+            updatedAt: t0
+        )
+        let withBlankModel = ProviderProfile(
+            role: .realtimeBrain,
+            name: "空白记忆模型",
+            driverID: "bailian-realtime",
+            memoryModelName: "   \n\t ",
+            createdAt: t0,
+            updatedAt: t0
+        )
+
+        try store.save(withModel)
+        try store.save(withBlankModel)
+
+        let reloaded = try JSONFileProviderProfileStore(fileURL: fileURL)
+        let loadedWithModel = reloaded.profiles(for: .realtimeBrain).first(where: { $0.id == withModel.id })
+        let loadedWithBlank = reloaded.profiles(for: .realtimeBrain).first(where: { $0.id == withBlankModel.id })
+        #expect(loadedWithModel?.memoryModelName == "qwen3.8-flash")
+        #expect(loadedWithBlank?.memoryModelName == nil)
+
+        let rawJSON = try String(contentsOf: fileURL, encoding: .utf8)
+        #expect(!rawJSON.contains("primarySecret"))
+        #expect(!rawJSON.contains("secondarySecret"))
+
+        // Backward compatibility: legacy JSON without "memoryModelName" key decodes cleanly to nil.
+        let legacyFileURL = makeTempFileURL()
+        defer { try? FileManager.default.removeItem(at: legacyFileURL.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: legacyFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        let legacyID = UUID()
+        let legacyJSON = """
+        {
+          "schemaVersion": 1,
+          "profiles": [
+            {
+              "id": "\(legacyID.uuidString)",
+              "role": "\(ProviderRole.realtimeBrain.rawValue)",
+              "name": "旧版配置",
+              "driverID": "bailian-realtime",
+              "customEndpoint": "wss://example.invalid",
+              "modelName": "realtime-v1",
+              "createdAt": "2023-11-14T22:13:20Z",
+              "updatedAt": "2023-11-14T22:13:20Z"
+            }
+          ],
+          "activeIDs": {
+            "\(ProviderRole.realtimeBrain.rawValue)": "\(legacyID.uuidString)"
+          }
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: legacyFileURL)
+
+        let legacyStore = try JSONFileProviderProfileStore(fileURL: legacyFileURL)
+        let legacyProfile = legacyStore.activeProfile(for: .realtimeBrain)
+        #expect(legacyProfile?.id == legacyID)
+        #expect(legacyProfile?.name == "旧版配置")
+        #expect(legacyProfile?.memoryModelName == nil)
+    }
 }

@@ -17,6 +17,7 @@ struct ProviderProfileEditorSheet: View {
     @State private var clearExistingCredentials: Bool = false
     @State private var customEndpoint: String = ""
     @State private var modelName: String = ""
+    @State private var memoryModelName: String = ""
     @State private var voiceID: String = ""
     @State private var existingCredentialStatus: CredentialStatus?
     @State private var errorMessage: String?
@@ -111,6 +112,11 @@ struct ProviderProfileEditorSheet: View {
                     TextField("模型 / 资源名", text: $modelName)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if role == .realtimeBrain || !memoryModelName.isEmpty {
+                        TextField("记忆整理文本模型（可选，如 qwen3.8-flash）", text: $memoryModelName)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
                     if role == .emotionalTTS || !voiceID.isEmpty {
                         TextField("音色 ID", text: $voiceID)
                             .textInputAutocapitalization(.never)
@@ -162,6 +168,7 @@ struct ProviderProfileEditorSheet: View {
             selectedDriverID = existing.driverID
             customEndpoint = existing.customEndpoint ?? ""
             modelName = existing.modelName ?? ""
+            memoryModelName = existing.memoryModelName ?? ""
             voiceID = existing.voiceID ?? ""
             existingCredentialStatus = composition.credentialStore.status(for: existing.id)
         } else {
@@ -179,6 +186,7 @@ struct ProviderProfileEditorSheet: View {
             driverID: selectedDriverID,
             customEndpoint: customEndpoint,
             modelName: modelName,
+            memoryModelName: memoryModelName,
             voiceID: voiceID,
             createdAt: existing?.createdAt ?? now,
             updatedAt: now
