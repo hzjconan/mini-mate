@@ -50,7 +50,7 @@ description: "009 小瓜自我介绍问候的任务列表"
 - [x] T016 `Kit/Sources/MMConversation/Realtime/RealtimeTextSession.swift`：新增 `updateInstructions(_:) async throws` 与默认 unsupported extension；更新相关注释
 - [x] T017 `Kit/Sources/MMConversation/Realtime/FakeRealtimeTextSession.swift`：实现 / 记录 updateInstructions，满足 T015 测试
 - [x] T018 `Kit/Sources/MMConversation/Realtime/BailianRealtimeSession.swift`：实现 mid-session update ack 协调（最多一个 pending waiter；`session.updated` 完成；error/close/epoch 失败唤醒；outbound serializer 保序；日志脱敏）
-- [ ] T019 真机或 `mm-probe` 最小验证 R1：连接后发 mid-session update，再完成 3 轮普通对话；把结果填入 `research.md`。若失败，暂停上下文依赖验收并向用户报告，不进入 SC-006 宣称
+- [x] T019 真机或 `mm-probe` 最小验证 R1：连接后发 mid-session update，再完成 3 轮普通对话；把结果填入 `research.md`。若失败，暂停上下文依赖验收并向用户报告，不进入 SC-006 宣称
 
 **Checkpoint**：macOS 协议 / fake 测试全绿；生产驱动 R1 有明确结论
 

@@ -472,3 +472,4 @@ git status
 - 非阻断残余风险：prompt 强化无法由单测证明模型必然承接，需用户真机复验“好的 → 讲笑话/自然接续”；若 DEBUG「上下文同步」非已同步，则需另查生产 session.update 链路。
 - 当前门禁（parser 回退后）：全量 `swift test` 620 tests / 0 failures；`swift test --filter 'GreetingContextTracker|TagParser'` 20 tests / 2 suites / 0 failures；MMConversation iOS xcodebuild 与 App simulator xcodebuild 均 BUILD SUCCEEDED。
 - 2026-12-06 用户确认真机验收并授权收口：提交前同步勾选已完成的 US1/基础任务，保留 T019/T039 等量化真机矩阵与 US2/US3 未勾选；`</kind:value>` 标签漏读作为 open issue 延后专项处理。
+- 2026-12-06 用户进一步确认 T019/R1 真机正常：mid-session update 后 3+ 轮普通对话无连接、转写或回答异常；已补勾 T019，SC-006 完整统计仍待 US3 矩阵。
