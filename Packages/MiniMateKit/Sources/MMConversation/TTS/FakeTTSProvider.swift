@@ -160,19 +160,17 @@ public final class FakeTTSProvider: TTSProvider, @unchecked Sendable {
                         marks: blockMarks
                     )
 
-                    // TTS-5 线性化关键点：在持锁区内确认未取消并同步 yield
+                    // TTS-5 线性化由 remove/finish 决定；严禁持锁 yield，避免 stream cancellation
+                    // 回调与 provider 锁形成锁反转。取消后迟到的 yield 会被已 finish 的 stream 丢弃。
                     guard let strongSelf = self else {
                         continuation.finish()
                         return
                     }
-                    let didYield = strongSelf.state.withLock { s -> Bool in
-                        guard !Task.isCancelled, let entry = s.activeStreams[streamID] else {
-                            return false
-                        }
-                        entry.continuation.yield(chunk)
-                        return true
+                    let isActive = strongSelf.state.withLock { s -> Bool in
+                        !Task.isCancelled && s.activeStreams[streamID] != nil
                     }
-                    guard didYield else { return }
+                    guard isActive else { return }
+                    continuation.yield(chunk)
 
                     emittedSamples += count
                 }

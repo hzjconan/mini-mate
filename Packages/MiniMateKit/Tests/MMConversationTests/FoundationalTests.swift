@@ -341,6 +341,61 @@ struct FoundationalTests {
         #expect(newSamples == 1_600)
     }
 
+    @Test("FakeTTSProvider yield 与 cancel/terminate 并发不回溯死锁")
+    func fakeTTSYieldCancellationRaceDoesNotDeadlock() async throws {
+        // 锁反转回归：producer 高频 yield、consumer cancellation 触发 onTermination、
+        // cancelAll 移除 registry 三者交错时，所有任务必须在有限时间内退出。
+        for iteration in 0..<20 {
+            let provider = FakeTTSProvider(
+                outputFormat: .pcm16kMono,
+                millisecondsPerCharacter: 20_000,
+                chunkDurationMilliseconds: 20,
+                chunkDelay: .milliseconds(1)
+            )
+            let stream = provider.synthesize(String(repeating: "很长的 regression 文本", count: 20), emotion: .neutral)
+            let done = OSAllocatedUnfairLock(initialState: false)
+            let firstChunkSeen = OSAllocatedUnfairLock(initialState: false)
+            let consumer = Task {
+                for try await _ in stream {
+                    firstChunkSeen.withLock { $0 = true }
+                }
+            }
+            var sawFirstChunk = false
+            for _ in 0..<1_000 {
+                if firstChunkSeen.withLock({ $0 }) {
+                    sawFirstChunk = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+            #expect(sawFirstChunk, "iteration \(iteration) did not enter TTS yield loop")
+            let cancelAllTask = Task {
+                await provider.cancelAll()
+            }
+            let watchdog = Task {
+                consumer.cancel()
+                _ = await cancelAllTask.value
+                _ = try? await consumer.value
+                done.withLock { $0 = true }
+            }
+
+            var completed = false
+            for _ in 0..<1_000 {
+                if done.withLock({ $0 }) {
+                    completed = true
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+            if !completed {
+                watchdog.cancel()
+                cancelAllTask.cancel()
+                consumer.cancel()
+            }
+            #expect(completed, "iteration \(iteration) deadlocked in TTS yield/cancel interleaving")
+        }
+    }
+
     @Test("FakeTTSProvider 实例在流挂起中途释放时 deinit 立即结束流，不永久挂起")
     func fakeTTSDeinitTerminatesStreamsCleanly() async throws {
         let clock = StepManualClock()

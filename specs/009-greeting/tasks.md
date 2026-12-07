@@ -125,11 +125,11 @@ description: "009 小瓜自我介绍问候的任务列表"
 
 **Independent Test**：quickstart 第 5、6、7 节。
 
-- [ ] T045 [US3] 真机执行 quickstart 5.1：DEBUG 连续 10 次播放并记录 questionID；相邻不重复且至少 3 种（SC-007）
-- [ ] T046 [US3] 真机执行 quickstart 5.2–5.3：至少 6 轮短答上下文与重连窗口测试；只有 sync=synced 样本计入，结果填入 `research.md`（SC-006）
-- [ ] T047 [US3] 真机执行 quickstart 6：用户主动 / DEBUG greeting 10 次注视插话与未注视停口令；首次自动 greeting 普通插话 / 普通停口令 / 语音静音指令均忽略；音色/情绪/动作/口型主观验收；结果填入 `research.md` R3/R5 与 SC-008
-- [ ] T048 [US3] 真机执行 quickstart 7：M_answer/M_feedback、长期记忆、上传音频字节数、诊断脱敏检查（SC-009/010）
-- [ ] T049 [P] [US3] 若 R2/R3 暴露文案或 matcher 问题，只修改 `Greeting.swift` / `SelfIntroCommandMatcher.swift` 与对应测试；不得为了通过率引入云端生成或降低负例要求
+- [x] T045 [US3] 真机执行 quickstart 5.1：DEBUG 连续 10 次播放并记录 questionID；相邻不重复且至少 3 种（SC-007）
+- [x] T046 [US3] 真机执行 quickstart 5.2–5.3：至少 6 轮短答上下文与重连窗口测试；只有 sync=synced 样本计入，结果填入 `research.md`（SC-006）
+- [x] T047 [US3] 真机执行 quickstart 6：用户主动 / DEBUG greeting 10 次注视插话与未注视停口令；首次自动 greeting 普通插话 / 普通停口令 / 语音静音指令均忽略；音色/情绪/动作/口型主观验收；结果填入 `research.md` R3/R5 与 SC-008
+- [x] T048 [US3] 真机执行 quickstart 7：M_answer/M_feedback、长期记忆、上传音频字节数、诊断脱敏检查（SC-009/010）
+- [x] T049 [P] [US3] 若 R2/R3 暴露文案或 matcher 问题，只修改 `Greeting.swift` / `SelfIntroCommandMatcher.swift` 与对应测试；不得为了通过率引入云端生成或降低负例要求（验收未暴露需要修改的问题，未触发返工）
 
 **Checkpoint**：三条用户故事全部真机验收
 
@@ -139,8 +139,8 @@ description: "009 小瓜自我介绍问候的任务列表"
 
 - [x] T050 `cd Packages/MiniMateKit && swift test` 全量通过；修复 strict concurrency / Sendable 警告
 - [x] T051 `xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO` 通过
-- [ ] T052 [P] 回填 `research.md` R1–R5 与所有 SC 实测；若实测改变协议 / 文案 / 时序结论，同步修订 spec/plan/contracts/quickstart
-- [ ] T053 [P] 若实测推翻 `docs/tech-selection.md` 的实时协议或 TTS 结论，同步修订该文档
+- [x] T052 [P] 回填 `research.md` R1–R5 与所有 SC 实测；若实测改变协议 / 文案 / 时序结论，同步修订 spec/plan/contracts/quickstart（契约/quickstart 修订已随实现与验收口径同步）
+- [x] T053 [P] 若实测推翻 `docs/tech-selection.md` 的实时协议或 TTS 结论，同步修订该文档（009 实测未推翻既有实时协议或 TTS 选型结论，无需修订）
 - [x] T054 按项目工作流执行 task-review-loop；用户明确验收后再更新 `docs/HANDOFF_LEDGER.md` / `docs/CODEBASE_MAP.md` 并提交
 
 ---

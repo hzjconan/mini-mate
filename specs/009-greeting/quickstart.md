@@ -140,31 +140,33 @@ xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate \
 
 ### 5.2 “好呀”能接住上下文
 
-至少覆盖两类问题，各做 3 轮：
+用 DEBUG 定向入口消除随机性，至少覆盖两类问题，各做 3 个 valid 样本：
 
-- 若结尾问笑话：回答“好呀”；
-- 若结尾问今天过得怎么样：回答“好啊，我跟你说”；
-- 也可试“不要”“不想听”。
+1. 点“定向：笑话题”，等播放结束且 `greetingContextSyncStatus == synced`、`问候上下文 note` 显示“活跃（重连会携带）”后回答“好呀”；累计 3 个 valid 样本。
+2. 点“定向：今天题”，同样确认同步与 note active 后回答“好啊，我跟你说”；累计 3 个 valid 样本。
+3. 也可试“不要”“不想听”作补充观察；sync 非 `synced` 的样本记 invalid，不计入 6 轮分母。
 
-预期：累计 6 轮中至少 5 轮，小瓜能按刚才的问题自然接续（例如开始讲笑话或追问今天），而不是反问“什么好呀”。只有 `greetingContextSyncStatus == synced` 的样本可计入 SC-006。
+预期：累计 6 个 valid 样本中至少 5 轮，小瓜能按刚才的问题自然接续（例如开始讲笑话或追问今天），而不是反问“什么好呀”。普通随机 preview 仍用于 SC-007；定向入口只用于诊断验收，不消费首次状态。
 
 ### 5.3 重连上下文窗口
 
-1. 播放一次自我介绍，不回答，立刻 DEBUG 触发重连。
+1. 用“定向：笑话题”播放一次自我介绍，不回答；确认 DEBUG `问候上下文 note` 为“活跃（重连会携带）”后立刻点“立即重连”。
 2. 重连成功后回答“好呀”。
-3. 等第一轮后续回应完成，再重连并说“好呀”。
+3. 等第一轮后续回应完成，确认 note active 已变为“不携带”，再重连并说“好呀”。
+4. 第二次重连前后都确认 note active 仍为“不携带”。
 
-预期：第一次重连仍能理解上下文；第一轮回应完成后的后续重连不再携带该 greeting note（可通过 DEBUG / fake session 测试或日志级别状态确认，不应打印敏感内容）。
+预期：第一次重连仍能理解上下文；第一轮回应完成后的后续重连不再携带该 greeting note。若第二次仍像精确知道刚才笑话题一样续接，记为疑似 note 泄漏并停工排查；诊断不得打印敏感内容。
 
 ## 6. 打断保护、情绪与口型
 
 ### 6.1 用户主动 / DEBUG greeting：普通打断规则
 
-1. 用 DEBUG 播放自我介绍，等剩余时长超过 003 的可打断窗口。
-2. 注视小瓜插话：“先别说了，我问你个事。”重复 10 次。
-3. 观察 M_bargein 与行为。
+1. 先点“清空指标与字节计数”，建立 M_bargein 采样基线；在完成 / 导出本次 SC-008 指标前不要再清零，避免误删样本。
+2. 做 10 次成功打断：5 次 DEBUG 普通 preview + 5 次注视小瓜主动说“介绍一下你自己”触发 `.userRequest`。每次等剩余时长超过 003 的可打断窗口，注视小瓜插话：“先别说了，我问你个事。”说完等后续回答结束再下一轮。
+3. 观察 M_bargein count / p50 与行为；再重新播放 DEBUG preview，未注视说“别说了/停一下”做 3 次 1b 停口令检查。
+4. 每次重新点播前必须恢复注视并确认连接已恢复、闸门不处于暂停；DEBUG「点播结果」应显示已开始。1b 测的是“未注视但尚未触发视线暂停”的窗口；若点播结果为 `.mutedOrPaused` / `.notConnected` 对应文案，该次不计入 1b 样本，先恢复注视再重试。
 
-预期：10 次全部停止当前 greeting，M_bargein p50 < 300 ms；不自动补播；后续回答用户新话题。未注视停口令按 003 既有 1b 规则生效。
+预期：1a 10/10 停止当前 greeting，M_bargein count 精确为 10 且 p50 < 300 ms；不自动补播；后续回答用户新话题。1b 3/3 停止当前 greeting，不开启新用户云端轮次；`.firstSetup` 保护播放不得产生 M_bargein 样本。视线暂停导致的播放停止不属于 1b 命中样本。
 
 ### 6.2 首次自动 greeting：语音层面不可打断
 
@@ -196,7 +198,7 @@ xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate \
 - greeting 后 `M_answer` / `M_feedback` 样本数不增加；
 - 长期记忆不新增该脚本轮次；
 - 未说话播放 greeting 时上传音频字节数增量为 0；
-- DEBUG 能看到 trigger / questionID / context sync 状态；
+- DEBUG 能看到 trigger / questionID / context sync / note active 状态；
 - 诊断与日志不含 API Key、Authorization header 或完整鉴权信息。
 
 ## 8. 离线 / 弱网边界

@@ -269,23 +269,24 @@ private func startEventRecorder(engine: RealtimeTextConversationEngine, recorder
 }
 
 private func spinUntil(
-    maxIterations: Int = 20_000,
+    maxIterations: Int = 1_000,
     _ condition: @Sendable () -> Bool
 ) async -> Bool {
+    // 与 GreetingEngineTests 相同：纯 yield 自旋会在并行测试中饿死新派生任务。
     for _ in 0..<maxIterations {
         if condition() { return true }
-        await Task.yield()
+        try? await Task.sleep(nanoseconds: 5_000_000)
     }
     return condition()
 }
 
 private func spinUntilAsync(
-    maxIterations: Int = 20_000,
+    maxIterations: Int = 1_000,
     _ condition: @Sendable () async -> Bool
 ) async -> Bool {
     for _ in 0..<maxIterations {
         if await condition() { return true }
-        await Task.yield()
+        try? await Task.sleep(nanoseconds: 5_000_000)
     }
     return await condition()
 }
@@ -375,14 +376,18 @@ private func startStandardEngine(_ engine: RealtimeTextConversationEngine) async
     try await engine.start(context: SessionContext(persona: makePersona()))
 }
 
-private func enterLookingListening(_ harness: InterceptionHarness, expectedStartedCount: Int = 1, hostBase: UInt64 = 30_000) async -> Bool {
+private func enterLookingListening(_ harness: InterceptionHarness, hostBase: UInt64 = 30_000) async -> Bool {
     await harness.engine.setUserLookingAtScreenForTesting(true)
+    let before = await harness.engine.processedInputChunkCount()
     for index in 0..<10 {
         harness.audioIO.emitInput(makeSineChunk(dbfs: -18, hostTime: hostBase + UInt64(index)))
     }
+    // 只依赖 input loop/direct recognizer 状态作为 setup 屏障；事件 recorder 是独立消费者，
+    // 需要事件语义的用例应在使用点显式等待，避免把无关 setup 失败放大成全量并行假失败。
     return await spinUntilAsync {
-        await harness.recognizer.status == .listening
-            && harness.recorder.count(of: .userSpeechStarted) == expectedStartedCount
+        let processedCount = await harness.engine.processedInputChunkCount()
+        let recognizerStatus = await harness.recognizer.status
+        return processedCount >= before + 10 && recognizerStatus == .listening
     }
 }
 

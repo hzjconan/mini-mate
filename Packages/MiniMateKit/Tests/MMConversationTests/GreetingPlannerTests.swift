@@ -95,4 +95,40 @@ struct GreetingPlannerTests {
         let second = planner.makeScript(lastQuestionID: first.questionID, selectionIndex: 0)
         #expect(second.questionID != first.questionID)
     }
+
+    @Test("US3 定向构造 joke/today 精确出题且固定三句结构不回归")
+    func forcedQuestionBuildsExactScript() throws {
+        let planner = GreetingPlanner()
+        for questionID in ["question.joke", "question.today"] {
+            let question = try #require(GreetingQuestion.defaultBank.first { $0.id == questionID })
+            let script = try #require(planner.makeScript(forcingQuestionID: questionID))
+            #expect(script.catalogVersion == 1)
+            #expect(script.questionID == questionID)
+            #expect(script.lines.count == 3)
+            #expect(script.lines[0].text == "你好呀，我是小瓜。")
+            #expect(script.lines[0].emotion == .happy)
+            #expect(script.lines[0].actions == [SentenceAction(action: .wave, charOffset: 0)])
+            #expect(script.lines[1].text == "我住在这台手机里，最想做的事情就是陪你聊聊天，一起发发呆，也会留意你的心情。")
+            #expect(script.lines[1].emotion == .gentle)
+            #expect(script.lines[2].text == question.text)
+            #expect(script.lines[2].emotion == .playful)
+            #expect(script.plainText == script.lines.map(\.text).joined(separator: " "))
+        }
+    }
+
+    @Test("US3 定向构造显式允许重复 last，普通随机排除语义不变")
+    func forcedQuestionMayRepeatLastWhileRandomSelectionDoesNot() throws {
+        let planner = GreetingPlanner()
+        let forced = try #require(planner.makeScript(forcingQuestionID: "question.joke"))
+        #expect(forced.questionID == "question.joke")
+        let normal = planner.makeScript(lastQuestionID: "question.joke", selectionIndex: 0)
+        #expect(normal.questionID != "question.joke")
+    }
+
+    @Test("US3 非法或空定向 ID 返回 nil")
+    func invalidForcedQuestionReturnsNil() {
+        let planner = GreetingPlanner()
+        #expect(planner.makeScript(forcingQuestionID: "question.unknown") == nil)
+        #expect(planner.makeScript(forcingQuestionID: "") == nil)
+    }
 }

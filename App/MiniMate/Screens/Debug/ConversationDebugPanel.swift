@@ -94,7 +94,12 @@ struct ConversationDebugPanel: View {
                 LabeledContent("最近触发", value: scene.conversationDiagnostics.lastGreetingTrigger?.rawValue ?? "—")
                 LabeledContent("最近问题 ID", value: scene.conversationDiagnostics.lastGreetingQuestionID ?? "—")
                 LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.greetingContextSyncStatus))
+                LabeledContent(
+                    "问候上下文 note",
+                    value: scene.conversationDiagnostics.isGreetingContextNoteActive ? "活跃（重连会携带）" : "不携带"
+                )
                 LabeledContent("主动拦截", value: scene.conversationDiagnostics.greetingInterceptionStatus.rawValue)
+                LabeledContent("点播结果", value: scene.greetingDebugPreviewStatusMessage ?? "—")
                 LabeledContent(
                     "首块延迟",
                     value: scene.conversationDiagnostics.lastGreetingFirstAudioLatencyMs.map { String(format: "%.0f ms", $0) } ?? "—"
@@ -112,7 +117,22 @@ struct ConversationDebugPanel: View {
                     .buttonStyle(.bordered)
                 }
                 .controlSize(.small)
-                Text("预览不消费首次机会，但会记录本次预览问题 ID；重置用于真机重新验收 AT-1…AT-7。")
+
+                HStack(spacing: 10) {
+                    Button("定向：笑话题") {
+                        scene.playGreetingDebugPreview(questionID: "question.joke")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!scene.isConversationRunning)
+
+                    Button("定向：今天题") {
+                        scene.playGreetingDebugPreview(questionID: "question.today")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!scene.isConversationRunning)
+                }
+                .controlSize(.small)
+                Text("预览不消费首次机会，但会记录本次预览问题 ID；定向题仅用于 SC-006 诊断验收；重置用于真机重新验收 AT-1…AT-7。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

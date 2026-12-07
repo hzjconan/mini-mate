@@ -8,6 +8,8 @@
 func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
 ```
 
+US3 additive：`ConversationEngineDiagnostics.performGreetingDebugPreview(questionID:)` 是仅 DEBUG 验收使用的定向 preview 入口，不开放生产 UI / 自动触发路径。它永远按 `.debugPreview` 语义进入同一 greeting 播放管线；`questionID == nil` 等价于普通随机 `.debugPreview`，非 nil 只接受默认问题池精确 ID，非法 ID 必须在 instructions update、TTS、turn 或持久化写入前返回 `.rejected(.unsupported)`。有效定向 ID 允许连续重复，仅用于消除 SC-006 抽样随机性。
+
 ### 语义
 
 | ID | 规则 |
@@ -63,7 +65,7 @@ func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
 
 | ID | 规则 |
 |---|---|
-| MT-1 | greeting 伪轮不计入 M_answer / M_feedback；DEBUG 中可单独记录 trigger、questionID、首块延迟与中断结果。 |
+| MT-1 | greeting 伪轮不计入 M_answer / M_feedback，也不写入长期记忆；DEBUG 中可单独记录 trigger、questionID、首块延迟与中断结果。`.userRequest` / `.debugPreview` 的 `.standard` greeting 被 1a/1b 语音打断时，可只向 DEBUG `LatencyRecorder` 记录一个 M_bargein 样本；不得因此创建 `metricsByTurn`、recording turn 或任何 M_answer / M_feedback 输入。`.firstSetup` 保护播放不产生 M_bargein。 |
 | MT-2 | greeting 不写入 004 普通长期记忆；greeting 后用户真实回答仍按普通在线轮次处理。 |
 | MT-3 | `.firstSetup` 或 `.userRequest` 第一行出声后，引擎必须先写入 `saveFirstGreetingConsumed` 与 `saveLastQuestionID`，再向调用方返回 `.started`；`.debugPreview` 只写 `saveLastQuestionID`、不消费首次状态。 |
 | MT-4 | `.firstSetup` 的 `.synthesisUnavailable` 需做轻量节流：本轮连接内最多自动重试 3 次，每次间隔 ≥ 10 s；超过后保持 pending 到下次连接 / 重新进入前台。DEBUG 手动预览不受该节流影响，但仍受 busy 限制。 |

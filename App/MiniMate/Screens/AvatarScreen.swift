@@ -84,6 +84,9 @@ final class AvatarScene {
     private(set) var isConversationRunning: Bool = false
     private(set) var conversationStatusMessage: String?
     private(set) var conversationDiagnostics: ConversationDiagnosticsSnapshot = .initial
+    /// DEBUG preview 点播结果；引擎按契约拒绝时直接展示原因，避免“按钮无反应”误判。
+    private(set) var greetingDebugPreviewStatusMessage: String?
+    private var greetingDebugPreviewRequestSequence = 0
 
     #if DEBUG
     // DEBUG 临时 TTS 网络探针状态；根因确认并修复后应移除。
@@ -999,10 +1002,42 @@ final class AvatarScene {
         }
     }
 
-    func playGreetingDebugPreview() {
+    func playGreetingDebugPreview(questionID: String? = nil) {
         guard let engine = conversationEngine else { return }
-        Task {
-            _ = await engine.performGreeting(trigger: .debugPreview)
+        greetingDebugPreviewRequestSequence += 1
+        let requestSequence = greetingDebugPreviewRequestSequence
+        greetingDebugPreviewStatusMessage = "请求中…"
+        Task { [weak self] in
+            let result: GreetingPlaybackResult
+            if let questionID {
+                result = await engine.performGreetingDebugPreview(questionID: questionID)
+            } else {
+                result = await engine.performGreeting(trigger: .debugPreview)
+            }
+            guard let self, self.greetingDebugPreviewRequestSequence == requestSequence else { return }
+            self.greetingDebugPreviewStatusMessage = Self.describeGreetingDebugPreviewResult(result)
+        }
+    }
+
+    private static func describeGreetingDebugPreviewResult(_ result: GreetingPlaybackResult) -> String {
+        switch result {
+        case .started(let questionID):
+            return "已开始：\(questionID)"
+        case .rejected(let reason):
+            switch reason {
+            case .notConnected:
+                return "拒绝：未连接或连接尚未恢复"
+            case .engineBusy:
+                return "拒绝：引擎忙或已有播放"
+            case .mutedOrPaused:
+                return "拒绝：静音/视线暂停/收音暂停"
+            case .offlineTransport:
+                return "拒绝：当前为离线传输"
+            case .unsupported:
+                return "拒绝：当前驱动不支持"
+            case .synthesisUnavailable:
+                return "拒绝：TTS 合成不可用"
+            }
         }
     }
 

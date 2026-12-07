@@ -59,6 +59,10 @@ public struct GreetingPlanner: Sendable, Equatable {
     /// `lastQuestionID` 是“上一次实际播放”的问题；选择本身不修改持久化状态。
     public func makeScript(lastQuestionID: String? = nil,
                            selectionIndex: Int? = nil) -> GreetingScript
+
+    /// internal，仅诊断定向验收复用；精确命中问题池时返回同一固定脚本，非法 ID 返回 nil。
+    /// 定向构造显式允许与 lastQuestionID 重复，不改变普通随机排除语义。
+    func makeScript(forcingQuestionID questionID: String) -> GreetingScript?
 }
 ```
 
@@ -191,6 +195,17 @@ public extension ConversationEngine {
 
 `OfflineConversationEngine` 转发底层引擎能力；离线 transport 时按契约返回 `.rejected(.offlineTransport)`。
 
+US3 additive 诊断入口：
+
+```swift
+public protocol ConversationEngineDiagnostics: Sendable {
+    // 既有成员不变 …
+    /// 仅 DEBUG 验收；永远按 `.debugPreview` 语义播放，不消费首次状态。
+    /// nil 等价于普通随机 preview；非 nil 只接受默认问题池精确 ID，非法 ID 在任何副作用前返回 `.rejected(.unsupported)`。
+    func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult
+}
+```
+
 `.firstSetup` 映射到 `.protectedFirstSetup`，`.userRequest` / `.debugPreview` 映射到 `.standard`。保护播放期间不启动语音命令识别窗口：普通语音、普通停口令与语音静音指令都不创建云端轮次、不上传音频、不打断播放；非语音 `setMuted`、后台、系统音频中断与收音暂停仍按既有全局路径处理。
 
 ### RealtimeTextSession 增补
@@ -245,7 +260,8 @@ public struct GreetingContextTracker: Sendable, Equatable {
 | `lastGreetingTrigger` | 最近一次 `.firstSetup` / `.userRequest` / `.debugPreview` |
 | `lastGreetingQuestionID` | 最近一次实际问题 ID |
 | `greetingContextSyncStatus` | `notNeeded / pending / synced / failed(脱敏原因)` |
+| `isGreetingContextNoteActive` | `GreetingContextTracker.activeNote != nil` 的事实口径：若现在重建会话，initial instructions 会携带 greeting note；不代表 sync ack 或 last question 展示状态 |
 | `greetingInterceptionStatus` | 主动触发端侧拦截是否可用及最近命中情况 |
 | `turnPhase` | 复用 `TurnPhase` 暴露 idle / listening / thinking / speaking，供首次触发协调层判断引擎空闲 |
 
-这些字段只用于调试，不作为长期记忆或云端延迟指标输入。
+这些字段只用于调试，不作为长期记忆或云端延迟指标输入；定向 preview 只传固定 questionID，不采集或展示新增用户语音转写。

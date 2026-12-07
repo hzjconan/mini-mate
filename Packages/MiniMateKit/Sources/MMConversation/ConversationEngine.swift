@@ -175,6 +175,7 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var greetingContextSyncStatus: GreetingContextSyncStatus
     public var lastGreetingFirstAudioLatencyMs: Double?
     public var greetingInterceptionStatus: GreetingInterceptionStatus
+    public var isGreetingContextNoteActive: Bool
 
     public init(
         connectionState: ConnectionState,
@@ -210,7 +211,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         lastGreetingQuestionID: String? = nil,
         greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded,
         lastGreetingFirstAudioLatencyMs: Double? = nil,
-        greetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated
+        greetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated,
+        isGreetingContextNoteActive: Bool = false
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -246,6 +248,7 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.greetingContextSyncStatus = greetingContextSyncStatus
         self.lastGreetingFirstAudioLatencyMs = lastGreetingFirstAudioLatencyMs
         self.greetingInterceptionStatus = greetingInterceptionStatus
+        self.isGreetingContextNoteActive = isGreetingContextNoteActive
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
@@ -277,9 +280,14 @@ public protocol ConversationEngineDiagnostics: Sendable {
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async
     func resetDiagnostics() async
     func reconnectNow() async
+    /// 009 US3：仅诊断用途的固定问候预览；非 nil questionID 只允许精确命中默认问题池。
+    func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult
 }
 
 public extension ConversationEngineDiagnostics {
     func updateBargeInParams(_ params: BargeInParams) async {}
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {}
+    func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
+        .rejected(.unsupported)
+    }
 }

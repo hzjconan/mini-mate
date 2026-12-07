@@ -154,6 +154,9 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
         await engine.performGreeting(trigger: trigger)
     }
+    public func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
+        await engine.performGreetingDebugPreview(questionID: questionID)
+    }
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot { await engine.currentDiagnostics() }
     public func recordThinkingShown(at timestamp: TimeInterval) async { await engine.recordThinkingShown(at: timestamp) }
     public func updateVoiceGateKind(_ kind: VoiceGateKind) async { await engine.updateVoiceGateKind(kind) }

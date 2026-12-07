@@ -203,6 +203,10 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.performGreeting(trigger: trigger)
     }
 
+    public func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
+        await actor.performGreetingDebugPreview(questionID: questionID)
+    }
+
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot {
         await actor.currentDiagnostics()
     }
@@ -228,6 +232,16 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     /// internal 测试可观测性：返回当前仍存活的 `TurnRuntime.playbackTask` 数量，用于验证轮次取消零任务泄漏。
     func activePlaybackTaskCount() async -> Int {
         await actor.activePlaybackTaskCount()
+    }
+
+    /// internal 测试可观测性：证明 greeting 已真实登记在 input-discard 线性化等待点。
+    func inputDiscardWaiterCountForTesting() async -> Int {
+        await actor.inputDiscardWaiterCount()
+    }
+
+    /// internal 测试入口：直接武装当前播放的 1b 窗口，避免竞态回归测试依赖 input loop 调度偶发。
+    func openPlaybackStopPhraseWindowForTesting() async -> Bool {
+        await actor.openPlaybackStopPhraseWindowForTesting()
     }
 
     public func recordThinkingShown(at timestamp: TimeInterval) async {
@@ -430,7 +444,7 @@ private actor EngineActor {
 
     private enum OnDeviceVoiceWindowMode: Equatable {
         case inactive
-        case playback1b(turnID: UUID)
+        case playback1b(turnID: UUID, startedAt: TimeInterval)
         case postBargeIn1a(turnID: UUID)
         case listeningMuteCheck(turnID: UUID)
         case mutedWake
@@ -826,6 +840,27 @@ private actor EngineActor {
     }
 
     func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
+        await performGreeting(trigger: trigger, forcedScript: nil)
+    }
+
+    func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
+        guard let questionID else {
+            return await performGreeting(trigger: .debugPreview)
+        }
+        guard let forcedScript = GreetingPlanner().makeScript(forcingQuestionID: questionID) else {
+            return .rejected(.unsupported)
+        }
+        return await performGreeting(trigger: .debugPreview, forcedScript: forcedScript)
+    }
+
+    private func performGreeting(
+        trigger: GreetingTrigger,
+        forcedScript: GreetingScript?
+    ) async -> GreetingPlaybackResult {
+        // 打断 teardown 期间旧 turn 可能已经本地取消、playbackActive 也已归零，
+        // 但 stop recognizer/flush/cancelResponse/clearInputBuffer 尚未完成。
+        // greeting 必须等待该线性化窗口结束，否则旧 teardown 的全局 flush 可能清掉新问候音频。
+        await waitForInputDiscard()
         if let rejection = greetingRejectionReason() {
             return .rejected(rejection)
         }
@@ -836,7 +871,7 @@ private actor EngineActor {
         greetingInFlight = true
         defer { greetingInFlight = false }
         let enteredAt = clock.now.timeIntervalSince1970
-        let script = GreetingPlanner().makeScript(lastQuestionID: store.load().lastQuestionID)
+        let script = forcedScript ?? GreetingPlanner().makeScript(lastQuestionID: store.load().lastQuestionID)
         // 新一轮 note 覆盖旧 note；若上一轮清除 task 尚未实际调用 update，取消它可避免旧清除
         // 在新 note update 之后乱序落盘。已开始的 update 因调用在先，仍保持 FIFO 因果序。
         let supersededClearTask = greetingContextClearTask
@@ -873,6 +908,9 @@ private actor EngineActor {
             emitCurrentDiagnostics()
             return .rejected(.notConnected)
         }
+        // instructions update 是长 await；期间可能进入 1a/1b 打断 teardown。
+        // 在创建新 pseudo-turn 前再次等待并重新做 busy 判定，保证 teardown 与新播放严格先后有序。
+        await waitForInputDiscard()
         if let rejection = greetingRejectionReason(ignoringInFlight: true) {
             discardActiveGreetingContextNoteAndScheduleClear()
             emitCurrentDiagnostics()
@@ -995,6 +1033,15 @@ private actor EngineActor {
         runtimes.values.reduce(into: 0) { count, runtime in
             if runtime.playbackTask != nil { count += 1 }
         }
+    }
+
+    func inputDiscardWaiterCount() -> Int {
+        inputDiscardWaiters.count
+    }
+
+    func openPlaybackStopPhraseWindowForTesting() async -> Bool {
+        guard let turnID = turnCoordinator.activeTurnID else { return false }
+        return await startStopPhraseWindow(forTurnID: turnID)
     }
 
     func recordThinkingShown(at timestamp: TimeInterval) {
@@ -1519,7 +1566,7 @@ private actor EngineActor {
                 return
             }
             if isStopPhraseListening,
-               voiceWindowMode == .playback1b(turnID: activeTurnID),
+               isPlayback1bWindow(for: activeTurnID),
                let recognizer = stopPhraseRecognizer
             {
                 if didStartWindowNow {
@@ -1530,7 +1577,7 @@ private actor EngineActor {
                     } else {
                         for buffered in preRollChunks {
                             guard isStopPhraseListening,
-                                  voiceWindowMode == .playback1b(turnID: activeTurnID)
+                                  isPlayback1bWindow(for: activeTurnID)
                             else { break }
                             await recognizer.append(buffered)
                         }
@@ -1630,6 +1677,23 @@ private actor EngineActor {
             || voiceWindowMode == .listeningMuteCheck(turnID: turnID)
     }
 
+    private func isPlayback1bWindow(for turnID: UUID) -> Bool {
+        guard case .playback1b(turnID: let windowTurnID, startedAt: _) = voiceWindowMode else { return false }
+        return windowTurnID == turnID
+    }
+
+    /// 1b 命中必须同时属于当前 turn 与当前识别窗口。识别事件经 AsyncStream 异步消费，
+    /// 真实设备上可能在旧窗口命中、新问候开播后才送达；没有窗口起点校验时会把
+    /// 上一段播放的停口令错误应用到新播放。
+    private func isCurrentPlayback1bMatch(_ match: StopPhraseMatch, for turnID: UUID) -> Bool {
+        guard case .playback1b(turnID: let windowTurnID, startedAt: let windowStartedAt) = voiceWindowMode,
+              windowTurnID == turnID,
+              match.detectedAt.isFinite,
+              windowStartedAt.isFinite
+        else { return false }
+        return match.detectedAt + 1e-9 >= windowStartedAt
+    }
+
     private static func isUnavailableStatus(_ status: StopPhraseRecognizerStatus) -> Bool {
         if case .unavailable = status { return true }
         return false
@@ -1719,6 +1783,7 @@ private actor EngineActor {
         let combined1bPhrases = Self.deduplicated(
             config.bargeInParams.stopPhrases + config.voiceCommandParams.mutePhrases
         )
+        let playbackWindowStartedAt = clock.now.timeIntervalSince1970
         await recognizer.startListening(phrases: combined1bPhrases, contextualStrings: combined1bPhrases)
         let currentStatus = await recognizer.status
 
@@ -1750,7 +1815,9 @@ private actor EngineActor {
 
         cachedStopPhraseStatus = currentStatus
         isStopPhraseListening = (currentStatus == .listening)
-        voiceWindowMode = isStopPhraseListening ? .playback1b(turnID: expectedTurnID) : .inactive
+        voiceWindowMode = isStopPhraseListening
+            ? .playback1b(turnID: expectedTurnID, startedAt: playbackWindowStartedAt)
+            : .inactive
         return isStopPhraseListening
     }
 
@@ -2361,9 +2428,7 @@ private actor EngineActor {
         await stopStopPhraseWindow()
         await audioIO.flush()
         if let oldTurnID {
-            mutateMetrics(turnID: oldTurnID) { metrics in
-                metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
-            }
+            markBargeInPlaybackStopped(turnID: oldTurnID, detectedAt: detectedAt)
         }
         await cancelSynthesis(for: oldTurnID)
         await interruptedSession?.cancelResponse()
@@ -2418,6 +2483,21 @@ private actor EngineActor {
         emitCurrentDiagnostics()
     }
 
+    /// 写 1a/1b 停播时间；greeting 伪轮没有 TurnMetrics 对象，仅补 SC-008 所需的 M_bargein 样本。
+    private func markBargeInPlaybackStopped(turnID: UUID, detectedAt: TimeInterval) {
+        let stoppedAt = clock.now.timeIntervalSince1970
+        mutateMetrics(turnID: turnID) { metrics in
+            metrics.playbackStoppedAt = stoppedAt
+        }
+        guard runtimes[turnID]?.greetingTrigger != nil,
+              runtimes[turnID]?.greetingInterruptionPolicy == .standard,
+              metricsByTurn[turnID] == nil
+        else { return }
+        let delta = stoppedAt - detectedAt
+        guard delta.isFinite, delta >= 0 else { return }
+        latencyRecorder.record(delta, metric: TurnMetrics.bargeInMetricKey)
+    }
+
     /// 1b 轨端侧停口令打断（B-4 严格调用序 + 静默停播不开启新轮 + 尾音抑制窗口）。
     private func executeBargeIn1b(match: StopPhraseMatch) async {
         guard isStarted,
@@ -2426,10 +2506,16 @@ private actor EngineActor {
               gazeDecision != .paused,
               !isInterruptedBySystem,
               isStopPhraseListening,
-              case .playback1b = voiceWindowMode,
               playbackActive,
-              let oldTurnID = turnCoordinator.activeTurnID
+              let oldTurnID = turnCoordinator.activeTurnID,
+              isCurrentPlayback1bMatch(match, for: oldTurnID)
         else { return }
+
+        // 从资格检查起就关闭输入/greeting 线性化窗口。`evaluateBargeInEligibility`
+        // 内含音频栈 await；若等本地取消后才进入 discard，actor reentrancy 允许
+        // 新问候或新输入插入旧 teardown 中间。
+        inputDiscardDepth += 1
+        defer { finishInputDiscard() }
 
         let eligibility = await evaluateBargeInEligibility(turnID: oldTurnID)
         guard eligibility.eligible,
@@ -2439,9 +2525,9 @@ private actor EngineActor {
               gazeDecision != .paused,
               !isInterruptedBySystem,
               isStopPhraseListening,
-              case .playback1b = voiceWindowMode,
               playbackActive,
-              turnCoordinator.activeTurnID == oldTurnID
+              turnCoordinator.activeTurnID == oldTurnID,
+              isCurrentPlayback1bMatch(match, for: oldTurnID)
         else { return }
 
         let interruptedSession = session
@@ -2472,14 +2558,10 @@ private actor EngineActor {
         bargeInPreRoll.clear()
         voiceGate.reset()
         updateGateState(resolvedClosedGateState())
-        inputDiscardDepth += 1
-        defer { finishInputDiscard() }
 
         await stopStopPhraseWindow()
         await audioIO.flush()
-        mutateMetrics(turnID: oldTurnID) { metrics in
-            metrics.playbackStoppedAt = clock.now.timeIntervalSince1970
-        }
+        markBargeInPlaybackStopped(turnID: oldTurnID, detectedAt: match.detectedAt)
         await cancelSynthesis(for: oldTurnID)
         await interruptedSession?.cancelResponse()
         await interruptedSession?.clearInputBuffer()
@@ -3028,12 +3110,16 @@ private actor EngineActor {
             guard turnCoordinator.isActive(turnID), isStarted, !isStopping else { return }
 
             let followingSentenceTask = Task { await queue.next() }
-            let prefetchTask = Task { [weak self, ttsProvider] () -> PrefetchedSentence? in
+            let prefetchTask = Task { [weak self, ttsProvider, currentPrefetched] () -> PrefetchedSentence? in
+                guard let self else { return nil }
+                if await self.isKnownFailedGreetingPrefetchedSentence(currentPrefetched, turnID: turnID) {
+                    return nil
+                }
                 guard !Task.isCancelled,
                       let nextSentence = await followingSentenceTask.value,
                       !Task.isCancelled
                 else { return nil }
-                guard let self, await self.isTurnActiveForPrefetch(turnID) else { return nil }
+                guard await self.isTurnActiveForPrefetch(turnID) else { return nil }
                 do {
                     let chunks = try await Self.collectTTSChunks(
                         from: ttsProvider.synthesize(nextSentence.text, emotion: nextSentence.emotion)
@@ -3094,6 +3180,15 @@ private actor EngineActor {
             currentSentence = next.sentence
             currentPrefetched = next
         }
+    }
+
+    private func isKnownFailedGreetingPrefetchedSentence(
+        _ prefetched: PrefetchedSentence?,
+        turnID: UUID
+    ) -> Bool {
+        guard runtimes[turnID]?.greetingTrigger != nil, let prefetched else { return false }
+        if prefetched.errorMessage != nil { return true }
+        return !prefetched.chunks.contains { !$0.samples.isEmpty && $0.sampleRate > 0 }
     }
 
     private func playSentence(
@@ -4294,7 +4389,8 @@ private actor EngineActor {
             lastGreetingQuestionID: lastGreetingQuestionID,
             greetingContextSyncStatus: greetingContextSyncStatus,
             lastGreetingFirstAudioLatencyMs: lastGreetingFirstAudioLatencyMs,
-            greetingInterceptionStatus: lastGreetingInterceptionStatus
+            greetingInterceptionStatus: lastGreetingInterceptionStatus,
+            isGreetingContextNoteActive: greetingContextTracker.activeNote != nil
         )
     }
 }

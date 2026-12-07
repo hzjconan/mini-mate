@@ -24,7 +24,7 @@ public protocol TTSProvider: Sendable {
 | TTS-2 | `emotion` 经 `TTSEmotionMapping` 转为厂商参数；映射缺失时使用 `neutral` 的参数 |
 | TTS-3 | 首个音频块到达即可交给播放器，不等整句合成完成 |
 | TTS-4 | 合成失败抛错，由引擎跳过该句（spec Edge Cases） |
-| TTS-5 | `cancelAll` 后，已取消请求的后续音频块 MUST NOT 再被产出 |
+| TTS-5 | `cancelAll` 返回后，已取消请求的后续音频块 MUST NOT 再被产出；与取消并发、已经在 stream 内完成交付的尾部音频属于取消线性化点之前的 in-flight 结果 |
 | TTS-6 | 若厂商返回字级 / 音素时间戳，通过 `AudioChunk.marks` 透传（用于将来精确口型与动作对齐）；没有则为空 |
 | TTS-7 | 长连接实现可在同一 FIFO job 内做至多一次“一次性安全重试”，但只允许在尚未向用户可见 stream 产出任何音频样本前发生；已产出音频后 MUST NOT 整句重试，避免重复播报 |
 

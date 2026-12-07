@@ -73,7 +73,16 @@ public struct GreetingPlanner: Sendable, Equatable {
         } else {
             selected = candidates[Int.random(in: 0..<candidates.count)]
         }
+        return makeScript(selected: selected)
+    }
 
+    /// US3 诊断定向采样：精确命中问题池时构造同一固定脚本；显式允许与上次问题重复。
+    func makeScript(forcingQuestionID questionID: String) -> GreetingScript? {
+        guard let selected = questionBank.first(where: { $0.id == questionID }) else { return nil }
+        return makeScript(selected: selected)
+    }
+
+    private func makeScript(selected: GreetingQuestion) -> GreetingScript {
         let first = GreetingLine(
             text: "你好呀，我是小瓜。",
             emotion: .happy,

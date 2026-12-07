@@ -100,7 +100,7 @@ userSpeechEnded
 | 编号 | 约定 |
 |---|---|
 | G-1 | `performGreeting` 使用本地固定三句脚本与在线 Active TTS；首轮首个非空音频块入队后才返回 `.started`；合成失败返回 `.rejected(.synthesisUnavailable)` |
-| G-2 | greeting 伪轮不写云端延迟指标、不写长期记忆录音；DEBUG record 保留并携带 `greetingTrigger`；事件语义与普通助手发言一致，不伪造 `userSpeechStarted/userSpeechEnded` |
-| G-3 | `.firstSetup` 播放期间语音层面不可打断（不上传、不开新轮、不启动识别窗口）；`.userRequest` 与 `.debugPreview` 遵循既有打断规则 |
+| G-2 | greeting 伪轮不写 M_answer / M_feedback 与长期记忆录音；DEBUG record 保留并携带 `greetingTrigger`；事件语义与普通助手发言一致，不伪造 `userSpeechStarted/userSpeechEnded`。`.userRequest` / `.debugPreview` greeting 被 1a/1b 语音打断时可只向 DEBUG `LatencyRecorder` 记录一个 M_bargein 样本，但不得因此创建 M_answer / M_feedback 输入 |
+| G-3 | `.firstSetup` 播放期间语音层面不可打断（不上传、不开新轮、不启动识别窗口，也不记录 M_bargein）；`.userRequest` 与 `.debugPreview` 遵循既有打断规则 |
 | G-4 | 播放前经 `RealtimeTextSession.updateInstructions` best-effort 同步固定问候上下文；同步失败不阻断播放。第三句问题出声后上下文保留到第一轮后续回应 finalize，随后 best-effort 清除 |
-| G-5 | 诊断新增 `turnPhase`、`lastGreetingTrigger`、`lastGreetingQuestionID`、`greetingContextSyncStatus`、`lastGreetingFirstAudioLatencyMs`，均为 additive 默认值字段 |
+| G-5 | 诊断新增 `turnPhase`、`lastGreetingTrigger`、`lastGreetingQuestionID`、`greetingContextSyncStatus`、`lastGreetingFirstAudioLatencyMs`、`isGreetingContextNoteActive`，均为 additive 默认值字段；`ConversationEngineDiagnostics.performGreetingDebugPreview(questionID:)` 是仅 DEBUG 验收使用的定向 preview 入口，`nil` 保持普通随机 `.debugPreview`，非法 ID 在任何副作用前返回 `.rejected(.unsupported)` |

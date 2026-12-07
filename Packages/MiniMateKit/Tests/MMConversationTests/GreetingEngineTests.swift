@@ -609,6 +609,88 @@ private final class RecordedEvents: Sendable {
     }
 }
 
+/// 停口令识别器测试夹具：在 stopListening 内挂起，确定性暴露 actor reentrant teardown 窗口。
+private final class GreetingStopSuspendingPhraseRecognizer: StopPhraseRecognizer, @unchecked Sendable {
+    private struct State {
+        var status: StopPhraseRecognizerStatus = .idle
+        var stopSuspended = false
+        var stopReleased = false
+        var stopContinuations: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    let matches: AsyncStream<StopPhraseMatch>
+    private let continuation: AsyncStream<StopPhraseMatch>.Continuation
+
+    init() {
+        let pair = AsyncStream<StopPhraseMatch>.makeStream(bufferingPolicy: .bufferingNewest(8))
+        matches = pair.0
+        continuation = pair.1
+    }
+
+    var status: StopPhraseRecognizerStatus {
+        get async { state.withLock { $0.status } }
+    }
+
+    var lastTranscript: String? {
+        get async { nil }
+    }
+
+    var isStopSuspended: Bool {
+        state.withLock { $0.stopSuspended }
+    }
+
+    func prepare() async {}
+
+    func startListening(stopPhrases: [String]) async {
+        state.withLock { $0.status = .listening }
+    }
+
+    func append(_ chunk: AudioChunk) async {}
+
+    func stopListening() async {
+        await withCheckedContinuation { continuation in
+            let resumeImmediately = state.withLock { s -> Bool in
+                if s.stopReleased { return true }
+                s.stopSuspended = true
+                s.stopContinuations.append(continuation)
+                return false
+            }
+            if resumeImmediately {
+                continuation.resume()
+            }
+        }
+        state.withLock { $0.status = .idle }
+    }
+
+    func emitMatch(matchedPhrase: String = "停一下", transcript: String = "停一下", detectedAt: TimeInterval) {
+        continuation.yield(StopPhraseMatch(
+            matchedPhrase: matchedPhrase,
+            transcript: transcript,
+            isFinal: false,
+            detectedAt: detectedAt
+        ))
+    }
+
+    func releaseStop() {
+        let continuations = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.stopReleased = true
+            s.stopSuspended = false
+            let pending = s.stopContinuations
+            s.stopContinuations.removeAll()
+            return pending
+        }
+        for continuation in continuations {
+            continuation.resume()
+        }
+    }
+
+    deinit {
+        releaseStop()
+        continuation.finish()
+    }
+}
+
 private func makeGreetingHarnessEngine(
     audioIO: any AudioIO,
     sessionFactory: SessionFactoryBox,
@@ -784,6 +866,9 @@ struct GreetingEngineTests {
         #expect(snapshot.recentTurns.count == 1)
         #expect(snapshot.recentTurns.first?.greetingTrigger == .firstSetup)
         #expect(snapshot.uploadedAudioBytes == 0)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.bargeInMetricKey) == 0)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.answerMetricKey) == 0)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.feedbackMetricKey) == 0)
         #expect(recorder.count(of: .userSpeechStarted) == 0)
         #expect(recorder.count(of: .assistantEmotion(.happy)) == 1)
         #expect(recorder.count(of: .assistantEmotion(.gentle)) == 1)
@@ -814,6 +899,7 @@ struct GreetingEngineTests {
         #expect(session.instructionsUpdates[0].contains("【固定问候上下文】"))
         #expect(!session.instructionsUpdates[1].contains("【固定问候上下文】"))
         let snapshot = await engine.currentDiagnostics()
+        #expect(snapshot.isGreetingContextNoteActive == false)
         #expect(snapshot.lastErrorMessage != nil)
         await engine.stop()
     }
@@ -1161,6 +1247,7 @@ extension GreetingEngineTests {
             return
         }
         #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive)
         #expect(session.instructionsUpdates.count == 1)
         let greetingInstructions = try #require(session.instructionsUpdates.first)
         #expect(greetingInstructions.contains("【固定问候上下文】"))
@@ -1178,6 +1265,7 @@ extension GreetingEngineTests {
         session.emit(.responseDone)
         #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 2 })
         #expect(await spinUntil { session.instructionsUpdates.count >= 2 })
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive == false)
 
         let clearInstructions = try #require(session.instructionsUpdates.last)
         #expect(clearInstructions.contains("测试伙伴"))
@@ -1192,6 +1280,7 @@ extension GreetingEngineTests {
         let reconnectInstructions = try #require(reconnected.instructions.first)
         #expect(!reconnectInstructions.contains("【固定问候上下文】"))
         #expect(!reconnectInstructions.contains(questionID))
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive == false)
         await engine.stop()
     }
 
@@ -1223,6 +1312,7 @@ extension GreetingEngineTests {
             return
         }
         #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive)
 
         first.finishOutput(throwing: RealtimeError.network(underlying: "temporary greeting reconnect"))
         #expect(await spinUntil { clock.sleepRequests.contains { abs($0 - 0.5) < 1e-9 } })
@@ -1233,6 +1323,7 @@ extension GreetingEngineTests {
         #expect(reconnectedInstructions.contains("测试伙伴"))
         #expect(reconnectedInstructions.contains("【固定问候上下文】"))
         #expect(reconnectedInstructions.contains(questionID))
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive)
         await engine.stop()
     }
 
@@ -1279,6 +1370,253 @@ extension GreetingEngineTests {
         #expect(audioIO.flushCount >= 1)
         #expect(store.load().hasConsumedFirstGreeting)
         #expect(store.load().lastQuestionID != nil)
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.latencyRecorder.count(for: TurnMetrics.bargeInMetricKey) == 1)
+        let bargeInSamples = diagnostics.latencyRecorder.samples(for: TurnMetrics.bargeInMetricKey)
+        #expect(bargeInSamples.count == 1)
+        #expect(bargeInSamples.allSatisfy { $0.isFinite && $0 >= 0 })
+        #expect(diagnostics.latencyRecorder.count(for: TurnMetrics.answerMetricKey) == 0)
+        #expect(diagnostics.latencyRecorder.count(for: TurnMetrics.feedbackMetricKey) == 0)
+        await engine.stop()
+    }
+
+    @Test(arguments: [GreetingTrigger.debugPreview, .userRequest])
+    func validCurrentWindow1bStopPhraseCancelsInterruptibleGreeting(trigger: GreetingTrigger) async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 120, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer,
+            greetingStateStore: store
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(false)
+
+        let result = await engine.performGreeting(trigger: trigger)
+        guard case .started = result else {
+            Issue.record("Expected \(trigger) greeting to start, got \(result)")
+            await engine.stop()
+            return
+        }
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty })
+
+        audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: 61_000))
+        #expect(await spinUntilAsync {
+            await engine.currentDiagnostics().onDeviceListeningMode == .playbackStopPhrase
+        })
+
+        stopRecognizer.emitTranscript("好了别说了", isFinal: false)
+        #expect(await spinUntil {
+            recorder.count(of: .assistantSpeechEnded) == 1
+                && recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1
+        })
+        #expect(recorder.count(of: .userSpeechStarted) == 0)
+        #expect(audioIO.flushCount >= 1)
+        #expect(stopRecognizer.stopListeningCount >= 1)
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.lastMatchedStopPhrase == "别说了")
+        #expect(diagnostics.recentTurns.contains { $0.bargeInTrigger == .stopPhrase("别说了") })
+        await engine.stop()
+    }
+
+    @Test func stalePlayback1bMatchCannotCancelNextGreetingBeforeValidCurrentWindowMatch() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 120, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer,
+            greetingStateStore: store
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(false)
+
+        let first = await engine.performGreetingDebugPreview(questionID: "question.joke")
+        guard case .started = first else {
+            Issue.record("Expected first directed preview to start, got \(first)")
+            await engine.stop()
+            return
+        }
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 })
+        #expect(await engine.openPlaybackStopPhraseWindowForTesting())
+        stopRecognizer.emitTranscript("好了别说了", isFinal: false)
+        let firstDetectedAt = clock.nowSeconds
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1 })
+        #expect(await spinUntilAsync {
+            let diagnostics = await engine.currentDiagnostics()
+            let playbackTaskCount = await engine.activePlaybackTaskCount()
+            return diagnostics.turnPhase == .idle && playbackTaskCount == 0
+        })
+
+        // 明确推进时钟，构造“检测时间属于上一播放窗口、消费时已落入下一窗口”的过期命中。
+        clock.advance(by: 2.0)
+        let second = await engine.performGreetingDebugPreview(questionID: "question.today")
+        guard case .started = second else {
+            Issue.record("Expected second directed preview to start, got \(second)")
+            await engine.stop()
+            return
+        }
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 2 })
+        #expect(await engine.openPlaybackStopPhraseWindowForTesting())
+
+        // 两条命中同步入队且流消费串行：当合法当前窗口命中被处理时，前面的过期命中必然已被消费。
+        stopRecognizer.emitMatch(StopPhraseMatch(
+            matchedPhrase: "别说了",
+            transcript: "旧窗口过期命中",
+            isFinal: false,
+            detectedAt: firstDetectedAt
+        ))
+        stopRecognizer.emitTranscript("停一下", isFinal: false)
+
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 2 })
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 2)
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.recentTurns.filter { $0.bargeInTrigger == .stopPhrase("别说了") }.count == 1)
+        #expect(diagnostics.recentTurns.filter { $0.bargeInTrigger == .stopPhrase("停一下") }.count == 1)
+        await engine.stop()
+    }
+
+    @Test func repeatedPreviewValid1bStopCycleStartsNextPreviewAndReturnsIdle() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 120, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer,
+            greetingStateStore: store
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(false)
+
+        func startPreview(_ questionID: String) async -> GreetingPlaybackResult {
+            await engine.performGreetingDebugPreview(questionID: questionID)
+        }
+
+        func openCurrentPlayback1bWindow() async -> Bool {
+            await engine.openPlaybackStopPhraseWindowForTesting()
+        }
+
+        func stopCurrentPreviewWithValidMatch(expectedInterruptionCount: Int) async -> Bool {
+            stopRecognizer.emitTranscript("停一下", isFinal: false)
+            guard await spinUntil({
+                recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == expectedInterruptionCount
+            }) else { return false }
+            return await spinUntilAsync {
+                let diagnostics = await engine.currentDiagnostics()
+                let playbackTaskCount = await engine.activePlaybackTaskCount()
+                return diagnostics.turnPhase == .idle && playbackTaskCount == 0
+            }
+        }
+
+        var result = await startPreview("question.joke")
+        #expect(result == .started(questionID: "question.joke"))
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 })
+
+        // 三个完整“当前预览 → 当前窗口合法 1b → 下一次预览 started”循环。
+        for cycle in 1...3 {
+            #expect(await openCurrentPlayback1bWindow())
+            #expect(await stopCurrentPreviewWithValidMatch(expectedInterruptionCount: cycle))
+            clock.advance(by: 1.0)
+            let nextQuestionID = cycle.isMultiple(of: 2) ? "question.joke" : "question.today"
+            result = await startPreview(nextQuestionID)
+            #expect(result == .started(questionID: nextQuestionID))
+            #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == cycle + 1 })
+        }
+
+        // 第四段预览已证明“下一次能 started”；再用合法当前窗口命中收尾，验证最终无播放/轮次残留。
+        #expect(await openCurrentPlayback1bWindow())
+        #expect(await stopCurrentPreviewWithValidMatch(expectedInterruptionCount: 4))
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.turnPhase == .idle)
+        #expect(diagnostics.recentTurns.filter { $0.bargeInTrigger == .stopPhrase("停一下") }.count == 4)
+        #expect(await engine.activePlaybackTaskCount() == 0)
+        #expect(audioIO.playbackWaiterCount == 0)
+        await engine.stop()
+    }
+
+    @Test func nextGreetingWaitsForSuspended1bTeardownInsteadOfEnteringFlushWindow() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 120, chunkDurationMilliseconds: 20, clock: clock)
+        let stopRecognizer = GreetingStopSuspendingPhraseRecognizer()
+        defer { stopRecognizer.releaseStop() }
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            stopPhraseRecognizer: stopRecognizer,
+            greetingStateStore: store
+        )
+        let recorder = EventRecorder(clock: clock)
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+        await engine.setUserLookingAtScreenForTesting(false)
+
+        let first = await engine.performGreetingDebugPreview(questionID: "question.joke")
+        guard case .started = first else {
+            Issue.record("Expected first directed preview to start, got \(first)")
+            await engine.stop()
+            return
+        }
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 })
+        #expect(await engine.openPlaybackStopPhraseWindowForTesting())
+
+        stopRecognizer.emitMatch(detectedAt: clock.nowSeconds)
+        #expect(await spinUntil { stopRecognizer.isStopSuspended })
+
+        // 旧实现此时已取消旧 turn 且 playbackActive=false，但 teardown 仍挂起；
+        // 新 preview 必须真实登记为 input-discard waiter，而不是靠固定 yield 次数碰巧未调度。
+        let nextTask = Task { await engine.performGreetingDebugPreview(questionID: "question.today") }
+        #expect(await spinUntilAsync {
+            await engine.inputDiscardWaiterCountForTesting() == 1
+        })
+        #expect(recorder.count(of: .assistantSpeechStarted) == 1)
+
+        stopRecognizer.releaseStop()
+        let second = await nextTask.value
+        #expect(second == .started(questionID: "question.today"))
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 2 })
+        for _ in 0..<50 { await Task.yield() }
+        #expect(recorder.count(of: .assistantSpeechEnded) == 1)
+        #expect(await engine.activePlaybackTaskCount() == 1)
+        let diagnostics = await engine.currentDiagnostics()
+        #expect(diagnostics.turnPhase != .idle)
         await engine.stop()
     }
 
@@ -1560,6 +1898,7 @@ extension GreetingEngineTests {
         engine.interrupt()
         #expect(await spinUntil { recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 0 && recorder.count(of: .assistantSpeechEnded) == 1 })
         #expect(store.load().hasConsumedFirstGreeting)
+        #expect(await engine.currentDiagnostics().isGreetingContextNoteActive == false)
 
         first.finishOutput(throwing: RealtimeError.network(underlying: "temporary after early interrupt"))
         #expect(await spinUntil { clock.sleepRequests.contains { abs($0 - 0.5) < 1e-9 } })
@@ -1724,6 +2063,72 @@ extension GreetingEngineTests {
         })
         #expect(onlineTTS.recordedRequests.count == 3)
         #expect(offlineTTS.recordedSentences.isEmpty)
+        await engine.stop()
+    }
+
+    @Test func forcedDiagnosticPreviewRepeatsJokeWithoutConsumingFirstGreeting() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            greetingStateStore: store
+        )
+        try await startStandardEngine(engine: engine)
+        let joke = try #require(GreetingQuestion.defaultBank.first { $0.id == "question.joke" })
+
+        for iteration in 0..<2 {
+            let result = await engine.performGreetingDebugPreview(questionID: "question.joke")
+            #expect(result == .started(questionID: "question.joke"))
+            #expect(await spinUntilAsync {
+                await engine.currentDiagnostics().turnPhase == .idle
+            })
+            let snapshot = await engine.currentDiagnostics()
+            #expect(snapshot.recentTurns.first?.greetingTrigger == .debugPreview)
+            #expect(snapshot.lastGreetingTrigger == .debugPreview)
+            #expect(snapshot.lastGreetingQuestionID == "question.joke")
+            #expect(store.load().lastQuestionID == "question.joke")
+            #expect(store.load().hasConsumedFirstGreeting == false)
+            #expect(tts.recordedRequests.count == (iteration + 1) * 3)
+            #expect(tts.recordedRequests[iteration * 3 + 2].sentence == joke.text)
+        }
+        #expect(session.instructionsUpdates.count == 2)
+        #expect(session.instructionsUpdates.allSatisfy { $0.contains(joke.text) })
+        await engine.stop()
+    }
+
+    @Test func forcedDiagnosticPreviewRejectsInvalidIDsBeforeAnySideEffects() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let engine = makeGreetingHarnessEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            greetingStateStore: store
+        )
+        try await startStandardEngine(engine: engine)
+
+        for invalidID in ["question.unknown", ""] {
+            let result = await engine.performGreetingDebugPreview(questionID: invalidID)
+            #expect(result == .rejected(.unsupported))
+        }
+        #expect(session.instructionsUpdates.isEmpty)
+        #expect(tts.recordedRequests.isEmpty)
+        #expect(audioIO.enqueuedItems.isEmpty)
+        #expect(await engine.currentDiagnostics().recentTurns.isEmpty)
+        #expect(store.load().lastQuestionID == nil)
+        #expect(store.load().hasConsumedFirstGreeting == false)
         await engine.stop()
     }
 

@@ -771,18 +771,21 @@ private final class DoubaoTTSStreamRegistry: @unchecked Sendable {
         state.withLock { $0.activeStreams[id] != nil }
     }
 
-    /// TTS-5 linearization point: the active-stream check and `yield` happen atomically
-    /// in the same lock critical section. Once `remove`/`removeAll` wins the lock, no later
-    /// audio chunk can be emitted for that stream.
+    /// TTS-5 linearization is owned by remove/finish, not by yielding under the registry lock.
+    /// `AsyncThrowingStream.Continuation.yield` may resume a consumer task that is concurrently
+    /// being cancelled; doing that while holding this unfair lock can invert lock order with the
+    /// stream termination handler. A yield that loses the race with finish is dropped by the stream.
     @discardableResult
     func yield(id: UUID, chunk: AudioChunk) -> Bool {
-        state.withLock { s in
+        let continuation = state.withLock { s -> AsyncThrowingStream<AudioChunk, Error>.Continuation? in
             guard !Task.isCancelled, let entry = s.activeStreams[id] else {
-                return false
+                return nil
             }
-            entry.continuation.yield(chunk)
-            return true
+            return entry.continuation
         }
+        guard let continuation else { return false }
+        continuation.yield(chunk)
+        return true
     }
 
     @discardableResult

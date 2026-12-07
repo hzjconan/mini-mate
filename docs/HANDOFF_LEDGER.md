@@ -4,7 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[009-greeting-us1]` US1 已按用户真机验收收口，但 quickstart 量化矩阵仍未采齐：SC-006 六轮短答统计、SC-007/008/009/010；R1/T019 已由用户确认真机 3+ 轮普通对话正常，SC-006 仍不得按完整统计宣称。`docs/issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
+- `[009-greeting]` 009 US1–US3 已按用户真机验收收口；`issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
+- `[009-greeting-us3]` 非阻断观察：极端会话停止/重启时旧 DEBUG 点播结果理论上可能短暂保留，后续可在 detach/start 时主动失效；`StopPhraseMatch.detectedAt` 仍是识别回调 wall-clock 时间，后续若再遇 1b 边界问题可改为显式 window generation/token。
 - `[004 US2 离线对话]` 已按用户当前验收结果收口：19 项目标测试、549 项全量测试通过，iOS 模块及 Debug/Release 构建通过，Round 2 独立复审零阻断。iPhone 16 Pro Max（iOS 27.2.1）句向量盲验未增加命中，生产继续使用关键词与固定 fallback。「笑一个/笑一下」端到端命中偏低，原因未定位；SC-004 报告 9/10、SC-005 目测约 5 s。在线/离线混合延迟已采集 n=7（Manual commit n=5）；分模式延迟、M_bargein 与逐次网络恢复分布未采集。后续可定位两条说法的转写、匹配或动作反馈环节，再做分模式采样。
 - `[002-m1-us4 / issue-001]` 真机偶发观察：静止注视时约每 14–15 s 向左下方低头约 3 s 后回平视（2026-11-27 10 分钟 SC-006 压测期间未复现，继续观察），排查线索与取证步骤见 `docs/issues/001-periodic-bottom-left-head-drop.md`。
 - `[002-m1-avatar]` `Assets/avatar/auto-build/scripts/validate_phase1.py` 动作防穿模目前仅校验第 15 帧（独立全帧 `1..35` 实测无穿模），后续修改动作轨道时可按需扩至多帧抽检。
@@ -46,9 +47,13 @@
 - **Manual 模式 `TurnMetrics` 埋点与口径陷阱**：Manual 模式下服务端不提供 `speechEnded`，`userStoppedAt` 位于 800 ms 本地拖尾之后；`M_answer` 起点须为 `estimatedSpeechEndAt ?? userStoppedAt`（仅 Energy 本地 close 使用 `processInputChunk` 顶部 `now - closeSilenceDuration`，非 Energy/唤醒上限/flush 兜底/服务端事件一律保持 `nil` 禁止用 `userStoppedAt` 伪造 `0 ms`）；`M_feedback` 起点保留本地端点确认（SC-004 达标 ≠ 用户说完 100 ms 内见 Thinking）；`turn_first_text` 含 `turn_manual_commit`，各分段之和 ≠ `M_answer`。
 - **iOS `AVAudioEngine` VPIO 构图顺序与离页泄漏陷阱**：严禁在 `AVAudioSession` 激活且 `setVoiceProcessingEnabled(true)` 成功前访问 `engine.mainMixerNode` 或连接播放节点，否则切换 VPIO 重建图边时 `_AVAE_CheckAndReturnErr` 直接抛 Swift 无法捕获的 ObjC `NSException`；清理路径的 `playerNode.stop` / `removeTap` / `engine.stop` / `engine.reset` 须逐一独立包裹 `ObjCExceptionBridge.catching` 防半清理泄漏；`AvatarScene` 离页严禁用 `Task { [weak self] in await self?.stopConversation() }`，须同步取消流任务并移交 `AppComposition.conversationLifecycle`。
 
+- **TTS 流式 continuation 锁反转陷阱**：`FakeTTSProvider` / `DoubaoTTSProvider` 严禁在持有 `OSAllocatedUnfairLock` 时调用 `continuation.yield`，否则 stream termination handler 取同一把锁可形成死锁；锁内只取/检查 continuation 与状态，出锁后再 yield。
+- **1b 停口令与 greeting teardown 线性化陷阱**：`playback1b` 窗口须携带 `startedAt`，迟到 match 必须属于当前 turn 和当前窗口；greeting 在入口与创建伪轮前都须等待旧 1a/1b input-discard teardown 完成，避免旧全局 flush 清掉新音频。
+
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[009-greeting-us3]` 完成 US3 角色呈现/打断/上下文验证与全部 SC-006–SC-010 真机验收：新增 greeting note active 诊断、DEBUG-only 定向题入口、standard greeting 的 greeting-only `M_bargein` 采样与 DEBUG 点播拒绝原因展示；1b/greeting teardown 经 input-discard waiter 线性化，TTS-5 明确为 `cancelAll` 返回后不得再产出；`.firstSetup` 语音保护播放、`.userRequest/.debugPreview` 普通打断、note 重连窗口、上传 0 B、M_answer/M_feedback 与长期记忆排除均由用户真机确认。Round 4 独立复审零阻断，全量单测基线 **654/654（68 suites）**，MMConversation iOS 与 App simulator 构建通过。
 - `[009-greeting-us2]` 完成用户主动要求介绍 US2 并按真机验收收口：`MMAudio` 新增 `SelfIntroCommandMatcher`（保守整句 token-strip、1A kernel/wrapper、`contextualStrings` 识别偏置、本地无转写持久化）；`RealtimeTextConversationEngine` 在 gate close 云端 commit 前按 mute→stop→selfIntro 优先级拦截，清输入后分离调度 `.userRequest` greeting，诊断新增无文本 `GreetingInterceptionStatus`；Round 2 独立复审零阻断，全量单测基线 **644/644（68 suites）**，MMAudio/MMConversation iOS 与 App simulator 构建通过；用户拍板 `你到底是做什么的` 暂不纳入正例。
 - `[issue: model-valued-closing-tags]` 落地带取值闭合标签 `</kind:value>` 双轨修复：`Persona.tagProtocolInstructions` 与 `specs/003-m2-voice-conversation/contracts/tag-protocol.md` 第 4 条明确“标签是单向控制标记，不是 XML 标签，严禁输出任何 `</...>` 闭合标签”并附 1 行正向格式示例；`TagParser.parseTagShape` 将 `</kind:value>`（含冒号两侧 ASCII 空白与空值）与既有 `</kind>` 容错 3 对齐，仅静默剥离并记 `.unknownTagType("/\(closingKind)")`，不触发任何情绪/动作/指令语义，不做非法枚举别名映射；Round 1 独立复审零阻断，全量单测基线 **621/621（66 suites）**，iOS Simulator 构建通过。
 
