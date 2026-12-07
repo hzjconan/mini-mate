@@ -97,7 +97,7 @@ description: "009 小瓜自我介绍问候的任务列表"
 - [x] T036 [US1] `AvatarScene` 实现首次触发协调：读取 snapshot + store，构造 `GreetingAutoTriggerInput`；防重入；`.started` 后确认已消费并结束本次触发；rejected 不消费
 - [x] T037 [US1] `AvatarScene` 实现 MT-4 节流：同一连接 synthesis failure 最多自动重试 3 次、间隔 ≥ 10 s；连接断开/重建或重新进入前台重置计数
 - [x] T038 [P] [US1] `App/MiniMate/Screens/Debug/ConversationDebugPanel.swift`：DEBUG 增加“重置首次问候”和“播放自我介绍”（`.debugPreview`，不消费 first）；显示 trigger/questionID/context sync/interception 状态
-- [ ] T039 [US1] 真机执行 quickstart 3.1–3.4：首次触发延迟 5 次、只播一次、未出声不消费、推迟场景；结果填入 `research.md`（SC-001/002/003）
+- [x] T039 [US1] 真机执行 quickstart 3.1–3.4：首次触发延迟 5 次、只播一次、未出声不消费、推迟场景；结果填入 `research.md`（SC-001/002/003）
 
 **Checkpoint**：US1 可独立验收；首次问候不会重复打扰
 

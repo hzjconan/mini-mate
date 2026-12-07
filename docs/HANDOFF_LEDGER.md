@@ -4,7 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[009-greeting-us1]` US1 已按用户真机验收收口，但 quickstart 量化矩阵仍未采齐：SC-001 五次首块延迟、SC-006 六轮短答统计、SC-007/008/009/010；R1/T019 已由用户确认真机 3+ 轮普通对话正常，SC-006 仍不得按完整统计宣称。`docs/issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
+- `[009-greeting-us1]` US1 已按用户真机验收收口，但 quickstart 量化矩阵仍未采齐：SC-006 六轮短答统计、SC-007/008/009/010；R1/T019 已由用户确认真机 3+ 轮普通对话正常，SC-006 仍不得按完整统计宣称。`docs/issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
 - `[004 US2 离线对话]` 已按用户当前验收结果收口：19 项目标测试、549 项全量测试通过，iOS 模块及 Debug/Release 构建通过，Round 2 独立复审零阻断。iPhone 16 Pro Max（iOS 27.2.1）句向量盲验未增加命中，生产继续使用关键词与固定 fallback。「笑一个/笑一下」端到端命中偏低，原因未定位；SC-004 报告 9/10、SC-005 目测约 5 s。在线/离线混合延迟已采集 n=7（Manual commit n=5）；分模式延迟、M_bargein 与逐次网络恢复分布未采集。后续可定位两条说法的转写、匹配或动作反馈环节，再做分模式采样。
 - `[002-m1-us4 / issue-001]` 真机偶发观察：静止注视时约每 14–15 s 向左下方低头约 3 s 后回平视（2026-11-27 10 分钟 SC-006 压测期间未复现，继续观察），排查线索与取证步骤见 `docs/issues/001-periodic-bottom-left-head-drop.md`。
 - `[002-m1-avatar]` `Assets/avatar/auto-build/scripts/validate_phase1.py` 动作防穿模目前仅校验第 15 帧（独立全帧 `1..35` 实测无穿模），后续修改动作轨道时可按需扩至多帧抽检。

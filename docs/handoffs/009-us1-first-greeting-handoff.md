@@ -473,3 +473,4 @@ git status
 - 当前门禁（parser 回退后）：全量 `swift test` 620 tests / 0 failures；`swift test --filter 'GreetingContextTracker|TagParser'` 20 tests / 2 suites / 0 failures；MMConversation iOS xcodebuild 与 App simulator xcodebuild 均 BUILD SUCCEEDED。
 - 2026-12-06 用户确认真机验收并授权收口：提交前同步勾选已完成的 US1/基础任务，保留 T019/T039 等量化真机矩阵与 US2/US3 未勾选；`</kind:value>` 标签漏读作为 open issue 延后专项处理。
 - 2026-12-06 用户进一步确认 T019/R1 真机正常：mid-session update 后 3+ 轮普通对话无连接、转写或回答异常；已补勾 T019，SC-006 完整统计仍待 US3 矩阵。
+- 2026-12-06 用户完成 T039/quickstart 3.1–3.4 验收：首块延迟样本 398/303/320/342/407 ms（nearest-rank p50=342 ms、p90=407 ms，均 < 3 s），只播一次、未出声不消费与推迟触发均确认通过；已补勾 T039。
