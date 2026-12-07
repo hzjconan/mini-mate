@@ -4,7 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[009-greeting-us1]` US1 已按用户真机验收收口，但 quickstart 量化矩阵仍未采齐：SC-001 五次首块延迟、SC-006 六轮短答统计、SC-007/008/009/010；R1 session.update 与“好的”承接仅为初步真机通过。`issues/model-valued-closing-tags.md` 仍 open：模型偶发 `</kind:value>`，当前 parser 已回退不兜底，后续单独做 prompt/协议治理。
+- `[009-greeting-us1]` US1 已按用户真机验收收口，但 quickstart 量化矩阵仍未采齐：SC-001 五次首块延迟、SC-006 六轮短答统计、SC-007/008/009/010；R1 session.update 与“好的”承接仅为初步真机通过。`docs/issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
 - `[004 US2 离线对话]` 已按用户当前验收结果收口：19 项目标测试、549 项全量测试通过，iOS 模块及 Debug/Release 构建通过，Round 2 独立复审零阻断。iPhone 16 Pro Max（iOS 27.2.1）句向量盲验未增加命中，生产继续使用关键词与固定 fallback。「笑一个/笑一下」端到端命中偏低，原因未定位；SC-004 报告 9/10、SC-005 目测约 5 s。在线/离线混合延迟已采集 n=7（Manual commit n=5）；分模式延迟、M_bargein 与逐次网络恢复分布未采集。后续可定位两条说法的转写、匹配或动作反馈环节，再做分模式采样。
 - `[002-m1-us4 / issue-001]` 真机偶发观察：静止注视时约每 14–15 s 向左下方低头约 3 s 后回平视（2026-11-27 10 分钟 SC-006 压测期间未复现，继续观察），排查线索与取证步骤见 `docs/issues/001-periodic-bottom-left-head-drop.md`。
 - `[002-m1-avatar]` `Assets/avatar/auto-build/scripts/validate_phase1.py` 动作防穿模目前仅校验第 15 帧（独立全帧 `1..35` 实测无穿模），后续修改动作轨道时可按需扩至多帧抽检。
@@ -48,6 +48,8 @@
 
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
+
+- `[issue: model-valued-closing-tags]` 落地带取值闭合标签 `</kind:value>` 双轨修复：`Persona.tagProtocolInstructions` 与 `specs/003-m2-voice-conversation/contracts/tag-protocol.md` 第 4 条明确“标签是单向控制标记，不是 XML 标签，严禁输出任何 `</...>` 闭合标签”并附 1 行正向格式示例；`TagParser.parseTagShape` 将 `</kind:value>`（含冒号两侧 ASCII 空白与空值）与既有 `</kind>` 容错 3 对齐，仅静默剥离并记 `.unknownTagType("/\(closingKind)")`，不触发任何情绪/动作/指令语义，不做非法枚举别名映射；Round 1 独立复审零阻断，全量单测基线 **621/621（66 suites）**，iOS Simulator 构建通过。
 
 - `[009-greeting-us1]` 完成首次自动问候 US1 与真机验收返工：`MMConversation` 新增固定脚本/planner/state store/auto-trigger policy 与 `performGreeting`，`RealtimeTextSession` 新增 `updateInstructions`（Bailian FIFO sender loop + ACK shadow + unknown-error poison），`.firstSetup` 语音层保护播放；`AvatarScreen` 自动触发，DEBUG 预览/重置；固定问候 note 第一轮后续完成后 best-effort clear。Round 4 + 验收返工 Round 2 独立复审零阻断，全量单测基线 **620/620**，MMConversation iOS 与 App simulator 构建通过；US2/US3 未开始，量化真机矩阵待办。
 - `[009-avatar-first-launch]` 完成首屏 avatar-first 并经真机验收：`HomeView` 收敛为 `NavigationStack { AvatarScreen() }`；`AvatarScreen` 导航栏右上齿轮 push `SettingsView`；移除 M0 占位计数器与 `-showAvatar` 特判；Round 1 独立复审零阻断，全量单测 **549/549（61 suites）**，Debug/Release 模拟器构建通过。

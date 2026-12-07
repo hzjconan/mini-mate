@@ -331,14 +331,77 @@ struct TagParserTests {
         #expect(streamed.warnings == whole.warnings)
     }
 
-    @Test("零误伤：不拦截 [...]、无冒号尖括号、中文尖括号、空尖括号、非法首字符")
+    @Test("零误伤：不拦截 [...]、无冒号尖括号、中文尖括号、空尖括号、非法首字符与非协议斜杠尖括号")
     func nonTagBracketsAndSquareBracketsPreserved() {
-        let input = "[笑声] 1<2 and 3>2 <你好> <> </> <_bad:1> <12:30> <word word>"
+        let input = "[笑声] 1<2 and 3>2 <你好> <> </> <_bad:1> <12:30> <word word> </:val> </12:30> </_bad:1> </emo:中文> </a:b:c> </ emo:neutral>"
         var parser = TagParser()
         let out = parser.feed(input) + parser.finish()
 
         #expect(coalescingText(out) == [.text(input)])
         #expect(parser.warnings.isEmpty)
+    }
+
+    @Test("容错 3b：带取值闭合标签 </kind:value> 静默剥离、不触发语义且逐字流式一致")
+    func valuedClosingTagsStrippedWithoutSemanticTrigger() {
+        // 1) 真机复现：<user:calm><emo:gently>嗯，知道啦。</emo:gently>
+        let repro1 = "<user:calm><emo:gently>嗯，知道啦。</emo:gently>"
+        var p1 = TagParser()
+        let out1 = p1.feed(repro1) + p1.finish()
+        #expect(out1 == [
+            .userEmotion(.calm),
+            .text("嗯，知道啦。"),
+        ])
+        #expect(p1.warnings == [
+            TagParseWarning(rawTag: "<emo:gently>", reason: .unknownEmotion("gently")),
+            TagParseWarning(rawTag: "</emo:gently>", reason: .unknownTagType("/emo")),
+        ])
+
+        // 2) 成对标签不重复触发动作或污染后续情绪
+        let paired = "<emo:happy>太好了！</emo:happy><act:nod>走吧</act:nod><emo:neutral>嗯</emo:neutral>"
+        var pPaired = TagParser()
+        let outPaired = pPaired.feed(paired) + pPaired.finish()
+        #expect(outPaired == [
+            .emotion(.happy),
+            .text("太好了！"),
+            .action(.nod),
+            .text("走吧"),
+            .emotion(.neutral),
+            .text("嗯"),
+        ])
+        #expect(pPaired.warnings == [
+            TagParseWarning(rawTag: "</emo:happy>", reason: .unknownTagType("/emo")),
+            TagParseWarning(rawTag: "</act:nod>", reason: .unknownTagType("/act")),
+            TagParseWarning(rawTag: "</emo:neutral>", reason: .unknownTagType("/emo")),
+        ])
+
+        // 3) 空白、空值、指令与未知标签名闭合变体均静默剥离
+        let variants = "前</emo : neutral>中</cmd:photo>后</emo:></audio_tag:laugh>"
+        var pVariants = TagParser()
+        let outVariants = coalescingText(pVariants.feed(variants) + pVariants.finish())
+        #expect(outVariants == [.text("前中后")])
+        #expect(pVariants.warnings == [
+            TagParseWarning(rawTag: "</emo : neutral>", reason: .unknownTagType("/emo")),
+            TagParseWarning(rawTag: "</cmd:photo>", reason: .unknownTagType("/cmd")),
+            TagParseWarning(rawTag: "</emo:>", reason: .unknownTagType("/emo")),
+            TagParseWarning(rawTag: "</audio_tag:laugh>", reason: .unknownTagType("/audio_tag")),
+        ])
+
+        // 4) 单字符流式切分一致性断言
+        for sample in [repro1, paired, variants] {
+            var whole = TagParser()
+            let expected = coalescingText(whole.feed(sample) + whole.finish())
+            let expectedWarnings = whole.warnings
+
+            var streamed = TagParser()
+            var actual: [TaggedSegment] = []
+            for ch in sample {
+                actual.append(contentsOf: streamed.feed(String(ch)))
+            }
+            actual.append(contentsOf: streamed.finish())
+
+            #expect(coalescingText(actual) == expected)
+            #expect(streamed.warnings == expectedWarnings)
+        }
     }
 
     @Test("容错 4：已知标签缺冒号畸形（<act>nod> / <act>leanBack> / <emo>playful> / <act>unknownAct> / <act>你好）与逐字流式一致")

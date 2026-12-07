@@ -98,7 +98,7 @@ public struct Persona: Sendable, Equatable {
         return try parse(markdown: content)
     }
 
-    /// 标签协议说明（逐字对齐 `contracts/tag-protocol.md:60-79`；枚举列表从 `MMCore` `allCases` 动态拼接防漂移）。
+    /// 标签协议说明（逐字对齐 `contracts/tag-protocol.md:60-80`；枚举列表从 `MMCore` `allCases` 动态拼接防漂移）。
     public static func tagProtocolInstructions(includeCommandInstructions: Bool = true) -> String {
         let userEmotions = UserEmotion.allCases.map(\.rawValue).joined(separator: ", ")
         let emotions = EmotionTag.allCases.map(\.rawValue).joined(separator: ", ")
@@ -113,7 +113,8 @@ public struct Persona: Sendable, Equatable {
             "3. 需要做动作时，在对应位置插入 <act:动作>，",
             "   取值只能是：\(actions)。",
             "   用户让你做动作（如\"转个圈\"\"笑一个\"）时，必须插入对应动作。",
-            "4. 标签不会被念出来，不要解释标签。",
+            "4. 标签是单向控制标记，不是 XML 标签，严禁输出任何 </...> 闭合标签；标签不会被念出来，不要解释标签。",
+            "   格式示例：<user:calm><emo:gentle>今天辛苦啦。<act:nod>先歇会儿吧。",
             "5. 当用户的语气和文字含义不一致时（例如低落地说\"我没事\"），必须以声音语气为准来回应；开心或轻松地说\"我没事\"时不得只因为文字像否定就标 sad，听不出明显负面情绪时标 calm。",
         ]
 
