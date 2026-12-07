@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-20
 
-**Status**: Draft
+**Status**: In Progress
 
 **Input**: `docs/tech-selection.md` v3.1 第 4.6、4.8、4.9 节与第 7 章 M3："会话记忆 + 离线模式 + 预置短句 +（可选）本地快速指令"
 

@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-20
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: `docs/tech-selection.md` v3.2 第 7 章 M0："开发者账号签名、真机跑通空工程；一次性能力探测"
 

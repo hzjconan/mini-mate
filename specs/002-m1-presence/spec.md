@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-20
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: `docs/tech-selection.md` v3.1 第 4.1、4.2、4.11 节与第 7 章 M1："感知层 + 情绪状态机 v0 + 形象渲染"
 

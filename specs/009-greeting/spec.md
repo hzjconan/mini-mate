@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-06
 
-**Status**: Draft
+**Status**: In Progress
 
 **Depends On**: 003（在线语音对话、情感 TTS、打断与事件管线）、004（在线 / 离线切换与端侧语音指令基础设施）
 

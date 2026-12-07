@@ -4,7 +4,7 @@
 
 **Created**: 2026-11-20
 
-**Status**: Draft
+**Status**: Done
 
 **Input**: `docs/tech-selection.md` v3.8 第 4.3–4.7 节与第 7 章 M2a/M2b。已确定的需求：免唤醒一直听；听得出语气；同一预置音色并随情绪变化语气；支架外放、短聊。架构为方案 B（实时语音模型只出文字 + 情感 TTS），方案 C 备选。
 
