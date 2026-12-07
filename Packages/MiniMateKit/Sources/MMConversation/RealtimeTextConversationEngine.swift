@@ -418,6 +418,7 @@ private actor EngineActor {
     private var lastGreetingTrigger: GreetingTrigger?
     private var lastGreetingQuestionID: String?
     private var lastGreetingFirstAudioLatencyMs: Double?
+    private var lastGreetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated
     private var greetingContextClearTask: Task<Void, Never>?
 
     private struct RemoteGreetingContextNoteState {
@@ -808,7 +809,10 @@ private actor EngineActor {
 
     // MARK: - 009 fixed greeting
 
-    private func greetingRejectionReason(ignoringInFlight: Bool = false) -> GreetingRejectionReason? {
+    private func greetingRejectionReason(
+        ignoringInFlight: Bool = false,
+        ignoringActiveTurn: Bool = false
+    ) -> GreetingRejectionReason? {
         guard isStarted, !isStopping else { return .notConnected }
         if !ignoringInFlight, greetingInFlight { return .engineBusy }
         // 离线传输切换本身会确定性拆除云端 session；若先查 connected，offlineTransport 永不可达。
@@ -816,7 +820,7 @@ private actor EngineActor {
         guard !isOfflineTransport else { return .offlineTransport }
         guard connectionState == .connected, session != nil, !isReconnecting else { return .notConnected }
         guard !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return .mutedOrPaused }
-        guard turnCoordinator.activeTurnID == nil, !playbackActive, !repliesHeld else { return .engineBusy }
+        guard (ignoringActiveTurn || turnCoordinator.activeTurnID == nil), !playbackActive, !repliesHeld else { return .engineBusy }
         guard greetingStateStore != nil else { return .unsupported }
         return nil
     }
@@ -905,6 +909,16 @@ private actor EngineActor {
         lastGreetingFirstAudioLatencyMs = latencyMs
         emitCurrentDiagnostics()
         return .started(questionID: script.questionID)
+    }
+
+    private func recordUserRequestGreetingInterceptionOutcome(_ result: GreetingPlaybackResult) {
+        switch result {
+        case .started:
+            lastGreetingInterceptionStatus = .intercepted
+        case .rejected:
+            lastGreetingInterceptionStatus = .rejectedAfterClear
+        }
+        emitCurrentDiagnostics()
     }
 
     private func updateInstructionsWithGreetingDeadline(
@@ -1042,7 +1056,9 @@ private actor EngineActor {
                 await stopPhraseRecognizer?.startListening(phrases: combined, contextualStrings: combined)
             case .postBargeIn1a:
                 let combined = Self.deduplicated(params.stopPhrases + config.voiceCommandParams.mutePhrases)
-                let contextual = Self.deduplicated(config.voiceCommandParams.wakeContextualStrings + combined)
+                let contextual = Self.deduplicated(
+                    config.voiceCommandParams.wakeContextualStrings + combined + SelfIntroCommandMatcher.contextualStrings
+                )
                 await stopPhraseRecognizer?.startListening(phrases: combined, contextualStrings: contextual)
             case .inactive, .listeningMuteCheck, .mutedWake:
                 break
@@ -1756,7 +1772,7 @@ private actor EngineActor {
             config.bargeInParams.stopPhrases + config.voiceCommandParams.mutePhrases
         )
         let contextual = Self.deduplicated(
-            config.voiceCommandParams.wakeContextualStrings + phrases
+            config.voiceCommandParams.wakeContextualStrings + phrases + SelfIntroCommandMatcher.contextualStrings
         )
         await recognizer.startListening(phrases: phrases, contextualStrings: contextual)
         let currentStatus = await recognizer.status
@@ -1829,7 +1845,7 @@ private actor EngineActor {
 
         let phrases = config.voiceCommandParams.mutePhrases
         let contextual = Self.deduplicated(
-            config.voiceCommandParams.wakeContextualStrings + phrases
+            config.voiceCommandParams.wakeContextualStrings + phrases + SelfIntroCommandMatcher.contextualStrings
         )
         await recognizer.startListening(phrases: phrases, contextualStrings: contextual)
         let currentStatus = await recognizer.status
@@ -2098,6 +2114,20 @@ private actor EngineActor {
             } else if case .listeningMuteCheck = voiceWindowMode {
                 await stopStopPhraseWindow()
             }
+            let recognizerCannotTranscribe: Bool = {
+                switch cachedStopPhraseStatus {
+                case .permissionDenied, .unavailable:
+                    return true
+                case .idle, .requestingPermission, .listening:
+                    return false
+                }
+            }()
+            if turnCoordinator.phase == .listening,
+               turnCoordinator.activeTurnID != nil,
+               recognizerCannotTranscribe
+            {
+                lastGreetingInterceptionStatus = .noTranscript
+            }
             return false
         }
 
@@ -2107,7 +2137,8 @@ private actor EngineActor {
         let transcript = await stopPhraseRecognizer?.lastTranscript
         await stopStopPhraseWindow()
 
-        guard let transcript else {
+        guard let transcript, !transcript.isEmpty else {
+            lastGreetingInterceptionStatus = .noTranscript
             return false
         }
 
@@ -2162,47 +2193,84 @@ private actor EngineActor {
         }
 
         // 2) 次判 US4 纯停播词（仅 1a 打断后 Listening 允许）
-        guard allowPureStop,
-              StopPhraseMatcher.isStopPhraseOnly(transcript, phrases: config.bargeInParams.stopPhrases)
-        else {
-            return false
-        }
-        guard isStarted,
-              !isStopping,
-              turnCoordinator.phase == .listening,
-              turnCoordinator.activeTurnID == turnID
-        else {
+        if allowPureStop,
+           StopPhraseMatcher.isStopPhraseOnly(transcript, phrases: config.bargeInParams.stopPhrases)
+        {
+            guard isStarted,
+                  !isStopping,
+                  turnCoordinator.phase == .listening,
+                  turnCoordinator.activeTurnID == turnID
+            else {
+                return true
+            }
+
+            let matcher = StopPhraseMatcher(phrases: config.bargeInParams.stopPhrases)
+            let matched = matcher.match(in: transcript)
+            lastStopPhraseTranscript = transcript
+            if let matched {
+                lastMatchedStopPhrase = matched
+            }
+            if var record = debugRecords[turnID], let matched {
+                record.bargeInTrigger = .stopPhrase(matched)
+                debugRecords[turnID] = record
+            }
+
+            _ = turnCoordinator.cancelActiveTurn()
+            recordingTurns.removeValue(forKey: turnID)
+            voiceGate.reset()
+            updateGateState(resolvedClosedGateState())
+            let interruptedSession = session
+            inputDiscardDepth += 1
+            defer { finishInputDiscard() }
+            await interruptedSession?.clearInputBuffer()
+            await cancelRuntimeAndPlayback(turnID: turnID)
+            archiveTurnIfNeeded(turnID)
+
+            guard isStarted, !isStopping else {
+                return true
+            }
+            // 发出 .assistantSpeechInterrupted(.stopPhrase) 使情绪状态机从 Listening 平滑回到 Attending/Idle 且不破坏既有 pout
+            emit(.assistantSpeechInterrupted(.stopPhrase))
             return true
         }
 
-        let matcher = StopPhraseMatcher(phrases: config.bargeInParams.stopPhrases)
-        let matched = matcher.match(in: transcript)
-        lastStopPhraseTranscript = transcript
-        if let matched {
-            lastMatchedStopPhrase = matched
-        }
-        if var record = debugRecords[turnID], let matched {
-            record.bargeInTrigger = .stopPhrase(matched)
-            debugRecords[turnID] = record
-        }
+        // 3) 自我介绍请求（IN-1：与 mute/stop 同一转写副本，不重启识别器）
+        if SelfIntroCommandMatcher().matches(transcript) {
+            guard isStarted,
+                  !isStopping,
+                  turnCoordinator.phase == .listening,
+                  turnCoordinator.activeTurnID == turnID
+            else {
+                return true
+            }
+            // IN-3：清除输入前在 actor 内线性化确认无硬阻塞；ignoringActiveTurn 是因为本轮即将被取消。
+            guard greetingRejectionReason(ignoringActiveTurn: true) == nil else {
+                lastGreetingInterceptionStatus = .hardBlocked
+                return false
+            }
 
-        _ = turnCoordinator.cancelActiveTurn()
-        recordingTurns.removeValue(forKey: turnID)
-        voiceGate.reset()
-        updateGateState(resolvedClosedGateState())
-        let interruptedSession = session
-        inputDiscardDepth += 1
-        defer { finishInputDiscard() }
-        await interruptedSession?.clearInputBuffer()
-        await cancelRuntimeAndPlayback(turnID: turnID)
-        archiveTurnIfNeeded(turnID)
+            _ = turnCoordinator.cancelActiveTurn()
+            recordingTurns.removeValue(forKey: turnID)
+            voiceGate.reset()
+            updateGateState(resolvedClosedGateState())
+            let interceptedSession = session
+            inputDiscardDepth += 1
+            await interceptedSession?.clearInputBuffer()
+            await cancelRuntimeAndPlayback(turnID: turnID)
+            archiveTurnIfNeeded(turnID)
+            finishInputDiscard()
 
-        guard isStarted, !isStopping else {
+            // 分离调用：performGreeting 的 ack 等待不得阻塞串行 input loop（PB-7）。
+            Task { [weak self] in
+                guard let self else { return }
+                let result = await self.performGreeting(trigger: .userRequest)
+                await self.recordUserRequestGreetingInterceptionOutcome(result)
+            }
             return true
         }
-        // 发出 .assistantSpeechInterrupted(.stopPhrase) 使情绪状态机从 Listening 平滑回到 Attending/Idle 且不破坏既有 pout
-        emit(.assistantSpeechInterrupted(.stopPhrase))
-        return true
+
+        lastGreetingInterceptionStatus = .noMatch
+        return false
     }
 
     private func stopStopPhraseWindow() async {
@@ -4225,7 +4293,8 @@ private actor EngineActor {
             lastGreetingTrigger: lastGreetingTrigger,
             lastGreetingQuestionID: lastGreetingQuestionID,
             greetingContextSyncStatus: greetingContextSyncStatus,
-            lastGreetingFirstAudioLatencyMs: lastGreetingFirstAudioLatencyMs
+            lastGreetingFirstAudioLatencyMs: lastGreetingFirstAudioLatencyMs,
+            greetingInterceptionStatus: lastGreetingInterceptionStatus
         )
     }
 }

@@ -94,6 +94,7 @@ struct ConversationDebugPanel: View {
                 LabeledContent("最近触发", value: scene.conversationDiagnostics.lastGreetingTrigger?.rawValue ?? "—")
                 LabeledContent("最近问题 ID", value: scene.conversationDiagnostics.lastGreetingQuestionID ?? "—")
                 LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.greetingContextSyncStatus))
+                LabeledContent("主动拦截", value: scene.conversationDiagnostics.greetingInterceptionStatus.rawValue)
                 LabeledContent(
                     "首块延迟",
                     value: scene.conversationDiagnostics.lastGreetingFirstAudioLatencyMs.map { String(format: "%.0f ms", $0) } ?? "—"

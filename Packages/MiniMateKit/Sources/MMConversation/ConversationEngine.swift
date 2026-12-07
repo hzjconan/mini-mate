@@ -117,6 +117,16 @@ public enum GreetingContextSyncStatus: Sendable, Equatable {
     case failed(String)
 }
 
+/// 009 US2：最近一次注视期命令检查窗在 gate close 时的自我介绍拦截结果；纯枚举，绝不含转写原文。
+public enum GreetingInterceptionStatus: String, Sendable, Equatable {
+    case notYetEvaluated
+    case noTranscript
+    case noMatch
+    case hardBlocked
+    case intercepted
+    case rejectedAfterClear
+}
+
 /// US5 端侧语音识别窗口当前运行模式（调试诊断展示）。
 public enum OnDeviceListeningMode: String, Sendable, Equatable {
     case inactive
@@ -164,6 +174,7 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var lastGreetingQuestionID: String?
     public var greetingContextSyncStatus: GreetingContextSyncStatus
     public var lastGreetingFirstAudioLatencyMs: Double?
+    public var greetingInterceptionStatus: GreetingInterceptionStatus
 
     public init(
         connectionState: ConnectionState,
@@ -198,7 +209,8 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         lastGreetingTrigger: GreetingTrigger? = nil,
         lastGreetingQuestionID: String? = nil,
         greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded,
-        lastGreetingFirstAudioLatencyMs: Double? = nil
+        lastGreetingFirstAudioLatencyMs: Double? = nil,
+        greetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -233,6 +245,7 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.lastGreetingQuestionID = lastGreetingQuestionID
         self.greetingContextSyncStatus = greetingContextSyncStatus
         self.lastGreetingFirstAudioLatencyMs = lastGreetingFirstAudioLatencyMs
+        self.greetingInterceptionStatus = greetingInterceptionStatus
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {

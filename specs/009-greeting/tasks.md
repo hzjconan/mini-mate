@@ -28,8 +28,8 @@ description: "009 小瓜自我介绍问候的任务列表"
 
 - [x] T004 [P] `Kit/Tests/MMConversationTests/GreetingPlannerTests.swift`：GS-1–GS-5、GP-1–GP-7（先写失败测试），断言固定两句逐字文本、3 句、`happy/gentle/playful`、开头 `wave`、catalogVersion、跨启动 lastQuestionID 输入排除
 - [x] T005 `Kit/Sources/MMConversation/Greeting.swift`：实现 `GreetingQuestion`、`GreetingLine`、`GreetingScript`、`GreetingPlanner` 与默认问题池；不提供网络 / UI 依赖
-- [ ] T006 [P] `Kit/Tests/MMAudioTests/SelfIntroCommandMatcherTests.swift`：SI-P1–P10 全 true、SI-N1–N10 全 false、空串 / 纯标点 / 只叫“小瓜”/ 长句附加任务（先写失败测试）
-- [ ] T007 `Kit/Sources/MMAudio/SelfIntroCommandMatcher.swift`：实现 normalize 与保守整句匹配；暴露供识别偏置使用的 `contextualStrings`（匹配本身仍以 matcher 规则为准）
+- [x] T006 [P] `Kit/Tests/MMAudioTests/SelfIntroCommandMatcherTests.swift`：SI-P1–P10 全 true、SI-N1–N10 全 false、空串 / 纯标点 / 只叫“小瓜”/ 长句附加任务（先写失败测试）
+- [x] T007 `Kit/Sources/MMAudio/SelfIntroCommandMatcher.swift`：实现 normalize 与保守整句匹配；暴露供识别偏置使用的 `contextualStrings`（匹配本身仍以 matcher 规则为准）
 - [x] T008 [P] `Kit/Tests/MMConversationTests/GreetingAutoTriggerPolicyTests.swift`：AT-1–AT-7 与优先级冲突矩阵（先写失败测试）
 - [x] T009 `Kit/Sources/MMConversation/GreetingAutoTriggerPolicy.swift`（或并入 `Greeting.swift`）：实现 input / evaluation / policy
 - [x] T010 [P] `Kit/Tests/MMConversationTests/GreetingStateStoreTests.swift`：默认值、保存 first、保存/恢复 lastQuestionID、reset、独立 suite 隔离、非法/空 ID 容错（先写失败测试）
@@ -109,11 +109,11 @@ description: "009 小瓜自我介绍问候的任务列表"
 
 **Independent Test**：quickstart 第 4 节。
 
-- [ ] T040 [P] [US2] `Kit/Tests/MMConversationTests/GreetingInterceptionTests.swift`：fake recognizer 最新可用转写命中时 clearInputBuffer、不 finishUserTurn、播放 `.userRequest`；mute 优先于 selfIntro；纯停口令优先级不回退；未命中仍普通 commit（先写）
-- [ ] T041 [P] [US2] `Kit/Tests/MMConversationTests/GreetingInterceptionTests.swift`：识别器 unavailable / 空转写 / 权限 denied 时按普通在线路径且诊断不保存转写；holdReplies 或硬阻塞时不拦截而普通 commit；极端拒绝不崩溃（先写）
-- [ ] T042 [US2] `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：在 `interceptVoiceCommandOnGateCloseIfNeeded` 现有 mute / stop 判断后追加 selfIntro 匹配；先线性化确认可播放，再清输入、取消旧轮、播放 greeting
-- [ ] T043 [US2] `RealtimeTextConversationEngine` 启动 `listeningMuteCheck` / `postBargeIn1a` 端侧窗口时，把 `SelfIntroCommandMatcher.contextualStrings` 合并进 contextualStrings（去重，只作识别偏置）
-- [ ] T044 [US2] 真机执行 quickstart 4.1–4.3：SI-P/SI-N corpus 与识别不可用降级；结果填入 `research.md` R2（SC-004/005）
+- [x] T040 [P] [US2] `Kit/Tests/MMConversationTests/GreetingInterceptionTests.swift`：fake recognizer 最新可用转写命中时 clearInputBuffer、不 finishUserTurn、播放 `.userRequest`；mute 优先于 selfIntro；纯停口令优先级不回退；未命中仍普通 commit（先写）
+- [x] T041 [P] [US2] `Kit/Tests/MMConversationTests/GreetingInterceptionTests.swift`：识别器 unavailable / 空转写 / 权限 denied 时按普通在线路径且诊断不保存转写；holdReplies 或硬阻塞时不拦截而普通 commit；极端拒绝不崩溃（先写）
+- [x] T042 [US2] `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：在 `interceptVoiceCommandOnGateCloseIfNeeded` 现有 mute / stop 判断后追加 selfIntro 匹配；先线性化确认可播放，再清输入、取消旧轮、播放 greeting
+- [x] T043 [US2] `RealtimeTextConversationEngine` 启动 `listeningMuteCheck` / `postBargeIn1a` 端侧窗口时，把 `SelfIntroCommandMatcher.contextualStrings` 合并进 contextualStrings（去重，只作识别偏置）
+- [x] T044 [US2] 真机执行 quickstart 4.1–4.3：SI-P/SI-N corpus 与识别不可用降级；结果填入 `research.md` R2（SC-004/005）
 
 **Checkpoint**：US2 可独立验收；命中路径无云端重复回答
 
