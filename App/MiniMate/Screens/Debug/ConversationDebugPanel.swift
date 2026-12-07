@@ -89,6 +89,33 @@ struct ConversationDebugPanel: View {
             }
 
             #if DEBUG
+            Section("自我介绍问候（009）") {
+                LabeledContent("轮次阶段", value: turnPhaseLabel(scene.conversationDiagnostics.turnPhase))
+                LabeledContent("最近触发", value: scene.conversationDiagnostics.lastGreetingTrigger?.rawValue ?? "—")
+                LabeledContent("最近问题 ID", value: scene.conversationDiagnostics.lastGreetingQuestionID ?? "—")
+                LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.greetingContextSyncStatus))
+                LabeledContent(
+                    "首块延迟",
+                    value: scene.conversationDiagnostics.lastGreetingFirstAudioLatencyMs.map { String(format: "%.0f ms", $0) } ?? "—"
+                )
+                HStack(spacing: 10) {
+                    Button("播放自我介绍") {
+                        scene.playGreetingDebugPreview()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!scene.isConversationRunning)
+
+                    Button("重置首次问候", role: .destructive) {
+                        scene.resetFirstGreetingForDebug()
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .controlSize(.small)
+                Text("预览不消费首次机会，但会记录本次预览问题 ID；重置用于真机重新验收 AT-1…AT-7。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             // DEBUG 临时诊断：TTS 网络探针；根因确认并修复后应移除。
             Section("TTS 网络探针（临时诊断）") {
                 Button {
@@ -555,6 +582,24 @@ struct ConversationDebugPanel: View {
         case .connected: return "已连接"
         case .reconnecting(let attempt): return "重连中（第 \(attempt) 次）"
         case .lost: return "已断开"
+        }
+    }
+
+    private func turnPhaseLabel(_ phase: TurnPhase) -> String {
+        switch phase {
+        case .idle: return "空闲"
+        case .listening: return "聆听中"
+        case .thinking: return "思考中"
+        case .speaking: return "播放中"
+        }
+    }
+
+    private func greetingSyncLabel(_ status: GreetingContextSyncStatus) -> String {
+        switch status {
+        case .notNeeded: return "无需同步"
+        case .pending: return "同步中"
+        case .synced: return "已同步"
+        case .failed(let message): return "失败：\(message)"
         }
     }
 

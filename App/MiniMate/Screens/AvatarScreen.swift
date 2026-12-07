@@ -139,6 +139,11 @@ final class AvatarScene {
     @ObservationIgnored private var conversationStreamTask: Task<Void, Never>?
     @ObservationIgnored private var conversationDiagnosticsTask: Task<Void, Never>?
     @ObservationIgnored private var conversationLifecycleGeneration: UInt64 = 0
+    @ObservationIgnored private var isAvatarScreenVisible = false
+    @ObservationIgnored private var firstGreetingTask: Task<Void, Never>?
+    @ObservationIgnored private var firstGreetingFailureCount = 0
+    @ObservationIgnored private var lastFirstGreetingFailureAt: TimeInterval?
+    @ObservationIgnored private var lastGreetingConnectionState: ConnectionState = .lost
     #if DEBUG
     @ObservationIgnored private var ttsNetworkProbeTask: Task<Void, Never>?
     #endif
@@ -477,6 +482,8 @@ final class AvatarScene {
 
     func handleForeground() async {
         sceneLifecycle.enterForeground()
+        firstGreetingFailureCount = 0
+        lastFirstGreetingFailureAt = nil
         composition?.recoverMemory()
         if perceptionTask != nil {
             setIdleTimerDisabled(true)
@@ -484,6 +491,7 @@ final class AvatarScene {
             await startPerception()
         }
         await startConversation()
+        evaluateFirstGreetingTrigger()
     }
 
     func setDebugPanelPresented(_ presented: Bool) {
@@ -588,7 +596,18 @@ final class AvatarScene {
         isRunningStabilityTest = false
     }
 
+    func handleScreenAppear() {
+        let wasVisible = isAvatarScreenVisible
+        isAvatarScreenVisible = true
+        if !wasVisible {
+            firstGreetingFailureCount = 0
+            lastFirstGreetingFailureAt = nil
+        }
+        evaluateFirstGreetingTrigger()
+    }
+
     func handleScreenDisappear() {
+        isAvatarScreenVisible = false
         if !isDebugPanelPresented {
             #if DEBUG
             cancelTTSNetworkProbe()
@@ -852,7 +871,9 @@ final class AvatarScene {
             return
         }
         conversationDiagnostics = diagnostics
+        lastGreetingConnectionState = diagnostics.connectionState
         startConversationStreamTasks(engine: engine)
+        evaluateFirstGreetingTrigger()
     }
 
     @discardableResult
@@ -861,6 +882,8 @@ final class AvatarScene {
         isStartingConversation = false
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
+        firstGreetingTask?.cancel()
+        firstGreetingTask = nil
         conversationStreamTask = nil
         conversationDiagnosticsTask = nil
         conversationEngine = nil
@@ -908,6 +931,88 @@ final class AvatarScene {
     }
     #endif
 
+    private func evaluateFirstGreetingTrigger() {
+        guard let composition, let engine = conversationEngine else {
+            lastGreetingConnectionState = .lost
+            return
+        }
+        let snapshot = conversationDiagnostics
+        if snapshot.connectionState != lastGreetingConnectionState {
+            if case .connected = snapshot.connectionState {
+                if case .connected = lastGreetingConnectionState {
+                } else {
+                    firstGreetingFailureCount = 0
+                    lastFirstGreetingFailureAt = nil
+                }
+            }
+            lastGreetingConnectionState = snapshot.connectionState
+        }
+        guard firstGreetingTask == nil else { return }
+
+        let store = composition.greetingStateStore
+        let isMuted: Bool
+        let isCapturePaused: Bool
+        if case .muted = snapshot.gateState {
+            isMuted = true
+        } else {
+            isMuted = false
+        }
+        if case .paused = snapshot.gateState {
+            isCapturePaused = true
+        } else {
+            isCapturePaused = false
+        }
+        let input = GreetingAutoTriggerInput(
+            hasConsumedFirstGreeting: store.load().hasConsumedFirstGreeting,
+            connectionState: snapshot.connectionState,
+            isEngineIdle: snapshot.turnPhase == .idle,
+            isAvatarScreenVisible: isAvatarScreenVisible,
+            isAppActive: isSceneActive,
+            isMuted: isMuted,
+            isCapturePaused: isCapturePaused,
+            isOfflineTransport: snapshot.offlineStatus != .inactive
+        )
+        let evaluation = GreetingAutoTriggerPolicy.evaluate(input)
+        guard evaluation.shouldFire else { return }
+
+        let now = clock.now.timeIntervalSince1970
+        if firstGreetingFailureCount >= 3 { return }
+        if let lastFailure = lastFirstGreetingFailureAt, now - lastFailure < 10 { return }
+
+        firstGreetingTask = Task { [weak self, engine, store] in
+            let result = await engine.performGreeting(trigger: .firstSetup)
+            guard let self, !Task.isCancelled else { return }
+            switch result {
+            case .started:
+                // performGreeting 必须先写 store 再返回；这里读取一次以确认持久状态已经落地。
+                _ = store.load().hasConsumedFirstGreeting
+                self.firstGreetingFailureCount = 0
+                self.lastFirstGreetingFailureAt = nil
+            case .rejected(.synthesisUnavailable):
+                self.firstGreetingFailureCount += 1
+                self.lastFirstGreetingFailureAt = self.clock.now.timeIntervalSince1970
+            case .rejected(_):
+                break
+            }
+            self.firstGreetingTask = nil
+            self.evaluateFirstGreetingTrigger()
+        }
+    }
+
+    func playGreetingDebugPreview() {
+        guard let engine = conversationEngine else { return }
+        Task {
+            _ = await engine.performGreeting(trigger: .debugPreview)
+        }
+    }
+
+    func resetFirstGreetingForDebug() {
+        composition?.greetingStateStore.reset()
+        firstGreetingFailureCount = 0
+        lastFirstGreetingFailureAt = nil
+        evaluateFirstGreetingTrigger()
+    }
+
     private func startConversationStreamTasks(
         engine: any ConversationEngine & ConversationEngineDiagnostics
     ) {
@@ -929,6 +1034,7 @@ final class AvatarScene {
                 guard let self, !Task.isCancelled else { break }
                 self.conversationDiagnostics = snapshot
                 self.mergeCompletedConversationMetrics(from: snapshot)
+                self.evaluateFirstGreetingTrigger()
             }
         }
     }
@@ -1774,6 +1880,9 @@ struct AvatarScreen: View {
             }
             await scene.startPerception()
             await scene.startConversation()
+        }
+        .onAppear {
+            scene.handleScreenAppear()
         }
         .onDisappear {
             scene.handleScreenDisappear()

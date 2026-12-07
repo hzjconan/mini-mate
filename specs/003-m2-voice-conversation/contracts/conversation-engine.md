@@ -28,6 +28,10 @@ public protocol ConversationEngine: Sendable {
     /// 005：释放暂缓的回应；用户语音开始时刻早于 t 的回应被丢弃（RH-2）。
     func releaseReplies(discardingTurnsStartedBefore t: TimeInterval)
 
+    /// 009 增补：播放固定自我介绍问候；默认扩展返回 `.rejected(.unsupported)`。
+    /// `.firstSetup` 在播放期间仅豁免语音类打断，UI interrupt、静音/暂停、系统中断与 stop 仍生效。
+    func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
+
     func stop() async
 }
 
@@ -90,3 +94,13 @@ userSpeechEnded
 | RH-3 | 被丢弃的回答仍保留在会话历史中 |
 | RH-4 | `holdReplies` 不嵌套；未暂缓时调用 `releaseReplies` 无效果 |
 | RH-5 | 暂缓期间插话判定照常运行，但只能清除可打断的播放（audio-gating.md AF-2） |
+
+## 固定问候（009 增补，additive，不改变既有行为语义）
+
+| 编号 | 约定 |
+|---|---|
+| G-1 | `performGreeting` 使用本地固定三句脚本与在线 Active TTS；首轮首个非空音频块入队后才返回 `.started`；合成失败返回 `.rejected(.synthesisUnavailable)` |
+| G-2 | greeting 伪轮不写云端延迟指标、不写长期记忆录音；DEBUG record 保留并携带 `greetingTrigger`；事件语义与普通助手发言一致，不伪造 `userSpeechStarted/userSpeechEnded` |
+| G-3 | `.firstSetup` 播放期间语音层面不可打断（不上传、不开新轮、不启动识别窗口）；`.userRequest` 与 `.debugPreview` 遵循既有打断规则 |
+| G-4 | 播放前经 `RealtimeTextSession.updateInstructions` best-effort 同步固定问候上下文；同步失败不阻断播放。第三句问题出声后上下文保留到第一轮后续回应 finalize，随后 best-effort 清除 |
+| G-5 | 诊断新增 `turnPhase`、`lastGreetingTrigger`、`lastGreetingQuestionID`、`greetingContextSyncStatus`、`lastGreetingFirstAudioLatencyMs`，均为 additive 默认值字段 |

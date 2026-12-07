@@ -291,11 +291,11 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         case .assistantSpeechStarted:
             let canStart: Bool
             switch currentState.kind {
-            case .thinking, .listening:
+            case .thinking, .listening, .idle, .attending:
                 canStart = true
             case .reacting(let r) where !r.isCue:
                 let base = Self.underlyingStateKind(of: r.returnTo)
-                canStart = (base == .thinking || base == .listening)
+                canStart = (base == .thinking || base == .listening || base == .idle || base == .attending)
             default:
                 canStart = false
             }

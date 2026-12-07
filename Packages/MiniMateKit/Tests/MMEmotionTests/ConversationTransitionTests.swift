@@ -106,6 +106,36 @@ struct ConversationTransitionTests {
         #expect(await sm.state.kind == .attending)
     }
 
+    @Test("009：idle 直接收到 assistantSpeechStarted 可进入 speaking（主动发言入口）")
+    func idleCanStartAssistantSpeechDirectly() async {
+        let clock = ManualClock(seconds: 100.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        #expect(await sm.state.kind == .idle)
+
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        let kind = await sm.state.kind
+        guard case .speaking = kind else {
+            Issue.record("预期 idle 直接进入 speaking，实际：\(kind)")
+            return
+        }
+    }
+
+    @Test("009：attending 直接收到 assistantSpeechStarted 可进入 speaking（主动发言入口）")
+    func attendingCanStartAssistantSpeechDirectly() async {
+        let clock = ManualClock(seconds: 100.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 100.0)
+        #expect(await sm.state.kind == .attending)
+
+        clock.set(101.0)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        let kind = await sm.state.kind
+        guard case .speaking = kind else {
+            Issue.record("预期 attending 直接进入 speaking，实际：\(kind)")
+            return
+        }
+    }
+
     @Test("无人脸或离屏 >= 3s 时，assistantSpeechEnded 返回 Idle 且不意外触发 lookAround")
     func assistantSpeechEndedReturnsToIdleWhenNoFaceOrFaceLost() async {
         // 1. 从 Idle 开始对话（从未见人脸）

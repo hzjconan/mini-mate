@@ -88,21 +88,21 @@
 
 | # | 问题 | 验证方式 | 时间点 | 状态 |
 |---|---|---|---|---|
-| R1 | 阿里百炼已连接 Manual session 中再次 `session.update` 替换 instructions：是否被接受、是否影响在途 / 后续 response、是否导致连接或转写状态异常 | `mm-probe` 或真机 DEBUG：连接后 update，再完成 3 轮普通对话；记录服务端 error / session.updated / 回答质量 | 引擎上下文同步实施前 | 待测 |
+| R1 | 阿里百炼已连接 Manual session 中再次 `session.update` 替换 instructions：是否被接受、是否影响在途 / 后续 response、是否导致连接或转写状态异常 | `mm-probe` 或真机 DEBUG：连接后 update，再完成 3 轮普通对话；记录服务端 error / session.updated / 回答质量 | 引擎上下文同步实施前 | 初步真机通过；正式统计样本未采齐 |
 | R2 | 现有 `OnDeviceStopPhraseRecognizer` 对 10 条自我介绍正向说法、10 条负向说法的端侧转写与匹配准确率；contextualStrings 是否提升命中 | 真机 quickstart 第二节 | 主动触发验收前 | 待测 |
-| R3 | 三句固定脚本在当前 Active 情感 TTS 下的自然度、`happy/gentle/playful` 与开头 `wave` 的观感 | 真机听测 5 次，必要时只改文案 / 情绪，不改架构 | 文案验收时 | 待测 |
+| R3 | 三句固定脚本在当前 Active 情感 TTS 下的自然度、`happy/gentle/playful` 与开头 `wave` 的观感 | 真机听测 5 次，必要时只改文案 / 情绪，不改架构 | 文案验收时 | 初步真机通过；5 次量化听测未采齐 |
 | R4 | 首次触发到首个音频块的延迟分布（含 session.update 与 TTS 首包） | DEBUG 重置后测 5 次，记录 p50 / p90 | SC-001 | 待测 |
 | R5 | 保护播放中普通插话、普通停口令与语音静音指令是否稳定被忽略且不产生云端轮次 / 上传 | 真机 quickstart 第 6 节 | 保护播放验收前 | 待测 |
 
 ## 实测结果
 
-> 待填写。设备：iPhone 16 Pro Max；构建：Release（DEBUG 仅用于重置 / 触发辅助）。
+> 部分填写。设备：用户真机（`mm-deploy` Debug 构建）；DEBUG 用于重置 / 触发辅助。以下是用户验收反馈的如实记录，未达到 quickstart 完整统计样本量的项目不得视为正式 SC 达标。
 
 | 项 | 结果 | 备注 |
 |---|---|---|
-| R1 session.update 时序 | | |
-| R2 正向命中 / 负向误命中 | | |
-| R3 文案与情绪主观验收 | | |
-| SC-001 首次触发延迟 p50 / p90 | | |
-| SC-006 短答接续成功 | | |
-| SC-008 首次语音不可打断 / 主动 greeting 普通打断 | | |
+| R1 session.update 时序 | 初步通过 | 用户真机复验确认：强化固定问候上下文 note 后，对互动问题回答“好的”能按上下文继续；后续普通对话未报告连接或转写异常。未完成 mm-probe 专项 3 轮记录，也未统计服务端 ack / error 分布。 |
+| R2 正向命中 / 负向误命中 | 待测 | US2 尚未实现 / 验收。 |
+| R3 文案与情绪主观验收 | 初步通过 | 用户确认真机主要功能验收通过，未提出固定文案、音色、情绪或动作阻断问题；未完成 quickstart 5 次量化听测。 |
+| SC-001 首次触发延迟 p50 / p90 | 待测 | 未采集 5 次首块延迟样本。 |
+| SC-006 短答接续成功 | 初步通过，未达统计验收 | 2026-12-06 用户复验“好的”后的承接表现看起来正常；未按 quickstart 完成 6 轮中至少 5 轮成功的统计，也未逐样本确认 `greetingContextSyncStatus == synced`。 |
+| SC-008 首次语音不可打断 / 主动 greeting 普通打断 | 待测 | 未完成 quickstart 第 6 节矩阵。 |

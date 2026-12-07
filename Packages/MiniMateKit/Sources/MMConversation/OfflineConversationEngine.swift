@@ -106,12 +106,14 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig(),
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
-        refreshRecoveryContext: (@Sendable () async throws -> String?)? = nil
+        refreshRecoveryContext: (@Sendable () async throws -> String?)? = nil,
+        greetingStateStore: (any GreetingStateStore)? = nil
     ) {
         self.init(audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
                   voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer, clock: clock,
                   config: config, onRecordingEvent: onRecordingEvent, refreshMemoryContext: refreshMemoryContext,
-                  offline: OfflineConversationDependencies(refreshContext: refreshRecoveryContext))
+                  offline: OfflineConversationDependencies(refreshContext: refreshRecoveryContext),
+                  greetingStateStore: greetingStateStore)
     }
 
     init(
@@ -124,13 +126,14 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig(),
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
-        offline: OfflineConversationDependencies
+        offline: OfflineConversationDependencies,
+        greetingStateStore: (any GreetingStateStore)? = nil
     ) {
         engine = RealtimeTextConversationEngine(
             audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
             voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer,
             clock: clock, config: config, onRecordingEvent: onRecordingEvent, refreshMemoryContext: refreshMemoryContext,
-            offline: offline
+            offline: offline, greetingStateStore: greetingStateStore
         )
     }
 
@@ -147,6 +150,9 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func holdReplies() { engine.holdReplies() }
     public func releaseReplies(discardingTurnsStartedBefore t: TimeInterval) {
         engine.releaseReplies(discardingTurnsStartedBefore: t)
+    }
+    public func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
+        await engine.performGreeting(trigger: trigger)
     }
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot { await engine.currentDiagnostics() }
     public func recordThinkingShown(at timestamp: TimeInterval) async { await engine.recordThinkingShown(at: timestamp) }

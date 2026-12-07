@@ -136,6 +136,8 @@ private final class LoopbackMockWebSocketConnection: WebSocketConnection, @unche
             switch type {
             case "session.configure":
                 outgoing.append(.text(#"{"type":"session.ready","modalities":["text"]}"#))
+            case "session.update":
+                outgoing.append(.text(#"{"type":"session.updated"}"#))
             case "response.cancel":
                 // Cancellation targets assistant generation only. In particular it must not
                 // discard uncommitted input audio; only an explicit clear frame may do that.
@@ -308,6 +310,7 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
         var sentChunkCount = 0
         var finishUserTurnCount = 0
         var finishUserTurnFrameTypes: [String] = []
+        var instructionsUpdates: [String] = []
         var hasUncommittedAudio = false
     }
 
@@ -378,6 +381,11 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
     /// Exact outbound Manual frame types recorded in send order across all finish calls.
     public var finishUserTurnFrameTypes: [String] {
         state.withLock { $0.finishUserTurnFrameTypes }
+    }
+
+    /// 009：完整 instructions 更新历史（transport 模式也不要求真实上送）。
+    public var instructionsUpdates: [String] {
+        state.withLock { $0.instructionsUpdates }
     }
 
     public func connect(instructions: String) async throws {
@@ -512,6 +520,15 @@ public final class FakeRealtimeTextSession: RealtimeTextSession, RealtimeSession
             return s.connected && !s.closed ? s.connection : nil
         }
         try? await connection?.send(.text(#"{"type":"input.clear"}"#))
+    }
+
+    public func updateInstructions(_ instructions: String) async throws {
+        try state.withLock { s in
+            guard s.connected && !s.closed else {
+                throw RealtimeError.notConnected
+            }
+            s.instructionsUpdates.append(instructions)
+        }
     }
 
     public func close() async {

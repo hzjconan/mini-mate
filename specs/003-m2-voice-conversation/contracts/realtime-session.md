@@ -22,6 +22,10 @@ public protocol RealtimeTextSession: Sendable {
     /// 丢弃服务端尚未 commit 的输入音频缓冲。
     func clearInputBuffer() async
 
+    /// 009 增补：在不重建连接的前提下完整替换会话 instructions。
+    /// 成功仅表示服务端已确认（ack），不承诺逐字回显；不支持的实现可抛 `.unsupportedConfiguration`。
+    func updateInstructions(_ instructions: String) async throws
+
     var output: AsyncThrowingStream<RealtimeOutput, Error> { get }
 
     func close() async
@@ -63,6 +67,7 @@ public enum RealtimeError: Error {
 | RS-7 | `cancelResponse()` 只取消回答生成，不得隐式清空未 commit 输入；interrupt/route-change/reconnect 等丢弃边界必须显式 `clearInputBuffer()` 或关闭 session |
 | RS-8 | append、commit/create、clear 在适配器内必须按发送顺序线性化；in-flight append 不得在 clear 之后复活为未提交音频 |
 | RS-9 | 输入转写 partial 若厂商提供累积快照语义，必须按厂商权威字段还原完整快照，不得把增量字段误当作整段快照 |
+| RS-10（来源 009，additive，不改变既有行为语义） | `updateInstructions` 必须完整替换 instructions 且保留会话其他配置；mid-session 出站帧与 append/commit/create/clear 按发送顺序 FIFO 线性化；同时最多一个 in-flight update；收到 ack、服务端错误、close、连接错误或调用方取消时必须唤醒等待者且不得泄漏 continuation |
 
 ## 厂商附录
 

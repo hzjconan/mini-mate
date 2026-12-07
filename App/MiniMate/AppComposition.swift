@@ -41,6 +41,7 @@ final class AppComposition {
     let providerRegistry: ProviderRegistry
     let profileStoreLoadError: String?
     @ObservationIgnored let conversationLifecycle = ConversationLifecycleCoordinator()
+    @ObservationIgnored let greetingStateStore: any GreetingStateStore = UserDefaultsGreetingStateStore()
     @ObservationIgnored private let memoryStore: MemoryStore?
     @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
@@ -434,7 +435,8 @@ final class AppComposition {
                     guard let self else { throw CancellationError() }
                     return try self.buildMemoryContext(persona: persona, currentSessionID: nil)
                 }
-            }
+            },
+            greetingStateStore: greetingStateStore
         )
         return BuiltConversation(engine: engine, context: SessionContext(persona: persona, extraInstructions: extra), recorder: recorder)
     }

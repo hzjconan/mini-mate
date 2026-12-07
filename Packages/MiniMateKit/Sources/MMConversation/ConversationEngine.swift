@@ -37,11 +37,18 @@ public protocol ConversationEngine: Sendable {
     /// 005：释放暂缓的回应（Phase 4 保留安全空操作桩，由 005 补齐 RH-1–RH-5）。
     func releaseReplies(discardingTurnsStartedBefore t: TimeInterval)
 
+    /// 009：播放固定自我介绍问候。实现方可按连接/忙碌/闸门状态拒绝。
+    func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
+
     func stop() async
 }
 
 public extension ConversationEngine {
     func setUserLookingAtScreen(_ isLooking: Bool?) {}
+
+    func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
+        .rejected(.unsupported)
+    }
 }
 
 /// US4 单轮被打断的触发来源（调试明细展示）。
@@ -67,6 +74,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
     public var skippedSentenceCount: Int
     public var bargeInTrigger: BargeInTriggerKind?
     public var metrics: TurnMetrics
+    public var greetingTrigger: GreetingTrigger?
 
     public init(
         turnID: UUID,
@@ -81,7 +89,8 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         commandTags: [AssistantCommand] = [],
         skippedSentenceCount: Int = 0,
         bargeInTrigger: BargeInTriggerKind? = nil,
-        metrics: TurnMetrics
+        metrics: TurnMetrics,
+        greetingTrigger: GreetingTrigger? = nil
     ) {
         self.turnID = turnID
         self.startedAt = startedAt
@@ -96,7 +105,16 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         self.skippedSentenceCount = skippedSentenceCount
         self.bargeInTrigger = bargeInTrigger
         self.metrics = metrics
+        self.greetingTrigger = greetingTrigger
     }
+}
+
+/// 009：固定问候上下文同步状态；错误说明必须脱敏。
+public enum GreetingContextSyncStatus: Sendable, Equatable {
+    case notNeeded
+    case pending
+    case synced
+    case failed(String)
 }
 
 /// US5 端侧语音识别窗口当前运行模式（调试诊断展示）。
@@ -141,6 +159,11 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var outputLevelHoldDuration: TimeInterval
     public var offlineStatus: OfflineConversationStatus
     public var offlineRecoveryMilliseconds: Double?
+    public var turnPhase: TurnPhase
+    public var lastGreetingTrigger: GreetingTrigger?
+    public var lastGreetingQuestionID: String?
+    public var greetingContextSyncStatus: GreetingContextSyncStatus
+    public var lastGreetingFirstAudioLatencyMs: Double?
 
     public init(
         connectionState: ConnectionState,
@@ -170,7 +193,12 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         latestOutputLevel: Float = 0,
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         offlineStatus: OfflineConversationStatus = .inactive,
-        offlineRecoveryMilliseconds: Double? = nil
+        offlineRecoveryMilliseconds: Double? = nil,
+        turnPhase: TurnPhase = .idle,
+        lastGreetingTrigger: GreetingTrigger? = nil,
+        lastGreetingQuestionID: String? = nil,
+        greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded,
+        lastGreetingFirstAudioLatencyMs: Double? = nil
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -200,6 +228,11 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.outputLevelHoldDuration = outputLevelHoldDuration
         self.offlineStatus = offlineStatus
         self.offlineRecoveryMilliseconds = offlineRecoveryMilliseconds
+        self.turnPhase = turnPhase
+        self.lastGreetingTrigger = lastGreetingTrigger
+        self.lastGreetingQuestionID = lastGreetingQuestionID
+        self.greetingContextSyncStatus = greetingContextSyncStatus
+        self.lastGreetingFirstAudioLatencyMs = lastGreetingFirstAudioLatencyMs
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {

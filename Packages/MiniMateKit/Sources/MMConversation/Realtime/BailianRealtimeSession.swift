@@ -411,6 +411,70 @@ private actor OutboundFrameSerializer {
     }
 }
 
+/// ACK wait state for one instructions update. Results are cached so an ack that wins the
+/// registration race cannot be lost; all completion paths are exactly-once.
+private final class PendingInstructionsUpdate: @unchecked Sendable {
+    private struct State {
+        var waiters: [CheckedContinuation<Void, any Error>] = []
+        var result: Result<Void, any Error>?
+        var cancelled = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var isCancelled: Bool { state.withLock { $0.cancelled } }
+
+    func wait() async throws {
+        // Cancellation is owned by the public update call site so it can remove the
+        // caller-facing registration before waking this waiter. Keeping cancellation out of
+        // this primitive avoids a wake/remove race in which a replacement update could still
+        // observe the cancelled registration as “already in flight”.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            enum Action {
+                case wait
+                case success
+                case failure(any Error)
+            }
+            let action = state.withLock { s -> Action in
+                if let result = s.result {
+                    switch result {
+                    case .success: return .success
+                    case .failure(let error): return .failure(error)
+                    }
+                }
+                s.waiters.append(continuation)
+                return .wait
+            }
+            switch action {
+            case .wait: break
+            case .success: continuation.resume()
+            case .failure(let error): continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    func markCancelled() {
+        state.withLock { $0.cancelled = true }
+        finish(.failure(CancellationError()))
+    }
+
+    func finish(_ result: Result<Void, any Error>) {
+        let waiters = state.withLock { s -> [CheckedContinuation<Void, any Error>] in
+            guard s.result == nil else { return [] }
+            s.result = result
+            let waiters = s.waiters
+            s.waiters.removeAll()
+            return waiters
+        }
+        for waiter in waiters {
+            switch result {
+            case .success: waiter.resume()
+            case .failure(let error): waiter.resume(throwing: error)
+            }
+        }
+    }
+}
+
 /// Live Bailian realtime session. All network I/O goes through the injected WebSocket transport.
 public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionAuditable, @unchecked Sendable {
     private struct State {
@@ -432,6 +496,26 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         var inputEpoch = 0
         var nextResponseCreateID: UInt64 = 0
         var pendingResponseCreates: [PendingResponseCreate] = []
+        struct QueuedInstructionsUpdate {
+            let id: UInt64
+            let frame: String
+            let connection: any WebSocketConnection
+            let connectEpoch: Int
+            let pending: PendingInstructionsUpdate
+        }
+
+        var pendingInstructionsUpdate: PendingInstructionsUpdate?
+        var nextInstructionsUpdateID: UInt64 = 0
+        var queuedInstructionsUpdates: [QueuedInstructionsUpdate] = []
+        /// FIFO shadow of update frames whose transport write has started. `session.updated`
+        /// carries no request id, so acknowledgements must be attributed by wire order; otherwise
+        /// an ack for a cancelled clear could be mistaken for the replacement note's ack.
+        var instructionsUpdateAckQueue: [PendingInstructionsUpdate] = []
+        /// Once an unattributable server error intersects outstanding updates, no later
+        /// `session.updated` can be trusted. Frames may still be sent for wire-level best-effort
+        /// ordering/cleanup, but their callers must never report success on this connection.
+        var instructionsUpdateAckChannelPoisoned = false
+        var instructionsUpdateSenderActive = false
         var hasActiveResponse = false
         var suppressedCancelledResponses = 0
     }
@@ -462,7 +546,7 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     }
 
     deinit {
-        let (connection, task) = state.withLock { s -> ((any WebSocketConnection)?, Task<Void, Never>?) in
+        let (connection, task, pendingUpdate, pendingAcks) = state.withLock { s -> ((any WebSocketConnection)?, Task<Void, Never>?, PendingInstructionsUpdate?, [PendingInstructionsUpdate]) in
             s.connected = false
             s.connecting = false
             s.closed = true
@@ -472,14 +556,22 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
             s.pendingResponseCreates.removeAll()
             s.hasActiveResponse = false
             s.suppressedCancelledResponses = 0
+            let pending = s.pendingInstructionsUpdate
+            s.pendingInstructionsUpdate = nil
+            let acks = s.instructionsUpdateAckQueue
+            s.instructionsUpdateAckQueue.removeAll()
             let connection = s.connection
             let task = s.receiveTask
             s.connection = nil
             s.receiveTask = nil
-            return (connection, task)
+            return (connection, task, pending, acks)
         }
         pcmConverter.reset()
         task?.cancel()
+        pendingUpdate?.finish(.failure(RealtimeError.notConnected))
+        for pendingAck in pendingAcks {
+            pendingAck.finish(.failure(RealtimeError.notConnected))
+        }
         if let connection {
             Task { await connection.close(code: 1000, reason: "session deinit") }
         }
@@ -500,6 +592,19 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
 
     var suppressedCancelledResponseCount: Int {
         state.withLock { $0.suppressedCancelledResponses }
+    }
+
+    /// Internal ordering tests need to know when the synchronous registration portion of an
+    /// update task has definitely run; using a second overlapping call alone cannot distinguish
+    /// “rejected because the first task registered” from “the probe itself registered first”.
+    var hasPendingInstructionsUpdate: Bool {
+        state.withLock { $0.pendingInstructionsUpdate != nil }
+    }
+
+    /// Wire-facing ACK slots are independently observable in ordering tests. This makes ACK
+    /// consumption deterministic without sleeping or guessing when the receive loop ran.
+    var instructionsUpdateAckCount: Int {
+        state.withLock { $0.instructionsUpdateAckQueue.count }
     }
 
     public func connect(instructions: String) async throws {
@@ -677,6 +782,174 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         }
     }
 
+    public func updateInstructions(_ instructions: String) async throws {
+        let frame = BailianRealtimeProtocol.makeSessionUpdateFrame(instructions: instructions)
+        let (pending, startSender, ackChannelPoisoned) = try state.withLock { s -> (PendingInstructionsUpdate, Bool, Bool) in
+            guard s.connected, !s.closed, let connection = s.connection else {
+                throw RealtimeError.notConnected
+            }
+            guard s.pendingInstructionsUpdate == nil else {
+                throw RealtimeError.unsupportedConfiguration("instructions update already in flight")
+            }
+            s.nextInstructionsUpdateID &+= 1
+            let id = s.nextInstructionsUpdateID
+            let pending = PendingInstructionsUpdate()
+            let poisoned = s.instructionsUpdateAckChannelPoisoned
+            if !poisoned {
+                s.pendingInstructionsUpdate = pending
+            }
+            s.queuedInstructionsUpdates.append(State.QueuedInstructionsUpdate(
+                id: id,
+                frame: frame,
+                connection: connection,
+                connectEpoch: s.connectEpoch,
+                pending: pending
+            ))
+            let shouldStart = !s.instructionsUpdateSenderActive
+            if shouldStart { s.instructionsUpdateSenderActive = true }
+            return (pending, shouldStart, poisoned)
+        }
+        if ackChannelPoisoned {
+            // Preserve best-effort wire delivery while making the unreliable acknowledgement
+            // contract explicit. The result is cached before wait(), so this cannot hang.
+            pending.finish(.failure(Self.unreliableInstructionsUpdateAckError()))
+        }
+        if startSender {
+            Task { [self] in
+                await runInstructionsUpdateSender()
+            }
+        }
+        return try await withTaskCancellationHandler {
+            try await pending.wait()
+        } onCancel: { [state, pending] in
+            // Remove the caller-facing registration before waking the waiter. This ordering
+            // closes the race where a replacement update started by the woken caller could
+            // otherwise be rejected as already-in-flight. Registration removal does not retract
+            // a frame already inside the transport write; the FIFO queue still orders that write
+            // ahead of the replacement frame.
+            state.withLock { s in
+                if s.pendingInstructionsUpdate === pending {
+                    s.pendingInstructionsUpdate = nil
+                }
+            }
+            pending.markCancelled()
+        }
+    }
+
+    /// Single FIFO sender for mid-session instructions updates. Enqueue order is established
+    /// synchronously in the state lock at each public call site; this loop is the only consumer,
+    /// so a frame that reaches the wire is always linearized before every later update frame.
+    private func runInstructionsUpdateSender() async {
+        while true {
+            guard let entry = state.withLock({ s -> State.QueuedInstructionsUpdate? in
+                guard !s.queuedInstructionsUpdates.isEmpty else {
+                    s.instructionsUpdateSenderActive = false
+                    return nil
+                }
+                return s.queuedInstructionsUpdates.removeFirst()
+            }) else { return }
+
+            let validBeforeSend = state.withLock { s in
+                s.connected && !s.closed && s.connectEpoch == entry.connectEpoch
+            }
+            guard validBeforeSend, !entry.pending.isCancelled else { continue }
+
+            do {
+                try await outboundSerializer.enqueue { [state, pending = entry.pending] in
+                    // Revalidate and reserve this frame's ACK slot in one critical-section step.
+                    // Cancellation after this point may still allow the frame to reach the wire,
+                    // but the sender loop cannot start the next update until this write finishes.
+                    let registeredForAck = state.withLock { s -> Bool in
+                        guard s.connected,
+                              !s.closed,
+                              s.connectEpoch == entry.connectEpoch,
+                              !pending.isCancelled
+                        else { return false }
+                        if !s.instructionsUpdateAckChannelPoisoned {
+                            s.instructionsUpdateAckQueue.append(pending)
+                        }
+                        return true
+                    }
+                    guard registeredForAck else { return }
+                    do {
+                        try await entry.connection.send(.text(entry.frame))
+                    } catch {
+                        Self.removeInstructionsUpdateAck(pending, state: state)
+                        throw error
+                    }
+                }
+            } catch {
+                failInstructionsUpdateIfCurrent(entry.pending, error: mapTransportError(error))
+            }
+        }
+    }
+
+    private static func removeInstructionsUpdateAck(
+        _ pending: PendingInstructionsUpdate,
+        state: OSAllocatedUnfairLock<State>
+    ) {
+        state.withLock { s in
+            s.instructionsUpdateAckQueue.removeAll { $0 === pending }
+        }
+    }
+
+    /// Consumes the oldest sent update acknowledgement. Registrations are caller-facing and may
+    /// already have been removed by cancellation; the ACK queue is wire-facing and must remain
+    /// ordered independently so stale ACKs cannot complete a newer replacement update early.
+    private static func takeNextInstructionsUpdateAck(
+        state: OSAllocatedUnfairLock<State>
+    ) -> PendingInstructionsUpdate? {
+        state.withLock { s in
+            guard !s.instructionsUpdateAckQueue.isEmpty else { return nil }
+            let pending = s.instructionsUpdateAckQueue.removeFirst()
+            if s.pendingInstructionsUpdate === pending {
+                s.pendingInstructionsUpdate = nil
+            }
+            return pending
+        }
+    }
+
+    private static func unreliableInstructionsUpdateAckError() -> RealtimeError {
+        .unsupportedConfiguration("instructions update acknowledgement channel unreliable")
+    }
+
+    /// Conservatively invalidates the update acknowledgement channel after an unattributable
+    /// server error. Benign errors that are known to belong to response cancellation are filtered
+    /// before this function and therefore neither consume ACK slots nor poison the channel.
+    private static func poisonInstructionsUpdateAckChannelIfOutstanding(
+        state: OSAllocatedUnfairLock<State>,
+        error: RealtimeError
+    ) {
+        let (pendingUpdate, pendingAcks) = state.withLock { s -> (PendingInstructionsUpdate?, [PendingInstructionsUpdate]) in
+            let hasOutstanding = s.pendingInstructionsUpdate != nil
+                || !s.instructionsUpdateAckQueue.isEmpty
+                || !s.queuedInstructionsUpdates.isEmpty
+            guard hasOutstanding else { return (nil, []) }
+            s.instructionsUpdateAckChannelPoisoned = true
+            let pending = s.pendingInstructionsUpdate
+            s.pendingInstructionsUpdate = nil
+            let acks = s.instructionsUpdateAckQueue
+            s.instructionsUpdateAckQueue.removeAll()
+            return (pending, acks)
+        }
+        pendingUpdate?.finish(.failure(error))
+        for pendingAck in pendingAcks {
+            pendingAck.finish(.failure(error))
+        }
+    }
+
+    private func failInstructionsUpdateIfCurrent(_ pending: PendingInstructionsUpdate, error: any Error) {
+        state.withLock { s in
+            if s.pendingInstructionsUpdate === pending {
+                s.pendingInstructionsUpdate = nil
+            }
+        }
+        // Even when cancellation already removed the caller-facing registration, finishing is
+        // exactly-once and therefore harmless; it also covers a caller that has not yet started
+        // waiting but will observe the cached send failure.
+        pending.finish(.failure(error))
+    }
+
     public func clearInputBuffer() async {
         // Discard initiation is an epoch boundary even though the clear frame itself is queued
         // behind any append already on the wire. Late completions from that old epoch can no
@@ -751,7 +1024,7 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
     }
 
     public func close() async {
-        let (connection, task) = state.withLock { s -> ((any WebSocketConnection)?, Task<Void, Never>?) in
+        let (connection, task, pendingUpdate, pendingAcks) = state.withLock { s -> ((any WebSocketConnection)?, Task<Void, Never>?, PendingInstructionsUpdate?, [PendingInstructionsUpdate]) in
             s.connected = false
             s.connecting = false
             s.closed = true
@@ -761,14 +1034,22 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
             s.pendingResponseCreates.removeAll()
             s.hasActiveResponse = false
             s.suppressedCancelledResponses = 0
+            let pending = s.pendingInstructionsUpdate
+            s.pendingInstructionsUpdate = nil
+            let acks = s.instructionsUpdateAckQueue
+            s.instructionsUpdateAckQueue.removeAll()
             let connection = s.connection
             let task = s.receiveTask
             s.connection = nil
             s.receiveTask = nil
-            return (connection, task)
+            return (connection, task, pending, acks)
         }
         pcmConverter.reset()
         task?.cancel()
+        pendingUpdate?.finish(.failure(RealtimeError.notConnected))
+        for pendingAck in pendingAcks {
+            pendingAck.finish(.failure(RealtimeError.notConnected))
+        }
         await connection?.close(code: 1000, reason: "normal closure")
         outputContinuation.finish()
     }
@@ -821,6 +1102,12 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
                 switch incoming {
                 case .text(let text):
                     let eventType = BailianRealtimeProtocol.eventType(inText: text)
+                    if eventType == "session.updated" {
+                        if let pending = takeNextInstructionsUpdateAck(state: state) {
+                            pending.finish(.success(()))
+                        }
+                        continue
+                    }
                     if eventType == "response.created" {
                         let shouldSendDeferredCancel = state.withLock { s -> Bool in
                             if !s.pendingResponseCreates.isEmpty {
@@ -852,6 +1139,20 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
                         }
                     }
                     let decoded = BailianRealtimeProtocol.decodeInboundFrame(text, secrets: secrets)
+                    if let output = decoded.output,
+                       case .error(let realtimeError) = output
+                    {
+                        let isResponseCancelError = if case .server(let code, let message) = realtimeError {
+                            isBenignCancelRaceError(code: code, message: message)
+                        } else {
+                            false
+                        }
+                        // Errors known to belong to response cancellation neither consume update
+                        // ACK slots nor poison the channel. Every unattributable error is conservative.
+                        if !isResponseCancelError {
+                            poisonInstructionsUpdateAckChannelIfOutstanding(state: state, error: realtimeError)
+                        }
+                    }
                     recordDecodedFrame(decoded, state: state, outputContinuation: outputContinuation)
                 case .binary:
                     incrementUnexpectedAudioCount(state: state)
@@ -954,12 +1255,27 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         outputContinuation: AsyncThrowingStream<RealtimeOutput, Error>.Continuation,
         secrets: [String]
     ) {
-        let wasClosed = state.withLock { s -> Bool in
+        let (wasClosed, pendingUpdate, pendingAcks) = state.withLock { s -> (Bool, PendingInstructionsUpdate?, [PendingInstructionsUpdate]) in
             s.connected = false
             s.pendingResponseCreates.removeAll()
             s.hasActiveResponse = false
             s.suppressedCancelledResponses = 0
-            return s.closed
+            let pending = s.pendingInstructionsUpdate
+            s.pendingInstructionsUpdate = nil
+            let acks = s.instructionsUpdateAckQueue
+            s.instructionsUpdateAckQueue.removeAll()
+            return (s.closed, pending, acks)
+        }
+        let pendingError: RealtimeError
+        if wasClosed || Task.isCancelled || isNormalClosure(error) {
+            pendingError = RealtimeError.notConnected
+        } else {
+            let sanitized = SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)
+            pendingError = RealtimeError.network(underlying: sanitized)
+        }
+        pendingUpdate?.finish(.failure(pendingError))
+        for pendingAck in pendingAcks {
+            pendingAck.finish(.failure(pendingError))
         }
         if wasClosed || Task.isCancelled || isNormalClosure(error) {
             outputContinuation.finish()

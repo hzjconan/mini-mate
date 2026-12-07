@@ -129,14 +129,21 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         var finishUserTurnSuspended = false
         var finishUserTurnReleased = false
         var finishUserTurnContinuations: [CheckedContinuation<Void, Never>] = []
+        var instructionsUpdates: [String] = []
+        var updateInstructionsAttemptCount = 0
+        var updateInstructionsSuspended = false
+        var updateInstructionsReleased = false
+        var updateInstructionsContinuations: [CheckedContinuation<Void, Never>] = []
         var continuation: AsyncThrowingStream<RealtimeOutput, any Error>.Continuation
     }
 
     private let connectError: (any Error)?
     private let finishUserTurnError: (any Error)?
+    private let updateInstructionsError: (any Error)?
     private let suspendsConnect: Bool
     private let suspendsClose: Bool
     private let suspendsFinishUserTurn: Bool
+    private let suspendsUpdateInstructions: Bool
     private let onAction: (@Sendable (String) -> Void)?
     private let state: OSAllocatedUnfairLock<State>
     let output: AsyncThrowingStream<RealtimeOutput, any Error>
@@ -144,16 +151,20 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     init(
         connectError: (any Error)? = nil,
         finishUserTurnError: (any Error)? = nil,
+        updateInstructionsError: (any Error)? = nil,
         suspendsConnect: Bool = false,
         suspendsClose: Bool = false,
         suspendsFinishUserTurn: Bool = false,
+        suspendsUpdateInstructions: Bool = false,
         onAction: (@Sendable (String) -> Void)? = nil
     ) {
         self.connectError = connectError
         self.finishUserTurnError = finishUserTurnError
+        self.updateInstructionsError = updateInstructionsError
         self.suspendsConnect = suspendsConnect
         self.suspendsClose = suspendsClose
         self.suspendsFinishUserTurn = suspendsFinishUserTurn
+        self.suspendsUpdateInstructions = suspendsUpdateInstructions
         self.onAction = onAction
         let pair = AsyncThrowingStream<RealtimeOutput, any Error>.makeStream(bufferingPolicy: .bufferingNewest(64))
         self.output = pair.0
@@ -164,6 +175,7 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         releaseConnect()
         releaseClose()
         releaseFinishUserTurn()
+        releaseUpdateInstructions()
     }
 
     var instructions: [String] { state.withLock { $0.instructions } }
@@ -178,6 +190,9 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
     var sentChunkCountAtLastClear: Int { state.withLock { $0.sentChunkCountAtLastClear } }
     var closeCount: Int { state.withLock { $0.closeCount } }
     var finishUserTurnCount: Int { state.withLock { $0.finishUserTurnCount } }
+    var instructionsUpdates: [String] { state.withLock { $0.instructionsUpdates } }
+    var updateInstructionsAttemptCount: Int { state.withLock { $0.updateInstructionsAttemptCount } }
+    var isUpdateInstructionsSuspended: Bool { state.withLock { $0.updateInstructionsSuspended } }
     var suspendedCloseCount: Int { state.withLock { $0.suspendedCloseCount } }
     var isConnectSuspended: Bool { state.withLock { $0.connectSuspended } }
     var isFinishUserTurnSuspended: Bool { state.withLock { $0.finishUserTurnSuspended } }
@@ -192,6 +207,19 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         }
         for c in continuations {
             c.resume()
+        }
+    }
+
+    func releaseUpdateInstructions() {
+        let continuations = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.updateInstructionsReleased = true
+            s.updateInstructionsSuspended = false
+            let list = s.updateInstructionsContinuations
+            s.updateInstructionsContinuations.removeAll()
+            return list
+        }
+        for continuation in continuations {
+            continuation.resume()
         }
     }
 
@@ -283,6 +311,32 @@ private final class ControlledRealtimeSession: RealtimeTextSession, @unchecked S
         state.withLock { s in
             s.clearCount += 1
             s.sentChunkCountAtLastClear = s.sentChunkCount
+        }
+    }
+
+    func updateInstructions(_ instructions: String) async throws {
+        let connected = state.withLock { s -> Bool in
+            s.updateInstructionsAttemptCount += 1
+            guard s.connected else { return false }
+            s.instructionsUpdates.append(instructions)
+            return true
+        }
+        guard connected else { throw RealtimeError.notConnected }
+        if let updateInstructionsError {
+            throw updateInstructionsError
+        }
+        if suspendsUpdateInstructions {
+            await withCheckedContinuation { continuation in
+                let shouldResumeNow = state.withLock { s -> Bool in
+                    if s.updateInstructionsReleased { return true }
+                    s.updateInstructionsSuspended = true
+                    s.updateInstructionsContinuations.append(continuation)
+                    return false
+                }
+                if shouldResumeNow {
+                    continuation.resume()
+                }
+            }
         }
     }
 
@@ -490,7 +544,8 @@ private func makeEngine(
     stopPhraseRecognizer: (any StopPhraseRecognizer)? = nil,
     bargeInParams: BargeInParams = BargeInParams(),
     recorded: RecordedEvents? = nil,
-    refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil
+    refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
+    greetingStateStore: (any GreetingStateStore)? = nil
 ) -> RealtimeTextConversationEngine {
     RealtimeTextConversationEngine(
         audioIO: audioIO,
@@ -517,7 +572,8 @@ private func makeEngine(
         onRecordingEvent: recorded.map { recorder in
             { @Sendable event in recorder.append(event) }
         },
-        refreshMemoryContext: refresh
+        refreshMemoryContext: refresh,
+        greetingStateStore: greetingStateStore
     )
 }
 
@@ -5438,5 +5494,36 @@ extension RealtimeTextEngineTests {
         if !refreshFails { #expect(second.instructions.first?.contains("COMPLETED ROLLING REFRESH") == true) }
         await engine.stop()
         #expect(recorded.events.filter { if case .sessionStarted = $0 { true } else { false } }.count == 1)
+    }
+}
+
+extension RealtimeTextEngineTests {
+    @Test("009：engine 触发后 controlled session 记录完整 instructions（persona + greeting note）")
+    func greetingUpdateInstructionsContainsPersonaAndContextNote() async throws {
+        let clock = EngineManualClock()
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let store = InMemoryGreetingStateStore()
+        let engine = makeEngine(
+            audioIO: FakeAudioIO(clock: clock),
+            sessionFactory: factory,
+            tts: FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock),
+            clock: clock,
+            greetingStateStore: store
+        )
+        try await startStandardEngine(engine: engine)
+
+        let result = await engine.performGreeting(trigger: .debugPreview)
+        guard case .started(let questionID) = result else {
+            Issue.record("Expected debug greeting to start, got \(result)")
+            await engine.stop()
+            return
+        }
+        let update = try #require(session.instructionsUpdates.first)
+        #expect(update.contains("测试伙伴"))
+        #expect(update.contains("【固定问候上下文】"))
+        #expect(update.contains(questionID))
+        #expect(update != session.instructions.first)
+        await engine.stop()
     }
 }

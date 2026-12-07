@@ -29,6 +29,7 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
         var receiveFailures: [Int: WebSocketTransportError] = [:]
         var closeGateOpen = true
         var waitingCloseContinuations: [CheckedContinuation<Void, Never>] = []
+        var sendGateOpen = true
     }
 
     private let behavior: MockExhaustionBehavior
@@ -58,6 +59,10 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
         state.withLock { $0.closeCount }
     }
 
+    var sendAttempts: Int {
+        state.withLock { $0.sendAttempts }
+    }
+
     /// Holds subsequent close() calls before they return. Tests use this to interpose
     /// cancellation deterministically while a retry is still disposing its failed socket.
     func holdCloses() {
@@ -76,6 +81,9 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
         }
     }
 
+    func holdSends() { state.withLock { $0.sendGateOpen = false } }
+    func releaseSends() { state.withLock { $0.sendGateOpen = true } }
+
     func push(_ message: WebSocketMessage) {
         let waiting = state.withLock { s -> CheckedContinuation<WebSocketMessage, any Error>? in
             if let pending = s.waiting {
@@ -89,9 +97,19 @@ private final class ScriptedWebSocketConnection: WebSocketConnection, Sendable {
     }
 
     func send(_ message: WebSocketMessage) async throws {
-        let failure = state.withLock { s -> WebSocketTransportError? in
+        // `sendAttempts` means “the sender invoked the transport write”, not “the write passed
+        // the test gate”. Cancellation-order tests use that distinction to know whether a frame
+        // is already in flight while the gate keeps the actual wire append controlled.
+        let attempt = state.withLock { s -> Int in
             let attempt = s.sendAttempts
             s.sendAttempts += 1
+            return attempt
+        }
+        while !state.withLock({ $0.sendGateOpen }) {
+            try Task.checkCancellation()
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        let failure = state.withLock { s -> WebSocketTransportError? in
             if let failure = s.sendFailures[attempt] {
                 return failure
             }
@@ -546,13 +564,26 @@ private final class ErrorBox: @unchecked Sendable {
     }
 }
 
-private func spinUntil(
+private func spinUntilDecoding(
     maxIterations: Int = 20_000,
     _ condition: @Sendable () -> Bool
 ) async -> Bool {
     for _ in 0..<maxIterations {
         if condition() { return true }
         await Task.yield()
+    }
+    return condition()
+}
+
+/// Bounded waiter for ordering-sensitive transport tests. Unlike a pure yield spin, the short
+/// sleep gives independently scheduled sender tasks a chance to reach their transport gate.
+private func waitUntilDecoding(
+    maxMilliseconds: Int = 1_000,
+    _ condition: @Sendable () -> Bool
+) async -> Bool {
+    for _ in 0..<maxMilliseconds {
+        if condition() { return true }
+        try? await Task.sleep(nanoseconds: 1_000_000)
     }
     return condition()
 }
@@ -954,7 +985,7 @@ struct RealtimeDecodingTests {
 
         // cancelResponse requires an active server response (response.created); clearInputBuffer always emits.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let responseActive = await spinUntil { session.hasActiveResponse }
+        let responseActive = await spinUntilDecoding { session.hasActiveResponse }
         #expect(responseActive)
         await session.cancelResponse()
         await session.clearInputBuffer()
@@ -1035,7 +1066,7 @@ struct RealtimeDecodingTests {
 
         // Once response.created arrives, exactly one deferred response.cancel is sent immediately.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let sentDeferredCancel = await spinUntil {
+        let sentDeferredCancel = await spinUntilDecoding {
             connection.sentMessages.filter {
                 if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
                 return false
@@ -1067,7 +1098,7 @@ struct RealtimeDecodingTests {
 
         // First response: active -> cancel once -> repeat cancel is no-op.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let firstActive = await spinUntil { session.hasActiveResponse }
+        let firstActive = await spinUntilDecoding { session.hasActiveResponse }
         #expect(firstActive)
 
         await session.cancelResponse()
@@ -1080,10 +1111,10 @@ struct RealtimeDecodingTests {
 
         // Second response: active -> response.done -> cancel is no-op.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let secondActive = await spinUntil { session.hasActiveResponse }
+        let secondActive = await spinUntilDecoding { session.hasActiveResponse }
         #expect(secondActive)
         connection.push(.text(#"{"type":"response.done"}"#))
-        let secondFinished = await spinUntil { !session.hasActiveResponse }
+        let secondFinished = await spinUntilDecoding { !session.hasActiveResponse }
         #expect(secondFinished)
 
         await session.cancelResponse()
@@ -1136,7 +1167,7 @@ struct RealtimeDecodingTests {
 
         // Turn 1 becomes active and is cancelled; its response.done is still in flight.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let turn1Active = await spinUntil { session.hasActiveResponse }
+        let turn1Active = await spinUntilDecoding { session.hasActiveResponse }
         #expect(turn1Active)
         await session.cancelResponse()
 
@@ -1156,7 +1187,7 @@ struct RealtimeDecodingTests {
         // Turn 2's response.created arrives next and must trigger the deferred response.cancel.
         connection.push(.text(#"{"type":"response.created"}"#))
 
-        let sentSecondCancel = await spinUntil {
+        let sentSecondCancel = await spinUntilDecoding {
             connection.sentMessages.filter {
                 if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
                 return false
@@ -1198,7 +1229,7 @@ struct RealtimeDecodingTests {
         connection.push(.text(#"{"type":"response.created"}"#))
         connection.push(.text(#"{"type":"response.created"}"#))
 
-        let sentBothCancels = await spinUntil {
+        let sentBothCancels = await spinUntilDecoding {
             connection.sentMessages.filter {
                 if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
                 return false
@@ -1226,7 +1257,7 @@ struct RealtimeDecodingTests {
         let finishTask = Task {
             try await session.finishUserTurn()
         }
-        let commitStarted = await spinUntil { connection.commitSendAttempts == 1 }
+        let commitStarted = await spinUntilDecoding { connection.commitSendAttempts == 1 }
         #expect(commitStarted)
 
         // Concurrently issue cancelResponse() while commit is still in flight; it must linearize behind finishUserTurn().
@@ -1248,7 +1279,7 @@ struct RealtimeDecodingTests {
 
         // Once response.created arrives, exactly 1 deferred response.cancel is emitted.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let sentDeferredCancel = await spinUntil {
+        let sentDeferredCancel = await spinUntilDecoding {
             connection.sentMessages.filter {
                 if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
                 return false
@@ -1280,10 +1311,10 @@ struct RealtimeDecodingTests {
 
         // Turn 1 starts streaming "<" and is then cancelled by a new user turn.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let turn1Active = await spinUntil { session.hasActiveResponse }
+        let turn1Active = await spinUntilDecoding { session.hasActiveResponse }
         #expect(turn1Active)
         connection.push(.text(#"{"type":"response.text.delta","delta":"<"}"#))
-        let firstDeltaArrived = await spinUntil {
+        let firstDeltaArrived = await spinUntilDecoding {
             collected.withLock { $0 == [.textDelta("<")] }
         }
         #expect(firstDeltaArrived)
@@ -1295,7 +1326,7 @@ struct RealtimeDecodingTests {
         // Residual in-flight text deltas and response.done from Turn 1 must be silently suppressed.
         connection.push(.text(#"{"type":"response.text.delta","delta":"user:calm><emo:playful>残余文本"}"#))
         connection.push(.text(#"{"type":"response.done"}"#))
-        let turn1Suppressed = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        let turn1Suppressed = await spinUntilDecoding { session.suppressedCancelledResponseCount == 0 }
         #expect(turn1Suppressed)
 
         // Turn 2 proceeds normally and yields its full text + responseDone.
@@ -1305,7 +1336,7 @@ struct RealtimeDecodingTests {
         connection.push(.text(#"{"type":"response.text.delta","delta":"<user:calm><emo:neutral>你好"}"#))
         connection.push(.text(#"{"type":"response.done"}"#))
 
-        let turn2Completed = await spinUntil {
+        let turn2Completed = await spinUntilDecoding {
             collected.withLock { $0.contains(.responseDone) }
         }
         #expect(turn2Completed)
@@ -1345,7 +1376,7 @@ struct RealtimeDecodingTests {
 
         // Deferred cancel fires upon response.created; residual deltas and response.done are suppressed.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let deferredCancelSent = await spinUntil {
+        let deferredCancelSent = await spinUntilDecoding {
             connection.sentMessages.contains {
                 if case .text(let text) = $0 { return text == #"{"type":"response.cancel"}"# }
                 return false
@@ -1356,7 +1387,7 @@ struct RealtimeDecodingTests {
 
         connection.push(.text(#"{"type":"response.text.delta","delta":"user:calm><emo:playful>提前取消残余"}"#))
         connection.push(.text(#"{"type":"response.done"}"#))
-        let suppressedCleared = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        let suppressedCleared = await spinUntilDecoding { session.suppressedCancelledResponseCount == 0 }
         #expect(suppressedCleared)
 
         // Turn 2 completes cleanly with no leaked output from Turn 1.
@@ -1366,7 +1397,7 @@ struct RealtimeDecodingTests {
         connection.push(.text(#"{"type":"response.text.delta","delta":"新轮正常"}"#))
         connection.push(.text(#"{"type":"response.done"}"#))
 
-        let turn2Done = await spinUntil {
+        let turn2Done = await spinUntilDecoding {
             collected.withLock { $0.contains(.responseDone) }
         }
         #expect(turn2Done)
@@ -1401,19 +1432,19 @@ struct RealtimeDecodingTests {
         // Turn 1 becomes active and is cancelled locally; server replies with benign cancel-race error
         // (no active response) instead of response.done.
         connection.push(.text(#"{"type":"response.created"}"#))
-        let turn1Active = await spinUntil { session.hasActiveResponse }
+        let turn1Active = await spinUntilDecoding { session.hasActiveResponse }
         #expect(turn1Active)
         await session.cancelResponse()
         #expect(session.suppressedCancelledResponseCount == 1)
 
         connection.push(.text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Cancellation failed: no active response found"}}"#))
-        let counterCleared = await spinUntil { session.suppressedCancelledResponseCount == 0 }
+        let counterCleared = await spinUntilDecoding { session.suppressedCancelledResponseCount == 0 }
         #expect(counterCleared)
 
         // Subsequent output must NOT be swallowed even if pushed without a preceding response.created.
         connection.push(.text(#"{"type":"response.text.delta","delta":"恢复后文本"}"#))
         connection.push(.text(#"{"type":"response.done"}"#))
-        let nextTurnDone = await spinUntil {
+        let nextTurnDone = await spinUntilDecoding {
             collected.withLock { $0.contains(.responseDone) }
         }
         #expect(nextTurnDone)
@@ -1548,7 +1579,7 @@ struct RealtimeDecodingTests {
         let sendTask = Task {
             try await session.send(AudioChunk(samples: [Int16](repeating: 100, count: 3_300), sampleRate: 16_000))
         }
-        let appendStarted = await spinUntil { connection.appendSendAttempts == 1 }
+        let appendStarted = await spinUntilDecoding { connection.appendSendAttempts == 1 }
         #expect(appendStarted)
 
         let clearStarted = CompletionBox()
@@ -1558,7 +1589,7 @@ struct RealtimeDecodingTests {
             await session.clearInputBuffer()
             clearCompleted.markCompleted()
         }
-        let clearTaskStarted = await spinUntil { clearStarted.isCompleted }
+        let clearTaskStarted = await spinUntilDecoding { clearStarted.isCompleted }
         #expect(clearTaskStarted)
         for _ in 0..<100 { await Task.yield() }
         // The already-started append is linearized before clear; therefore clear may not pass it
@@ -3083,4 +3114,398 @@ struct RealtimeDecodingTests {
         let recoveredInit = try parseJSONFrame(try #require(recoveredConnection.sentMessages.first))
         #expect(recoveredInit["event"] as? String == "init")
     }
+
+    // MARK: - 7. 009 mid-session instructions update
+
+    @Test func bailianMidSessionUpdateFrameKeepsFullConfigurationAndReplacesInstructions() throws {
+        let frame = try parseJSONFrame(.text(BailianRealtimeProtocol.makeSessionUpdateFrame(instructions: "replacement instructions")))
+        #expect(frame["type"] as? String == "session.update")
+        let session = try #require(frame["session"] as? [String: Any])
+        #expect(session["instructions"] as? String == "replacement instructions")
+        #expect(session["modalities"] as? [String] == ["text"])
+        #expect(session.keys.contains("turn_detection"))
+        #expect(session["turn_detection"] is NSNull)
+        #expect((session["input_audio_transcription"] as? [String: Any])?["model"] as? String == "qwen3-asr-flash-realtime")
+        let audio = try #require(session["audio"] as? [String: Any])
+        let input = try #require(audio["input"] as? [String: Any])
+        let format = try #require(input["format"] as? [String: Any])
+        #expect(format["type"] as? String == "pcm")
+        #expect(format["sample_rate"] as? Int == BailianRealtimeProtocol.inputSampleRate)
+        #expect(format["sample_format"] as? String == "s16le")
+        #expect(format["channels"] as? Int == 1)
+        let serialized = String(decoding: try JSONSerialization.data(withJSONObject: frame), as: UTF8.self)
+        #expect(!serialized.contains("Authorization"))
+        #expect(!serialized.contains("Bearer"))
+    }
+
+    private func connectBailianForUpdateTest() async throws -> (BailianRealtimeSession, ScriptedWebSocketConnection) {
+        let transport = ScriptedWebSocketTransport(
+            scripts: [[
+                .text(#"{"type":"session.created"}"#),
+                .text(#"{"type":"session.updated"}"#),
+            ]],
+            behavior: .suspend
+        )
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "initial instructions")
+        return (session, try #require(transport.connection(at: 0)))
+    }
+
+    /// Sends one cancellable update far enough to enter the transport write, cancels its caller,
+    /// then sends a replacement. Returns with both frames either wired or ordered behind the gate.
+    private func startCancelledUpdateAndReplacementAfterEntry(
+        session: BailianRealtimeSession,
+        connection: ScriptedWebSocketConnection,
+        cancelledInstructions: String,
+        replacementInstructions: String
+    ) async throws -> Task<Void, any Error> {
+        let sendAttemptsBeforeUpdate = connection.sendAttempts
+        connection.holdSends()
+        let oldTask = Task { try await session.updateInstructions(cancelledInstructions) }
+        try #require(await waitUntilDecoding { connection.sendAttempts > sendAttemptsBeforeUpdate })
+        oldTask.cancel()
+        await #expect(throws: CancellationError.self) { try await oldTask.value }
+
+        let replacementTask = Task { try await session.updateInstructions(replacementInstructions) }
+        connection.releaseSends()
+        try #require(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains(replacementInstructions)
+            }
+        })
+        return replacementTask
+    }
+
+    @Test func bailianUpdateInstructionsWaitsForSessionUpdatedAck() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let updateTask = Task { try await session.updateInstructions("updated instructions") }
+        let sent = await spinUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("updated instructions")
+            }
+        }
+        #expect(sent)
+        let frame = try parseJSONFrame(try #require(connection.sentMessages.last))
+        #expect((frame["session"] as? [String: Any])?["instructions"] as? String == "updated instructions")
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await updateTask.value
+        await session.close()
+    }
+
+    @Test func bailianUpdateInstructionsServerErrorWakesWaiter() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let updateTask = Task { try await session.updateInstructions("updated instructions") }
+        _ = await spinUntilDecoding { connection.sentMessages.count >= 2 }
+        connection.push(.text(#"{"type":"error","error":{"code":"invalid_request_error","message":"bad update"}}"#))
+        await #expect(throws: RealtimeError.self) {
+            try await updateTask.value
+        }
+        await session.close()
+    }
+
+    @Test func bailianUpdateInstructionsCloseWakesWaiterAndConcurrentUpdateIsRejected() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let firstUpdate = Task { try await session.updateInstructions("first update") }
+        _ = await spinUntilDecoding { connection.sentMessages.count >= 2 }
+        await #expect(throws: RealtimeError.self) {
+            try await session.updateInstructions("second overlapping update")
+        }
+        await session.close()
+        await #expect(throws: RealtimeError.self) {
+            try await firstUpdate.value
+        }
+    }
+
+    @Test func bailianAppendUpdateCommitRemainOutboundFIFO() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        try await session.send(AudioChunk(samples: [Int16](repeating: 10, count: 1600), sampleRate: 16_000))
+        let updateTask = Task { try await session.updateInstructions("fifo update") }
+        _ = await spinUntilDecoding { connection.sentMessages.count >= 3 }
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await updateTask.value
+        try await session.finishUserTurn()
+        let types = connection.sentMessages.compactMap { message -> String? in
+            guard case .text(let text) = message,
+                  let data = text.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { return nil }
+            return object["type"] as? String
+        }
+        #expect(types == [
+            "session.update",
+            "input_audio_buffer.append",
+            "session.update",
+            "input_audio_buffer.commit",
+            "response.create",
+        ])
+        await session.close()
+    }
+
+    @Test func bailianUpdateInstructionsCallerCancellationWakesWithoutLeakingWaiter() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let updateTask = Task { try await session.updateInstructions("cancelled update") }
+        _ = await spinUntilDecoding { connection.sentMessages.count >= 2 }
+        updateTask.cancel()
+        await #expect(throws: CancellationError.self) {
+            try await updateTask.value
+        }
+        // A stale ack after cancellation is discarded rather than resuming a dead waiter.
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        await session.close()
+    }
+
+    @Test func bailianCancelledUpdateBeforeSerializerEntryNeverReachesWireAndLaterUpdateIsOrdered() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let sendAttemptsBeforeAppend = connection.sendAttempts
+        connection.holdSends()
+        let appendTask = Task {
+            try await session.send(AudioChunk(samples: [Int16](repeating: 7, count: 1600), sampleRate: 16_000))
+        }
+        #expect(await waitUntilDecoding { connection.sendAttempts > sendAttemptsBeforeAppend })
+
+        let noteTask = Task { try await session.updateInstructions("cancel-before-entry note") }
+        try #require(await waitUntilDecoding { session.hasPendingInstructionsUpdate })
+        // Pending registration is synchronous at the public call boundary. The note is queued
+        // behind the held append and cannot have entered the outbound serializer critical section.
+        await #expect(throws: RealtimeError.self) {
+            try await session.updateInstructions("overlapping probe")
+        }
+        noteTask.cancel()
+        await #expect(throws: CancellationError.self) { try await noteTask.value }
+        connection.releaseSends()
+        try await appendTask.value
+
+        let clearTask = Task { try await session.updateInstructions("clear after cancellation") }
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("clear after cancellation")
+            }
+        })
+        // The clear frame can only be written after the sender loop has finished or skipped the
+        // earlier note entry. Therefore reaching the clear is a bounded proof that the cancelled
+        // note never reached the wire.
+        #expect(!connection.sentMessages.contains { message in
+            guard case .text(let text) = message else { return false }
+            return text.contains("cancel-before-entry note")
+        })
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await clearTask.value
+        await session.close()
+    }
+
+    @Test func bailianCancelledUpdateAfterSerializerEntryKeepsWireOrderBeforeLaterUpdate() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let sendAttemptsBeforeNote = connection.sendAttempts
+        connection.holdSends()
+        let noteTask = Task { try await session.updateInstructions("cancel-after-entry note") }
+        #expect(await waitUntilDecoding { connection.sendAttempts > sendAttemptsBeforeNote })
+        noteTask.cancel()
+        await #expect(throws: CancellationError.self) { try await noteTask.value }
+
+        let clearTask = Task { try await session.updateInstructions("clear after entry") }
+        connection.releaseSends()
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("clear after entry")
+            }
+        })
+
+        let texts = connection.sentMessages.compactMap { message -> String? in
+            guard case .text(let text) = message else { return nil }
+            return text
+        }
+        let clearIndex = try #require(texts.firstIndex(where: { $0.contains("clear after entry") }))
+        var wiredUpdateCount = 1
+        // Once the transport write has been invoked, cancellation intentionally does not retract
+        // the frame. The invariant is only wire order: if it reaches the wire, it is before clear.
+        if let noteIndex = texts.firstIndex(where: { $0.contains("cancel-after-entry note") }) {
+            #expect(noteIndex < clearIndex)
+            wiredUpdateCount += 1
+        }
+        for _ in 0..<wiredUpdateCount {
+            connection.push(.text(#"{"type":"session.updated"}"#))
+        }
+        try await clearTask.value
+        await session.close()
+    }
+
+    @Test func bailianCancelledClearAfterEntryCannotOverwriteReplacementNote() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let sendAttemptsBeforeClear = connection.sendAttempts
+        connection.holdSends()
+        let clearTask = Task { try await session.updateInstructions("in-flight stale clear") }
+        #expect(await waitUntilDecoding { connection.sendAttempts > sendAttemptsBeforeClear })
+        clearTask.cancel()
+        await #expect(throws: CancellationError.self) { try await clearTask.value }
+
+        let noteTask = Task { try await session.updateInstructions("winning replacement note") }
+        connection.releaseSends()
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("winning replacement note")
+            }
+        })
+
+        let texts = connection.sentMessages.compactMap { message -> String? in
+            guard case .text(let text) = message else { return nil }
+            return text
+        }
+        let noteIndex = try #require(texts.firstIndex(where: { $0.contains("winning replacement note") }))
+        var wiredUpdateCount = 1
+        if let clearIndex = texts.firstIndex(where: { $0.contains("in-flight stale clear") }) {
+            #expect(clearIndex < noteIndex)
+            wiredUpdateCount += 1
+        }
+        let replacementIndices = texts.indices.filter {
+            texts[$0].contains("in-flight stale clear") || texts[$0].contains("winning replacement note")
+        }
+        #expect(replacementIndices.last == noteIndex)
+
+        for _ in 0..<wiredUpdateCount {
+            connection.push(.text(#"{"type":"session.updated"}"#))
+        }
+        try await noteTask.value
+        await session.close()
+    }
+
+    @Test func bailianCancelledClearBeforeEntryCannotOverwriteReplacementNote() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let sendAttemptsBeforeAppend = connection.sendAttempts
+        connection.holdSends()
+        let appendTask = Task {
+            try await session.send(AudioChunk(samples: [Int16](repeating: 3, count: 1600), sampleRate: 16_000))
+        }
+        #expect(await waitUntilDecoding { connection.sendAttempts > sendAttemptsBeforeAppend })
+
+        let clearTask = Task { try await session.updateInstructions("stale clear instructions") }
+        try #require(await waitUntilDecoding { session.hasPendingInstructionsUpdate })
+        await #expect(throws: RealtimeError.self) {
+            try await session.updateInstructions("overlapping probe")
+        }
+        clearTask.cancel()
+        await #expect(throws: CancellationError.self) { try await clearTask.value }
+
+        // The replacement is causally later but must not be blocked by the cancelled waiter.
+        // FIFO processing skips the unstarted stale clear, then writes this replacement note.
+        let noteTask = Task { try await session.updateInstructions("replacement note instructions") }
+        connection.releaseSends()
+        try await appendTask.value
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("replacement note instructions")
+            }
+        })
+        #expect(!connection.sentMessages.contains { message in
+            guard case .text(let text) = message else { return false }
+            return text.contains("stale clear instructions")
+        })
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await noteTask.value
+        await session.close()
+    }
+
+
+    @Test func bailianBenignCancelRaceErrorDoesNotConsumeUpdateAckOrMiscompleteReplacement() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let replacementTask = try await startCancelledUpdateAndReplacementAfterEntry(
+            session: session,
+            connection: connection,
+            cancelledInstructions: "benign-race stale clear",
+            replacementInstructions: "benign-race replacement note"
+        )
+        try #require(await waitUntilDecoding { session.instructionsUpdateAckCount == 2 })
+
+        // This error is known to belong to response cancellation. It must neither consume the
+        // oldest update ACK nor poison the update acknowledgement channel.
+        connection.push(.text(#"{"type":"error","error":{"code":"invalid_request_error","message":"Cancellation failed: no active response found"}}"#))
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try #require(await waitUntilDecoding { session.instructionsUpdateAckCount == 1 })
+        #expect(session.hasPendingInstructionsUpdate)
+
+        // Only the replacement's own in-order ACK may complete it.
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await replacementTask.value
+        await session.close()
+    }
+
+    @Test func bailianUnknownServerErrorPoisonsUpdateAcksSoStaleAckCannotCompleteReplacement() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let replacementTask = try await startCancelledUpdateAndReplacementAfterEntry(
+            session: session,
+            connection: connection,
+            cancelledInstructions: "unknown-error stale clear",
+            replacementInstructions: "unknown-error replacement note"
+        )
+        try #require(await waitUntilDecoding { session.instructionsUpdateAckCount == 2 })
+
+        connection.push(.text(#"{"type":"error","error":{"code":"server_error","message":"unattributable failure"}}"#))
+        try #require(await waitUntilDecoding { session.instructionsUpdateAckCount == 0 })
+        // Even if both the stale and replacement acknowledgements arrive afterwards, the channel
+        // is already unreliable; success is never reported conservatively.
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        await #expect(throws: RealtimeError.self) {
+            try await replacementTask.value
+        }
+        await session.close()
+    }
+
+    @Test func bailianUnknownServerErrorWithoutOutstandingUpdateDoesNotPoisonFutureUpdate() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let errorOutputTask = Task { () -> RealtimeOutput? in
+            for try await output in session.output {
+                return output
+            }
+            return nil
+        }
+        connection.push(.text(#"{"type":"error","error":{"code":"server_error","message":"unrelated transient failure"}}"#))
+        let observedError = try #require(await errorOutputTask.value)
+        #expect(observedError == .error(.server(code: "server_error", message: "unrelated transient failure")))
+
+        let updateTask = Task { try await session.updateInstructions("future clean update") }
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("future clean update")
+            }
+        })
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        try await updateTask.value
+        await session.close()
+    }
+
+
+    @Test func bailianPoisonedUpdateStillWritesButNeverReportsSuccess() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let firstTask = Task { try await session.updateInstructions("poison-trigger update") }
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("poison-trigger update")
+            }
+        })
+        connection.push(.text(#"{"type":"error","error":{"code":"server_error","message":"unknown update attribution"}}"#))
+        await #expect(throws: RealtimeError.self) { try await firstTask.value }
+
+        // CX-7 best-effort clear/note traffic may still reach the wire in FIFO order, but the
+        // caller must conservatively receive failure rather than trusting any later ACK.
+        let cleanupTask = Task { try await session.updateInstructions("poisoned best-effort cleanup") }
+        await #expect(throws: RealtimeError.self) { try await cleanupTask.value }
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("poisoned best-effort cleanup")
+            }
+        })
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        connection.push(.text(#"{"type":"session.updated"}"#))
+        await session.close()
+    }
+
 }

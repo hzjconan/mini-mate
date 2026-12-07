@@ -34,6 +34,14 @@ public protocol RealtimeTextSession: Sendable {
     func cancelResponse() async
     /// 清空服务端尚未处理的输入音频缓冲。
     func clearInputBuffer() async
+    /// 009：在不重建连接的前提下完整替换会话 instructions；成功仅表示服务端 ack。
+    func updateInstructions(_ instructions: String) async throws
     var output: AsyncThrowingStream<RealtimeOutput, Error> { get }
     func close() async
+}
+
+public extension RealtimeTextSession {
+    func updateInstructions(_ instructions: String) async throws {
+        throw RealtimeError.unsupportedConfiguration("instructions update unsupported")
+    }
 }
