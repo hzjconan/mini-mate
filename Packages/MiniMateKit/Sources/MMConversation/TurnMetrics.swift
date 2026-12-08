@@ -11,6 +11,8 @@ public struct TurnMetrics: Sendable, Equatable {
     public static let firstTextMetricKey = "turn_first_text"
     public static let firstSentenceMetricKey = "turn_first_sentence"
     public static let ttsFirstChunkMetricKey = "turn_tts_first_chunk"
+    public static let presetPlayMetricKey = "preset_play"
+    public static let fillerHandoffMetricKey = "turn_filler_handoff"
 
     public let turnID: UUID
     public var estimatedSpeechEndAt: TimeInterval?
@@ -25,6 +27,9 @@ public struct TurnMetrics: Sendable, Equatable {
     public var firstAudioPlayedAt: TimeInterval?
     public var bargeInDetectedAt: TimeInterval?
     public var playbackStoppedAt: TimeInterval?
+    public var fillerTriggeredAt: TimeInterval?
+    public var fillerEndedAt: TimeInterval?
+    public var substantialAnswerStartedAt: TimeInterval?
     public var driverID: String
     public var isPeakHour: Bool
 
@@ -66,6 +71,15 @@ public struct TurnMetrics: Sendable, Equatable {
         duration(from: bargeInDetectedAt, to: playbackStoppedAt)
     }
 
+    public var fillerHandoffLatency: TimeInterval? {
+        guard let fillerEndedAt,
+              let substantialAnswerStartedAt,
+              let firstSentenceAt,
+              firstSentenceAt <= fillerEndedAt
+        else { return nil }
+        return duration(from: fillerEndedAt, to: substantialAnswerStartedAt)
+    }
+
     /// 仅记录非 nil 且非负的有限耗时；`includeFeedback: false` 供 App 避免与 FeedbackLatencyTracker 重复记录。
     public func record(into recorder: inout LatencyRecorder, includeFeedback: Bool = true) {
         if includeFeedback, let value = valid(mFeedback) {
@@ -91,6 +105,9 @@ public struct TurnMetrics: Sendable, Equatable {
         }
         if let value = valid(mBargeIn) {
             recorder.record(value, metric: Self.bargeInMetricKey)
+        }
+        if let value = valid(fillerHandoffLatency) {
+            recorder.record(value, metric: Self.fillerHandoffMetricKey)
         }
     }
 

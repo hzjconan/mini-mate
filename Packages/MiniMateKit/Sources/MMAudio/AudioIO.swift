@@ -287,6 +287,8 @@ public protocol AudioIO: Sendable {
     var sessionEvents: AsyncStream<AudioSessionEvent> { get }
     /// 挂起直至指定 turn 当前已入队的全部音频缓冲播放结束、被 flush/cancel 或引擎停止。
     func waitForTurnPlaybackEnd(_ turnID: UUID) async
+    /// 挂起直至指定 turn 播放自然结束（`.completed`）或被 flush / cancel / stop 截断（`.stopped`）。
+    func waitForTurnPlaybackResult(_ turnID: UUID) async -> PlaybackResult
     /// 动态调整 TTS 播放增益（0.0...1.0），用于 V8 回声调参。
     func setPlaybackGain(_ gain: Float) async
     /// 动态调整口型短停顿保持时长（秒，0.0...1.0）。
@@ -306,6 +308,10 @@ public extension AudioIO {
     }
 
     func waitForTurnPlaybackEnd(_ turnID: UUID) async {}
+    func waitForTurnPlaybackResult(_ turnID: UUID) async -> PlaybackResult {
+        await waitForTurnPlaybackEnd(turnID)
+        return .completed
+    }
     func setPlaybackGain(_ gain: Float) async {}
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {}
     var remainingInterruptiblePlaybackDuration: TimeInterval {
@@ -338,6 +344,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         var recordedItems: [RecordedItem] = []
         var pending: [UUID: PendingItem] = [:]
         var waiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+        var resultWaiters: [UUID: [CheckedContinuation<PlaybackResult, Never>]] = [:]
         var flushCount = 0
         var cancelledTurnIDs: [UUID] = []
         var startCount = 0
@@ -389,10 +396,12 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
     public var stopCount: Int { state.withLock { $0.stopCount } }
     public var playbackGain: Float { state.withLock { $0.playbackGain } }
     public var outputLevelHoldDuration: TimeInterval { state.withLock { $0.outputLevelHoldDuration } }
-    /// 测试可观测性：当前阻塞在 `waitForTurnPlaybackEnd` 的 waiter 总数。
+    /// 测试可观测性：当前阻塞在 `waitForTurnPlaybackEnd` / `waitForTurnPlaybackResult` 的 waiter 总数。
     public var playbackWaiterCount: Int {
         state.withLock { s in
-            s.waiters.values.reduce(0) { $0 + $1.count }
+            let voidCount = s.waiters.values.reduce(0) { $0 + $1.count }
+            let resultCount = s.resultWaiters.values.reduce(0) { $0 + $1.count }
+            return voidCount + resultCount
         }
     }
 
@@ -428,6 +437,9 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
             let waiters = s.waiters.values.flatMap { $0 }
             s.waiters.removeAll()
             for waiter in waiters { waiter.resume() }
+            let resultWaiters = s.resultWaiters.values.flatMap { $0 }
+            s.resultWaiters.removeAll()
+            for waiter in resultWaiters { waiter.resume(returning: .stopped) }
             return tasks
         }
         for task in pendingTasks { task.cancel() }
@@ -486,7 +498,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
                     tasks.append(task)
                 }
             }
-            resumeFinishedTurnWaitersLocked(&s)
+            resumeFinishedTurnWaitersLocked(&s, result: .stopped)
             return tasks
         }
         for task in tasks { task.cancel() }
@@ -502,7 +514,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
                     tasks.append(task)
                 }
             }
-            resumeFinishedTurnWaitersLocked(&s)
+            resumeFinishedTurnWaitersLocked(&s, result: .stopped)
             return tasks
         }
         for task in tasks { task.cancel() }
@@ -557,6 +569,21 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         }
     }
 
+    public func waitForTurnPlaybackResult(_ turnID: UUID) async -> PlaybackResult {
+        await withCheckedContinuation { continuation in
+            let shouldResumeImmediately = state.withLock { s -> Bool in
+                if pendingCount(for: turnID, in: s) == 0 {
+                    return true
+                }
+                s.resultWaiters[turnID, default: []].append(continuation)
+                return false
+            }
+            if shouldResumeImmediately {
+                continuation.resume(returning: .completed)
+            }
+        }
+    }
+
     public func setPlaybackGain(_ gain: Float) async {
         state.withLock { s in
             s.playbackGain = min(1.0, max(0.0, gain))
@@ -573,7 +600,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
     private func completePendingItem(id: UUID) {
         state.withLock { s in
             guard s.pending.removeValue(forKey: id) != nil else { return }
-            resumeFinishedTurnWaitersLocked(&s)
+            resumeFinishedTurnWaitersLocked(&s, result: .completed)
         }
     }
 
@@ -583,7 +610,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         }
     }
 
-    private func resumeFinishedTurnWaitersLocked(_ state: inout State) {
+    private func resumeFinishedTurnWaitersLocked(_ state: inout State, result: PlaybackResult) {
         let finishedTurns = state.waiters.keys.filter { turnID in
             !state.pending.values.contains { $0.turnID == turnID }
         }
@@ -591,6 +618,15 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
             let waiters = state.waiters.removeValue(forKey: turnID) ?? []
             for waiter in waiters {
                 waiter.resume()
+            }
+        }
+        let finishedResultTurns = state.resultWaiters.keys.filter { turnID in
+            !state.pending.values.contains { $0.turnID == turnID }
+        }
+        for turnID in finishedResultTurns {
+            let waiters = state.resultWaiters.removeValue(forKey: turnID) ?? []
+            for waiter in waiters {
+                waiter.resume(returning: result)
             }
         }
     }
@@ -606,8 +642,12 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
             for waiters in s.waiters.values {
                 for waiter in waiters { waiter.resume() }
             }
+            for waiters in s.resultWaiters.values {
+                for waiter in waiters { waiter.resume(returning: .stopped) }
+            }
             s.pending.removeAll()
             s.waiters.removeAll()
+            s.resultWaiters.removeAll()
         }
     }
 }
@@ -762,6 +802,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     private struct PlaybackState {
         var tracker = PlaybackLaneTracker()
         var waiters: [UUID: [CheckedContinuation<Void, Never>]] = [:]
+        var resultWaiters: [UUID: [CheckedContinuation<PlaybackResult, Never>]] = [:]
         var playbackGain: Float = 0.85
         var outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration
         var isStarted = false
@@ -1025,6 +1066,9 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     let waiters = s.waiters.values.flatMap { $0 }
                     s.waiters.removeAll()
                     for waiter in waiters { waiter.resume() }
+                    let resultWaiters = s.resultWaiters.values.flatMap { $0 }
+                    s.resultWaiters.removeAll()
+                    for waiter in resultWaiters { waiter.resume(returning: .stopped) }
                     return emitZero
                 }
             }
@@ -1062,7 +1106,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             } catch {
                 playbackState.withLock { s in
                     _ = s.tracker.completeBuffer(in: lane, generation: generation, at: now)
-                    resumeFinishedWaitersLocked(&s)
+                    resumeFinishedWaitersLocked(&s, result: .stopped)
                 }
                 return
             }
@@ -1082,7 +1126,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             }
             let emitZero = playbackState.withLock { s -> Bool in
                 s.tracker.flushInterruptible()
-                resumeFinishedWaitersLocked(&s)
+                resumeFinishedWaitersLocked(&s, result: .stopped)
                 if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
                     s.outputLevelSmoother.reset()
                     s.didEmitActiveOutputLevel = false
@@ -1128,7 +1172,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     interruptible: lanes.interruptible,
                     nonInterruptible: lanes.nonInterruptible
                 )
-                resumeFinishedWaitersLocked(&s)
+                resumeFinishedWaitersLocked(&s, result: .stopped)
                 if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
                     s.outputLevelSmoother.reset()
                     s.didEmitActiveOutputLevel = false
@@ -1167,6 +1211,21 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             }
             if shouldResumeImmediately {
                 continuation.resume()
+            }
+        }
+    }
+
+    public func waitForTurnPlaybackResult(_ turnID: UUID) async -> PlaybackResult {
+        await withCheckedContinuation { continuation in
+            let shouldResumeImmediately = playbackState.withLock { s -> Bool in
+                if s.tracker.inFlightCount(for: turnID) == 0 {
+                    return true
+                }
+                s.resultWaiters[turnID, default: []].append(continuation)
+                return false
+            }
+            if shouldResumeImmediately {
+                continuation.resume(returning: .completed)
             }
         }
     }
@@ -1365,7 +1424,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         let shouldEmitZero = playbackState.withLock { s -> Bool in
             guard s.tracker.completeBuffer(in: lane, generation: generation, at: now) else { return false }
-            resumeFinishedWaitersLocked(&s)
+            resumeFinishedWaitersLocked(&s, result: .completed)
             if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
                 s.outputLevelSmoother.reset()
                 s.didEmitActiveOutputLevel = false
@@ -1378,12 +1437,19 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
     }
 
-    private func resumeFinishedWaitersLocked(_ state: inout PlaybackState) {
+    private func resumeFinishedWaitersLocked(_ state: inout PlaybackState, result: PlaybackResult) {
         let finished = state.waiters.keys.filter { state.tracker.inFlightCount(for: $0) == 0 }
         for turnID in finished {
             let waiters = state.waiters.removeValue(forKey: turnID) ?? []
             for waiter in waiters {
                 waiter.resume()
+            }
+        }
+        let finishedResults = state.resultWaiters.keys.filter { state.tracker.inFlightCount(for: $0) == 0 }
+        for turnID in finishedResults {
+            let waiters = state.resultWaiters.removeValue(forKey: turnID) ?? []
+            for waiter in waiters {
+                waiter.resume(returning: result)
             }
         }
     }
@@ -1521,6 +1587,16 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
         sessionController.stopObserving()
         sessionController.deactivate()
+        playbackState.withLock { s in
+            for waiters in s.waiters.values {
+                for waiter in waiters { waiter.resume() }
+            }
+            for waiters in s.resultWaiters.values {
+                for waiter in waiters { waiter.resume(returning: .stopped) }
+            }
+            s.waiters.removeAll()
+            s.resultWaiters.removeAll()
+        }
         inputContinuation.finish()
         outputLevelContinuation.finish()
         sessionEventsContinuation.finish()

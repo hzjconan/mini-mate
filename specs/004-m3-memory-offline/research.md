@@ -780,3 +780,12 @@ broad 覆盖 P2/S1、P5/S2、P6/S3、P7/S4、P16/H1、P17/H2、P18/H3、P19/H4�
 用户目测 SC-005 网络恢复到「网回来啦」反应约 **5 秒**，低于 10 秒目标。该值为近似观察，未提供五次逐次计时、样本数及 p50/p90/最大值，不视为完整的量化恢复延迟分布。
 
 固定文本校准只验证系统句向量能加载和分类门槛。SFSpeechRecognizer 备选待真机飞行模式验证，生产关闭。
+
+
+---
+
+## US3 预置短句与垫场（2026-12-07 验收收口）
+
+- **范围**：T033–T040（`preset-phrases.json` 43 条清单、`PresetCatalog`/`PresetCacheStore`/`PresetSynthesizer`/`PresetPlayer`、`FillerPolicy`、在线引擎垫场与并发首句预取、离线引擎共享 `PresetCacheStore` 同音色复用、`PresetPhrasesView`、首页 `.stale` 轻提示、调试面板 US3 区与默认自动静默生成）。
+- **单测与构建**：全量纯逻辑单测 **672/672（70 suites）** 通过（含 `FillerPolicyTests`、`PresetCacheTests`、`RealtimeTextEngineTests` 垫场与 F-3 衔接、`OfflineEngineTests` 缓存复用与失效回退）；`MMAudio`/`MMConversation` iOS 构建及 App Debug/Release iOS Simulator 构建通过；主流程与方案 A 自动静默生成增量均经 2 轮独立只读复审零阻断通过。
+- **真机验收结论**：用户于 2026-12-07 确认 US3 真机功能验收通过（含预合成短句生成/试听、断网/恢复网络同音色播报、垫场与 `.stale` 提示、以及冷启动/激活 TTS 变更自动静默生成）。本轮收口按用户确认的功能验收放行，未另行归档 SC-006 / SC-007 20 轮量化计时 CSV；垫场默认阈值保持 `1200 ms`（起点为 `userStoppedAt`，与 `TurnMetrics.firstTextLatency` 同口径，且 `#if DEBUG` 调试面板保留 `200–2000 ms` 内存态调参滑杆）。

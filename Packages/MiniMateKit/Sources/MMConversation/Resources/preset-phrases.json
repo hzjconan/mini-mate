@@ -8,10 +8,100 @@
       "emotion": "happy"
     },
     {
+      "id": "greet.02",
+      "category": "greet",
+      "text": "嗨，又见面啦～",
+      "emotion": "happy"
+    },
+    {
+      "id": "greet.03",
+      "category": "greet",
+      "text": "哈喽，好久不见呀！",
+      "emotion": "happy"
+    },
+    {
+      "id": "greet.04",
+      "category": "greet",
+      "text": "早呀，今天过得怎么样？",
+      "emotion": "happy"
+    },
+    {
       "id": "bye.01",
       "category": "bye",
       "text": "拜拜，下次见！",
       "emotion": "gentle"
+    },
+    {
+      "id": "bye.02",
+      "category": "bye",
+      "text": "拜拜，早点休息哦。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "bye.03",
+      "category": "bye",
+      "text": "那待会儿见啦，照顾好自己。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "backchannel.01",
+      "category": "backchannel",
+      "text": "嗯嗯。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "backchannel.02",
+      "category": "backchannel",
+      "text": "对呀！",
+      "emotion": "gentle"
+    },
+    {
+      "id": "backchannel.03",
+      "category": "backchannel",
+      "text": "原来是这样。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "backchannel.04",
+      "category": "backchannel",
+      "text": "我在听呢。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "backchannel.05",
+      "category": "backchannel",
+      "text": "嗯，我明白啦。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "filler.01",
+      "category": "filler",
+      "text": "嗯…我想想。",
+      "emotion": "neutral"
+    },
+    {
+      "id": "filler.02",
+      "category": "filler",
+      "text": "让我想一下哦。",
+      "emotion": "neutral"
+    },
+    {
+      "id": "filler.03",
+      "category": "filler",
+      "text": "等我理一理思路。",
+      "emotion": "neutral"
+    },
+    {
+      "id": "filler.04",
+      "category": "filler",
+      "text": "嗯，让我想想怎么说。",
+      "emotion": "neutral"
+    },
+    {
+      "id": "filler.05",
+      "category": "filler",
+      "text": "这个嘛，我想一下。",
+      "emotion": "neutral"
     },
     {
       "id": "praise.01",
@@ -20,39 +110,27 @@
       "emotion": "shy"
     },
     {
-      "id": "action.smile.01",
-      "category": "action.smile",
-      "text": "嘿嘿！",
-      "emotion": "happy"
+      "id": "praise.02",
+      "category": "praise",
+      "text": "真的吗？被你夸得我都脸红啦。",
+      "emotion": "shy"
     },
     {
-      "id": "action.spin.01",
-      "category": "action.spin",
-      "text": "看我转一圈！",
-      "emotion": "playful"
-    },
-    {
-      "id": "action.nod.01",
-      "category": "action.nod",
-      "text": "嗯嗯！",
-      "emotion": "gentle"
-    },
-    {
-      "id": "action.wave.01",
-      "category": "action.wave",
-      "text": "嗨，挥挥手！",
-      "emotion": "playful"
-    },
-    {
-      "id": "action.heart.01",
-      "category": "action.heart",
-      "text": "给你比个心！",
-      "emotion": "playful"
+      "id": "praise.03",
+      "category": "praise",
+      "text": "嘿嘿，谢谢你呀，我也超喜欢你！",
+      "emotion": "shy"
     },
     {
       "id": "offlineNotice.01",
       "category": "offlineNotice",
       "text": "网好像断了，不过我还在这儿陪你。",
+      "emotion": "concerned"
+    },
+    {
+      "id": "offlineNotice.02",
+      "category": "offlineNotice",
+      "text": "哎呀，网络断开了，我先在本地陪着你哦。",
       "emotion": "concerned"
     },
     {
@@ -62,10 +140,124 @@
       "emotion": "gentle"
     },
     {
+      "id": "offlineFallback.02",
+      "category": "offlineFallback",
+      "text": "现在没连上网，等恢复了再细聊哦。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "offlineFallback.03",
+      "category": "offlineFallback",
+      "text": "我先把这个记在心里，有网再回答你。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "offlineFallback.04",
+      "category": "offlineFallback",
+      "text": "网络还没回来呢，我可以先陪你做些小动作。",
+      "emotion": "gentle"
+    },
+    {
       "id": "reconnected.01",
       "category": "reconnected",
       "text": "网回来啦！",
       "emotion": "happy"
+    },
+    {
+      "id": "reconnected.02",
+      "category": "reconnected",
+      "text": "连上网啦，我们可以继续聊咯！",
+      "emotion": "happy"
+    },
+    {
+      "id": "action.smile.01",
+      "category": "action.smile",
+      "text": "嘿嘿！",
+      "emotion": "happy"
+    },
+    {
+      "id": "action.smile.02",
+      "category": "action.smile",
+      "text": "笑一个给你看！",
+      "emotion": "happy"
+    },
+    {
+      "id": "action.spin.01",
+      "category": "action.spin",
+      "text": "看我转一圈！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.spin.02",
+      "category": "action.spin",
+      "text": "转个圈圈，好看吗？",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.nod.01",
+      "category": "action.nod",
+      "text": "嗯嗯！",
+      "emotion": "gentle"
+    },
+    {
+      "id": "action.nod.02",
+      "category": "action.nod",
+      "text": "好呀，点点头！",
+      "emotion": "gentle"
+    },
+    {
+      "id": "action.wave.01",
+      "category": "action.wave",
+      "text": "嗨，挥挥手！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.wave.02",
+      "category": "action.wave",
+      "text": "招招手，我在这里哦！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.heart.01",
+      "category": "action.heart",
+      "text": "给你比个心！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.heart.02",
+      "category": "action.heart",
+      "text": "爱心发射，收好啦！",
+      "emotion": "playful"
+    },
+    {
+      "id": "action.shyCover.01",
+      "category": "action.shyCover",
+      "text": "呀，别这样看我啦，好害羞。",
+      "emotion": "shy"
+    },
+    {
+      "id": "action.leanBack.01",
+      "category": "action.leanBack",
+      "text": "哇，吓我一跳！",
+      "emotion": "surprised"
+    },
+    {
+      "id": "action.lookAround.01",
+      "category": "action.lookAround",
+      "text": "咦，周围有什么动静吗？",
+      "emotion": "concerned"
+    },
+    {
+      "id": "action.notice.01",
+      "category": "action.notice",
+      "text": "诶，我注意到你啦！",
+      "emotion": "happy"
+    },
+    {
+      "id": "action.thinking.01",
+      "category": "action.thinking",
+      "text": "嗯，让我想想看。",
+      "emotion": "neutral"
     }
   ]
 }

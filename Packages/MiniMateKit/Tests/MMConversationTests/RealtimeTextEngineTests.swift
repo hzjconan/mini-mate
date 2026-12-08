@@ -5527,3 +5527,493 @@ extension RealtimeTextEngineTests {
         await engine.stop()
     }
 }
+
+// MARK: - 004 US3: Filler & PresetPlayer Engine Integration Tests (T035)
+
+private final class SpyPresetPlayer: PresetPlayer, @unchecked Sendable {
+    private struct State {
+        var ready: Bool
+        var playCalls: [(category: String, turnID: UUID, interruptible: Bool, emitsEmotion: Bool)] = []
+        var stopCalls: [UUID] = []
+        var preloadCount: Int = 0
+        var activeWaiters: [UUID: CheckedContinuation<PlaybackResult, Never>] = [:]
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    private let phrase: PresetPhrase
+    private let audioIO: FakeAudioIO?
+    private let onEvent: (@Sendable (ConversationEvent) -> Void)?
+    private let playbackDelay: Duration?
+    private let clock: EngineManualClock?
+
+    init(
+        ready: Bool = true,
+        phrase: PresetPhrase = PresetPhrase(id: "filler.01", category: "filler", text: "嗯…我想想。", emotion: .neutral),
+        audioIO: FakeAudioIO? = nil,
+        clock: EngineManualClock? = nil,
+        playbackDelay: Duration? = nil,
+        onEvent: (@Sendable (ConversationEvent) -> Void)? = nil
+    ) {
+        self.state = OSAllocatedUnfairLock(initialState: State(ready: ready))
+        self.phrase = phrase
+        self.audioIO = audioIO
+        self.clock = clock
+        self.playbackDelay = playbackDelay
+        self.onEvent = onEvent
+    }
+
+    var playCount: Int { state.withLock { $0.playCalls.count } }
+    var stopTurnIDs: [UUID] { state.withLock { $0.stopCalls } }
+    var preloadCount: Int { state.withLock { $0.preloadCount } }
+
+    func preload() async {
+        state.withLock { $0.preloadCount += 1 }
+    }
+
+    func hasReadyPhrase(in category: String) async -> Bool {
+        state.withLock { $0.ready }
+    }
+
+    func play(category: String, turnID: UUID, interruptible: Bool, emitsEmotion: Bool) async -> PresetPlayback? {
+        let isReady = state.withLock { s -> Bool in
+            guard s.ready else { return false }
+            s.playCalls.append((category, turnID, interruptible, emitsEmotion))
+            return true
+        }
+        guard isReady else { return nil }
+        if emitsEmotion {
+            onEvent?(.assistantEmotion(phrase.emotion))
+        }
+        if let audioIO {
+            let chunk = AudioChunk(samples: [Int16](repeating: 100, count: 2400), sampleRate: 24_000)
+            await audioIO.enqueue(chunk, turnID: turnID, interruptible: interruptible)
+            let result = await audioIO.waitForTurnPlaybackResult(turnID)
+            return PresetPlayback(phrase: phrase, result: result)
+        }
+        if let clock, let playbackDelay {
+            do {
+                try await clock.sleep(for: playbackDelay)
+                return PresetPlayback(phrase: phrase, result: .completed)
+            } catch {
+                return PresetPlayback(phrase: phrase, result: .stopped)
+            }
+        }
+        return PresetPlayback(phrase: phrase, result: .completed)
+    }
+
+    func stop(turnID: UUID) async {
+        state.withLock { $0.stopCalls.append(turnID) }
+        await audioIO?.cancel(turnID: turnID)
+    }
+}
+
+private func makeReadyPresetCacheStoreForTest(
+    vendor: String = "mock-tts",
+    voice: String = "v1"
+) async throws -> (root: URL, store: PresetCacheStore, identity: PresetCacheIdentity) {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("minimate-engine-filler-test-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let catalog = PresetCatalog(
+        catalogVersion: 1,
+        phrases: [
+            PresetPhrase(id: "filler.01", category: "filler", text: "嗯…我想想。", emotion: .neutral),
+            PresetPhrase(id: "filler.02", category: "filler", text: "让我想一下哦。", emotion: .neutral),
+        ]
+    )
+    let store = PresetCacheStore(rootDirectory: root, catalog: catalog)
+    let identity = PresetCacheIdentity(vendor: vendor, voice: voice, catalogVersion: 1)
+    let synth = DefaultPresetSynthesizer(
+        cacheStore: store,
+        identityProvider: { identity },
+        ttsProviderFactory: { FakeTTSProvider(millisecondsPerCharacter: 40) }
+    )
+    for try await _ in synth.synthesizeAll() {}
+    return (root, store, identity)
+}
+
+private func triggerLocalUserTurnEnd(audioIO: FakeAudioIO, engine: RealtimeTextConversationEngine) async {
+    let before = await engine.processedInputChunkCount()
+    for _ in 0..<8 {
+        audioIO.emitInput(makeSineChunk(dbfs: -20, duration: 0.02))
+    }
+    for _ in 0..<45 {
+        audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+    }
+    _ = await spinUntilAsync { await engine.processedInputChunkCount() >= before + 53 }
+}
+
+extension RealtimeTextEngineTests {
+
+    @Test("004 US3 F-1 & F-3：慢首字在 1.2s 触发垫场并并发预取实质首句，衔接 < 150 ms 且不污染指标与落盘")
+    func fillerTriggersAfterThresholdAndHandsOffSeamlessly() async throws {
+        let (root, store, identity) = try await makeReadyPresetCacheStoreForTest()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(1), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 30, chunkDelay: .milliseconds(50), clock: clock)
+        let recorded = RecordedEvents()
+
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            onRecordingEvent: { recorded.append($0) },
+            presetCacheStore: store,
+            presetIdentityProvider: { identity }
+        )
+
+        let events = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+
+        await triggerLocalUserTurnEnd(audioIO: audioIO, engine: engine)
+        #expect(await spinUntil { events.events.contains(.userSpeechEnded) })
+
+        // 等到 1.2s 触发垫场（此时尚未收到首字），并确保垫场的 1.0s 播放 sleeper 与 waiter 已在 1001.2s 登记完成
+        #expect(await spinUntil { clock.activeWaiterCount >= 1 })
+        clock.advance(by: 1.2)
+        #expect(await spinUntil {
+            events.events.contains(.assistantSpeechStarted)
+                && events.events.contains(.assistantEmotion(.neutral))
+                && audioIO.enqueuedItems.count == 1
+                && audioIO.playbackWaiterCount == 1
+                && clock.activeWaiterCount == 1
+        })
+
+        // 垫场播放期间（1.5s 时刻），云端实质首句到达并结束响应，触发并发预取
+        clock.advance(by: 0.3)
+        session.emit(.userTranscript("帮我想个周末计划", isFinal: true))
+        session.emit(.textDelta("<emo:happy>周末我们去公园散步吧！"))
+        session.emit(.responseDone)
+
+        // 先等 EngineActor 消费文本并启动预取 TTS，再逐块确定性推进预取（11 字 × 30 ms = 330 ms → 4 块）
+        #expect(await spinUntil { tts.recordedRequests.count == 1 })
+        for _ in 0..<4 {
+            #expect(await spinUntil { clock.activeWaiterCount >= 2 })
+            clock.advance(by: 0.05)
+        }
+        // 等待预取流完全结束（仅剩垫场本身的 1 个播放 sleeper）
+        #expect(await spinUntil { clock.activeWaiterCount == 1 })
+
+        // 推进至垫场播完（自 1.2s 起满 1.0s）→ 实质首句 4 块立即无缝入队并挂起 waiter
+        clock.advance(by: 0.55)
+        #expect(await spinUntil {
+            audioIO.enqueuedItems.count == 5
+                && audioIO.playbackWaiterCount >= 1
+                && clock.activeWaiterCount >= 4
+        })
+
+        // 推进让实质首句全部 4 块播完
+        clock.advance(by: 1.05)
+        #expect(await spinUntil { events.events.contains(.assistantSpeechEnded) })
+
+        let filtered = events.events.filter { event in
+            switch event {
+            case .userSpeechStarted, .userSpeechEnded, .assistantSpeechStarted, .assistantSpeechEnded, .assistantEmotion:
+                return true
+            default:
+                return false
+            }
+        }
+        #expect(filtered == [
+            .userSpeechStarted,
+            .userSpeechEnded,
+            .assistantSpeechStarted,
+            .assistantEmotion(.neutral),
+            .assistantEmotion(.happy),
+            .assistantSpeechEnded,
+        ])
+
+        let snapshot = await engine.currentDiagnostics()
+        let turn = try #require(snapshot.recentTurns.last)
+        #expect(turn.fillerPhraseID != nil)
+        let handoff = try #require(turn.metrics.fillerHandoffLatency)
+        #expect(handoff >= 0 && handoff < 0.15)
+        #expect((turn.metrics.ttsFirstChunkLatency ?? -1) >= 0)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.presetPlayMetricKey) >= 1)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.fillerHandoffMetricKey) == 1)
+
+        // 落盘文本只含实质回答，不含垫场短句
+        let savedTurn = try #require(recorded.turns.last)
+        #expect(savedTurn.assistantText == "周末我们去公园散步吧！")
+        #expect(!savedTurn.assistantText.contains("我想想"))
+        #expect(!savedTurn.assistantText.contains("想一下"))
+
+        await engine.stop()
+    }
+
+    @Test("004 US3 F-1：首字在 1.1 s（< 1.2 s）到达时不触发垫场")
+    func fastFirstTextSkipsFiller() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 20, clock: clock)
+        let spy = SpyPresetPlayer(ready: true, audioIO: audioIO)
+
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            presetPlayer: spy
+        )
+
+        let events = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+
+        await triggerLocalUserTurnEnd(audioIO: audioIO, engine: engine)
+        #expect(await spinUntil { events.events.contains(.userSpeechEnded) })
+
+        clock.advance(by: 1.1)
+        session.emit(.textDelta("<emo:happy>很快就来啦！"))
+        session.emit(.responseDone)
+        #expect(await spinUntil { events.events.contains(.assistantSpeechEnded) })
+
+        #expect(spy.playCount == 0)
+        let turn = try #require(await engine.currentDiagnostics().recentTurns.last)
+        #expect(turn.fillerPhraseID == nil)
+
+        await engine.stop()
+    }
+
+    @Test("004 US3 F-1 & F-2：连续 4 轮慢响应仅第 1 轮与第 4 轮触发垫场（minTurnsBetween = 3）")
+    func fillerRespectsMinTurnsBetweenAcrossFourSlowTurns() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 20, clock: clock)
+        let spy = SpyPresetPlayer(ready: true, audioIO: audioIO)
+
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            presetPlayer: spy
+        )
+
+        let events = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+
+        for turnIndex in 1...4 {
+            await triggerLocalUserTurnEnd(audioIO: audioIO, engine: engine)
+            #expect(await spinUntil { events.count(of: .userSpeechEnded) == turnIndex })
+            #expect(await spinUntil { clock.activeWaiterCount >= 1 })
+
+            clock.advance(by: 1.3)
+            if turnIndex == 1 || turnIndex == 4 {
+                let expectedPlays = turnIndex == 1 ? 1 : 2
+                #expect(await spinUntil { spy.playCount == expectedPlays })
+            } else {
+                // 等待若干轮让计时器到期评估完成
+                for _ in 0..<20 { await Task.yield() }
+            }
+
+            session.emit(.textDelta("<emo:happy>第\(turnIndex)轮回答。"))
+            session.emit(.responseDone)
+            #expect(await spinUntil { events.count(of: .assistantSpeechEnded) == turnIndex })
+        }
+
+        // recentTurns 为最新在前，反转后按第 1..4 轮顺序断言
+        let turns = Array((await engine.currentDiagnostics().recentTurns).reversed())
+        #expect(turns.count == 4)
+        #expect(turns[0].fillerPhraseID != nil)
+        #expect(turns[1].fillerPhraseID == nil)
+        #expect(turns[2].fillerPhraseID == nil)
+        #expect(turns[3].fillerPhraseID != nil)
+        #expect(spy.playCount == 2)
+
+        await engine.stop()
+    }
+
+    @Test("004 US3 异常反例：垫场播放期打断调用 stop 且成对结束；未就绪缓存跳过垫场不发虚假 started")
+    func fillerInterruptAndUnavailableCacheGuards() async throws {
+        // 1. 垫场播放期 interrupt()
+        let clock1 = EngineManualClock()
+        let audioIO1 = FakeAudioIO(simulatedPlaybackDelay: .seconds(2), clock: clock1)
+        let session1 = ControlledRealtimeSession()
+        let factory1 = SessionFactoryBox(sessions: [session1])
+        let spy1 = SpyPresetPlayer(ready: true, audioIO: audioIO1)
+
+        let engine1 = RealtimeTextConversationEngine(
+            audioIO: audioIO1,
+            sessionFactory: { try factory1.makeSession() },
+            ttsProvider: FakeTTSProvider(clock: clock1),
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock1,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            presetPlayer: spy1
+        )
+        let events1 = EventRecorder()
+        let task1 = startEventRecorder(engine: engine1, recorder: events1)
+        defer { task1.cancel() }
+        try await startStandardEngine(engine: engine1)
+
+        await triggerLocalUserTurnEnd(audioIO: audioIO1, engine: engine1)
+        #expect(await spinUntil { events1.events.contains(.userSpeechEnded) })
+        #expect(await spinUntil { clock1.activeWaiterCount >= 1 })
+        clock1.advance(by: 1.25)
+        #expect(await spinUntil { events1.events.contains(.assistantSpeechStarted) && audioIO1.playbackWaiterCount >= 1 })
+
+        engine1.interrupt()
+        #expect(await spinUntil { events1.events.contains(.assistantSpeechEnded) })
+        #expect(!spy1.stopTurnIDs.isEmpty)
+        #expect(audioIO1.playbackWaiterCount == 0)
+        await engine1.stop()
+
+        // 2. 缓存未就绪（ready == false）超 1.2s 跳过垫场，不调用云端 TTS 也不发虚假 started
+        let clock2 = EngineManualClock()
+        let audioIO2 = FakeAudioIO(clock: clock2)
+        let session2 = ControlledRealtimeSession()
+        let factory2 = SessionFactoryBox(sessions: [session2])
+        let tts2 = FakeTTSProvider(clock: clock2)
+        let spy2 = SpyPresetPlayer(ready: false, audioIO: audioIO2)
+
+        let engine2 = RealtimeTextConversationEngine(
+            audioIO: audioIO2,
+            sessionFactory: { try factory2.makeSession() },
+            ttsProvider: tts2,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock2,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            presetPlayer: spy2
+        )
+        let events2 = EventRecorder()
+        let task2 = startEventRecorder(engine: engine2, recorder: events2)
+        defer { task2.cancel() }
+        try await startStandardEngine(engine: engine2)
+
+        await triggerLocalUserTurnEnd(audioIO: audioIO2, engine: engine2)
+        #expect(await spinUntil { events2.events.contains(.userSpeechEnded) })
+        #expect(await spinUntil { clock2.activeWaiterCount >= 1 })
+        clock2.advance(by: 1.5)
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(spy2.playCount == 0)
+        #expect(tts2.recordedRequests.isEmpty)
+        #expect(!events2.events.contains(.assistantSpeechStarted))
+        await engine2.stop()
+    }
+
+    @Test("004 US3 回归（阻断 #3）：playDebugPreset 单飞行防重入，且静音/暂停时立即停止试播不留残态")
+    func playDebugPresetGuardsReentrancyAndStopsOnMute() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(2), clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let spy = SpyPresetPlayer(ready: true, audioIO: audioIO)
+
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: FakeTTSProvider(clock: clock),
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            presetPlayer: spy
+        )
+        try await startStandardEngine(engine: engine)
+
+        let firstPlayTask = Task {
+            await engine.playDebugPreset(category: "filler")
+        }
+        #expect(await spinUntil { audioIO.playbackWaiterCount >= 1 && spy.playCount == 1 })
+
+        // 并发二次调用必须被单飞行守卫拦截返回 nil
+        let concurrentResult = await engine.playDebugPreset(category: "filler")
+        #expect(concurrentResult == nil)
+        #expect(spy.playCount == 1)
+
+        // 试播期间静音 → 必须立刻停播并返回 .stopped，无残留 waiter
+        engine.setMuted(true)
+        let firstResult = await firstPlayTask.value
+        #expect(firstResult?.result == .stopped)
+        #expect(!spy.stopTurnIDs.isEmpty)
+        #expect(audioIO.playbackWaiterCount == 0)
+
+        await engine.stop()
+    }
+
+    @Test("004 US3 回归（阻断 #4）：playFiller 返回 nil 时不写入假 fillerHandoffLatency 且不残留 playbackActive")
+    func playFillerNilDoesNotPolluteHandoffMetricsOrPlaybackState() async throws {
+        struct NilAfterReadyPresetPlayer: PresetPlayer {
+            func preload() async {}
+            func hasReadyPhrase(in category: String) async -> Bool { true }
+            func play(category: String, turnID: UUID, interruptible: Bool, emitsEmotion: Bool) async -> PresetPlayback? { nil }
+            func stop(turnID: UUID) async {}
+        }
+
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 20, clock: clock)
+
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audioIO,
+            sessionFactory: { try factory.makeSession() },
+            ttsProvider: tts,
+            voiceGateFactory: { _, params in EnergyVoiceGate(params: params) },
+            clock: clock,
+            config: RealtimeTextConversationEngineConfig(
+                fillerPolicy: FillerPolicy(threshold: .milliseconds(1200), minTurnsBetween: 3)
+            ),
+            presetPlayer: NilAfterReadyPresetPlayer()
+        )
+        let events = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: events)
+        defer { eventTask.cancel() }
+        try await startStandardEngine(engine: engine)
+
+        await triggerLocalUserTurnEnd(audioIO: audioIO, engine: engine)
+        #expect(await spinUntil { events.events.contains(.userSpeechEnded) })
+        #expect(await spinUntil { clock.activeWaiterCount >= 1 })
+
+        clock.advance(by: 1.25)
+        // 等待 playFiller 执行完毕（返回 nil）
+        #expect(await spinUntil { events.events.contains(.assistantSpeechStarted) })
+
+        // 随后云端实质回答到达并播完
+        clock.advance(by: 0.25)
+        session.emit(.textDelta("<emo:happy>实质回答来啦！"))
+        session.emit(.responseDone)
+        #expect(await spinUntil { events.events.contains(.assistantSpeechEnded) })
+
+        let snapshot = await engine.currentDiagnostics()
+        let turn = try #require(snapshot.recentTurns.last)
+        #expect(turn.fillerPhraseID == nil)
+        #expect(turn.metrics.fillerTriggeredAt == nil)
+        #expect(turn.metrics.fillerEndedAt == nil)
+        #expect(turn.metrics.fillerHandoffLatency == nil)
+        #expect(snapshot.latencyRecorder.count(for: TurnMetrics.fillerHandoffMetricKey) == 0)
+
+        await engine.stop()
+    }
+}

@@ -42,6 +42,28 @@ final class AppComposition {
     let profileStoreLoadError: String?
     @ObservationIgnored let conversationLifecycle = ConversationLifecycleCoordinator()
     @ObservationIgnored let greetingStateStore: any GreetingStateStore = UserDefaultsGreetingStateStore()
+    @ObservationIgnored let presetCacheStore: PresetCacheStore
+    private(set) var presetCacheStatus: PresetCacheStatus = .missing
+    private(set) var presetSynthesisProgress: PresetSynthesisProgress?
+    private(set) var isSynthesizingPresets: Bool = false
+    private(set) var presetSynthesisError: String?
+    private(set) var preloadedPresetCount: Int = 0
+    private(set) var presetCacheRevision: UInt64 = 0
+    private struct ActivePresetSynthesisSnapshot: Equatable {
+        let profileID: UUID
+        let identity: PresetCacheIdentity
+        let customEndpoint: String?
+        let modelName: String?
+        let updatedAt: Date
+        let hasValidCredentials: Bool
+    }
+
+    @ObservationIgnored private var presetSynthesisTask: Task<Void, Never>?
+    @ObservationIgnored private var presetSynthesisGeneration: UInt64 = 0
+    @ObservationIgnored private var activePresetSynthesisSnapshot: ActivePresetSynthesisSnapshot?
+    @ObservationIgnored private var autoPresetSynthesisAttemptedIdentity: PresetCacheIdentity?
+    @ObservationIgnored private var pendingAutoPresetSynthesis: Bool = false
+    @ObservationIgnored private var presetStatusRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let memoryStore: MemoryStore?
     @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
@@ -163,11 +185,13 @@ final class AppComposition {
         credentialStore: any CredentialStore = KeychainCredentialStore(),
         profileStore: (any ProviderProfileStore)? = nil,
         providerRegistry: ProviderRegistry = .makeDefault(),
-        memoryStore: MemoryStore? = nil
+        memoryStore: MemoryStore? = nil,
+        presetCacheStore: PresetCacheStore = PresetCacheStore()
     ) {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
+        self.presetCacheStore = presetCacheStore
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-offlineIntentCalibration") {
             self.memoryStore = nil
@@ -205,6 +229,260 @@ final class AppComposition {
         }
         reloadMemoryProvider()
         recoverMemory()
+        refreshPresetCacheStatus(preloadIfReady: true, autoSynthesizeIfNeeded: true)
+    }
+
+    // MARK: - Preset Phrases (004 US3)
+
+    @MainActor
+    func currentPresetCacheIdentity() -> PresetCacheIdentity? {
+        guard let ttsProfile = profileStore.activeProfile(for: .emotionalTTS) else {
+            return nil
+        }
+        return PresetCacheIdentity(
+            vendor: ttsProfile.driverID,
+            voice: ttsProfile.voiceID ?? "",
+            catalogVersion: presetCacheStore.catalog.catalogVersion
+        )
+    }
+
+    @MainActor
+    func activeTTSProfileSummary() -> String {
+        guard let profile = profileStore.activeProfile(for: .emotionalTTS) else {
+            return "未配置"
+        }
+        let voice = profile.voiceID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if voice.isEmpty {
+            return profile.name
+        }
+        return "\(profile.name) · \(voice)"
+    }
+
+    @MainActor
+    private func currentPresetSynthesisSnapshot() -> ActivePresetSynthesisSnapshot? {
+        guard let ttsProfile = profileStore.activeProfile(for: .emotionalTTS) else {
+            return nil
+        }
+        let identity = PresetCacheIdentity(
+            vendor: ttsProfile.driverID,
+            voice: ttsProfile.voiceID ?? "",
+            catalogVersion: presetCacheStore.catalog.catalogVersion
+        )
+        let hasValidCredentials: Bool
+        do {
+            let credentials = try credentialStore.load(for: ttsProfile.id)
+            try validateRequiredCredentials(credentials, profile: ttsProfile)
+            hasValidCredentials = true
+        } catch {
+            hasValidCredentials = false
+        }
+        return ActivePresetSynthesisSnapshot(
+            profileID: ttsProfile.id,
+            identity: identity,
+            customEndpoint: ttsProfile.customEndpoint,
+            modelName: ttsProfile.modelName,
+            updatedAt: ttsProfile.updatedAt,
+            hasValidCredentials: hasValidCredentials
+        )
+    }
+
+    @MainActor
+    func refreshPresetCacheStatus(
+        preloadIfReady: Bool = true,
+        autoSynthesizeIfNeeded: Bool = false,
+        resetAutoAttempt: Bool = false
+    ) {
+        let currentSnapshot = currentPresetSynthesisSnapshot()
+        let identity = currentSnapshot?.identity
+        if isSynthesizingPresets {
+            if !resetAutoAttempt && activePresetSynthesisSnapshot == currentSnapshot {
+                return
+            }
+            presetSynthesisGeneration &+= 1
+            presetSynthesisTask?.cancel()
+            presetSynthesisTask = nil
+            isSynthesizingPresets = false
+            presetSynthesisProgress = nil
+            activePresetSynthesisSnapshot = nil
+            presetSynthesisError = nil
+        }
+        if resetAutoAttempt {
+            autoPresetSynthesisAttemptedIdentity = nil
+            presetSynthesisError = nil
+        }
+        let shouldAutoSynthesize = autoSynthesizeIfNeeded || pendingAutoPresetSynthesis
+        pendingAutoPresetSynthesis = shouldAutoSynthesize
+        presetStatusRefreshTask?.cancel()
+        let store = presetCacheStore
+        presetStatusRefreshTask = Task { @MainActor [weak self] in
+            let status = await store.status(for: identity)
+            let count: Int
+            if status == .ready && preloadIfReady {
+                count = await store.preload(expected: identity)
+            } else if status != .ready {
+                await store.invalidateMemoryCache()
+                count = 0
+            } else {
+                count = await store.preloadedCount()
+            }
+            guard let self, !Task.isCancelled, !self.isSynthesizingPresets else { return }
+            self.presetCacheStatus = status
+            self.preloadedPresetCount = count
+            if status == .ready || identity == nil {
+                self.presetSynthesisError = nil
+            }
+            self.presetCacheRevision &+= 1
+            let consumeAutoIntent = shouldAutoSynthesize || self.pendingAutoPresetSynthesis
+            self.pendingAutoPresetSynthesis = false
+            if consumeAutoIntent,
+               let identity,
+               self.autoPresetSynthesisAttemptedIdentity != identity {
+                switch status {
+                case .missing, .stale:
+                    self.startPresetSynthesis(automatic: true)
+                case .ready, .partial:
+                    break
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func startPresetSynthesis(automatic: Bool = false) {
+        guard !isSynthesizingPresets else { return }
+        guard let ttsProfile = profileStore.activeProfile(for: .emotionalTTS) else {
+            if !automatic {
+                presetSynthesisError = "请先在设置中配置并启用情感语音服务。"
+            }
+            return
+        }
+        let credentials: ProviderCredentials?
+        do {
+            credentials = try credentialStore.load(for: ttsProfile.id)
+            try validateRequiredCredentials(credentials, profile: ttsProfile)
+        } catch {
+            if !automatic {
+                presetSynthesisError = SecretRedactor.sanitizedErrorMessage(error)
+            }
+            return
+        }
+
+        let secretsToRedact = [credentials?.primarySecret, credentials?.secondarySecret]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        let identity = PresetCacheIdentity(
+            vendor: ttsProfile.driverID,
+            voice: ttsProfile.voiceID ?? "",
+            catalogVersion: presetCacheStore.catalog.catalogVersion
+        )
+        let snapshot = ActivePresetSynthesisSnapshot(
+            profileID: ttsProfile.id,
+            identity: identity,
+            customEndpoint: ttsProfile.customEndpoint,
+            modelName: ttsProfile.modelName,
+            updatedAt: ttsProfile.updatedAt,
+            hasValidCredentials: true
+        )
+        let store = presetCacheStore
+        let registry = providerRegistry
+        let driverContext = DriverBuildContext(clock: clock)
+        let profileCopy = ttsProfile
+        let credentialsCopy = credentials
+
+        pendingAutoPresetSynthesis = false
+        presetStatusRefreshTask?.cancel()
+        presetSynthesisGeneration &+= 1
+        let generation = presetSynthesisGeneration
+        activePresetSynthesisSnapshot = snapshot
+        if automatic {
+            autoPresetSynthesisAttemptedIdentity = identity
+        }
+        isSynthesizingPresets = true
+        presetSynthesisError = nil
+        let total = store.catalog.phrases.count
+        presetSynthesisProgress = PresetSynthesisProgress(completed: 0, total: total)
+        presetCacheStatus = .partial(done: 0, total: total)
+        presetCacheRevision &+= 1
+
+        let synthesizer = DefaultPresetSynthesizer(
+            cacheStore: store,
+            identityProvider: { identity },
+            ttsProviderFactory: {
+                try registry.makeTTSProvider(
+                    profile: profileCopy,
+                    credentials: credentialsCopy,
+                    context: driverContext
+                )
+            },
+            clock: clock
+        )
+
+        presetSynthesisTask?.cancel()
+        presetSynthesisTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                for try await progress in synthesizer.synthesizeAll() {
+                    guard !Task.isCancelled, self.presetSynthesisGeneration == generation else { return }
+                    self.presetSynthesisProgress = progress
+                    self.presetCacheStatus = .partial(done: progress.completed, total: progress.total)
+                }
+                guard self.presetSynthesisGeneration == generation else { return }
+                self.isSynthesizingPresets = false
+                self.presetSynthesisProgress = nil
+                self.presetSynthesisTask = nil
+                self.activePresetSynthesisSnapshot = nil
+                self.refreshPresetCacheStatus(preloadIfReady: true)
+            } catch is CancellationError {
+                guard self.presetSynthesisGeneration == generation else { return }
+                self.isSynthesizingPresets = false
+                self.presetSynthesisProgress = nil
+                self.presetSynthesisTask = nil
+                self.activePresetSynthesisSnapshot = nil
+                self.refreshPresetCacheStatus(preloadIfReady: true)
+            } catch PresetSynthesisError.cancelled {
+                guard self.presetSynthesisGeneration == generation else { return }
+                self.isSynthesizingPresets = false
+                self.presetSynthesisProgress = nil
+                self.presetSynthesisTask = nil
+                self.activePresetSynthesisSnapshot = nil
+                self.refreshPresetCacheStatus(preloadIfReady: true)
+            } catch {
+                guard self.presetSynthesisGeneration == generation else { return }
+                self.isSynthesizingPresets = false
+                self.presetSynthesisProgress = nil
+                self.presetSynthesisTask = nil
+                self.activePresetSynthesisSnapshot = nil
+                self.presetSynthesisError = SecretRedactor.sanitizedErrorMessage(error, secrets: secretsToRedact)
+                self.refreshPresetCacheStatus(preloadIfReady: true)
+            }
+        }
+    }
+
+    @MainActor
+    func cancelPresetSynthesis() {
+        if let activeIdentity = activePresetSynthesisSnapshot?.identity {
+            autoPresetSynthesisAttemptedIdentity = activeIdentity
+        }
+        pendingAutoPresetSynthesis = false
+        presetSynthesisGeneration &+= 1
+        presetSynthesisTask?.cancel()
+        presetSynthesisTask = nil
+        activePresetSynthesisSnapshot = nil
+        isSynthesizingPresets = false
+        presetSynthesisProgress = nil
+        presetSynthesisError = nil
+        refreshPresetCacheStatus(preloadIfReady: true)
+    }
+
+    @MainActor
+    func presetAudioFileURL(for phraseID: String) async -> URL? {
+        let identity = currentPresetCacheIdentity()
+        return await presetCacheStore.audioFileURL(forPhraseID: phraseID, expected: identity)
+    }
+
+    @MainActor
+    func presetDuration(for phraseID: String) async -> TimeInterval? {
+        await presetCacheStore.duration(forPhraseID: phraseID)
     }
 
     @MainActor
@@ -302,7 +580,8 @@ final class AppComposition {
         voiceGateParams: VoiceGateParams = VoiceGateParams(),
         playbackGain: Float = 0.85,
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
-        bargeInParams: BargeInParams = BargeInParams()
+        bargeInParams: BargeInParams = BargeInParams(),
+        fillerPolicy: FillerPolicy = FillerPolicy()
     ) async throws -> BuiltConversation {
         guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
             throw ConversationSetupError.missingActiveProfile(.realtimeBrain)
@@ -423,7 +702,8 @@ final class AppComposition {
                 voiceGateParams: voiceGateParams,
                 playbackGain: playbackGain,
                 outputLevelHoldDuration: outputLevelHoldDuration,
-                bargeInParams: bargeInParams
+                bargeInParams: bargeInParams,
+                fillerPolicy: fillerPolicy
             ),
             onRecordingEvent: recorder.map { recorder in
                 { @Sendable event in recorder.enqueue(event) }
@@ -436,7 +716,13 @@ final class AppComposition {
                     return try self.buildMemoryContext(persona: persona, currentSessionID: nil)
                 }
             },
-            greetingStateStore: greetingStateStore
+            greetingStateStore: greetingStateStore,
+            presetCacheStore: presetCacheStore,
+            presetIdentityProvider: { [weak self] in
+                await MainActor.run {
+                    self?.currentPresetCacheIdentity()
+                }
+            }
         )
         return BuiltConversation(engine: engine, context: SessionContext(persona: persona, extraInstructions: extra), recorder: recorder)
     }

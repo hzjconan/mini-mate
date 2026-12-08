@@ -40,6 +40,14 @@ struct SettingsView: View {
                 }
             }
 
+            Section("预合成短句") {
+                NavigationLink {
+                    PresetPhrasesView()
+                } label: {
+                    LabeledContent("预合成短句", value: presetCacheSummaryText)
+                }
+            }
+
             Section("诊断") {
                 NavigationLink("能力探测") {
                     DiagnosticsView()
@@ -56,10 +64,22 @@ struct SettingsView: View {
                 role: context.role,
                 existing: context.existing,
                 onSaved: {
+                    let previousActiveTTSID = activeIDByRole[.emotionalTTS]
                     refresh()
                     if context.role == .realtimeBrain {
                         composition.reloadMemoryProvider()
                         composition.recoverMemory()
+                    } else if context.role == .emotionalTTS {
+                        let newActiveTTSID = activeIDByRole[.emotionalTTS]
+                        let activeChangedOrEdited = (newActiveTTSID != previousActiveTTSID)
+                            || (context.existing != nil && context.existing?.id == newActiveTTSID)
+                        if activeChangedOrEdited {
+                            composition.refreshPresetCacheStatus(
+                                preloadIfReady: true,
+                                autoSynthesizeIfNeeded: true,
+                                resetAutoAttempt: true
+                            )
+                        }
                     }
                 }
             )
@@ -126,13 +146,33 @@ struct SettingsView: View {
         composition.providerRegistry.descriptor(id: driverID)?.displayName ?? driverID
     }
 
+    private var presetCacheSummaryText: String {
+        switch composition.presetCacheStatus {
+        case .ready:
+            return "已就绪"
+        case .missing:
+            return "未生成"
+        case .partial(let done, let total):
+            return "\(done)/\(total)"
+        case .stale:
+            return "已过期"
+        }
+    }
+
     private func setActive(_ profile: ProviderProfile) {
+        let previousActiveID = activeIDByRole[profile.role]
         do {
             try composition.profileStore.setActive(id: profile.id, for: profile.role)
             refresh()
             if profile.role == .realtimeBrain {
                 composition.reloadMemoryProvider()
                 composition.recoverMemory()
+            } else if profile.role == .emotionalTTS, profile.id != previousActiveID {
+                composition.refreshPresetCacheStatus(
+                    preloadIfReady: true,
+                    autoSynthesizeIfNeeded: true,
+                    resetAutoAttempt: true
+                )
             }
         } catch {
             errorMessage = SecretRedactor.sanitizedErrorMessage(error)
@@ -140,11 +180,21 @@ struct SettingsView: View {
     }
 
     private func deleteProfiles(at offsets: IndexSet, in profiles: [ProviderProfile]) {
+        let previousActiveTTSID = activeIDByRole[.emotionalTTS]
         var affectedRealtimeBrain = false
+        var deletedActiveEmotionalTTS = false
         defer {
             refresh()
             if affectedRealtimeBrain {
                 composition.reloadMemoryProvider()
+            }
+            let newActiveTTSID = activeIDByRole[.emotionalTTS]
+            if deletedActiveEmotionalTTS || newActiveTTSID != previousActiveTTSID {
+                composition.refreshPresetCacheStatus(
+                    preloadIfReady: true,
+                    autoSynthesizeIfNeeded: true,
+                    resetAutoAttempt: true
+                )
             }
         }
         do {
@@ -152,6 +202,8 @@ struct SettingsView: View {
                 let profile = profiles[index]
                 if profile.role == .realtimeBrain {
                     affectedRealtimeBrain = true
+                } else if profile.role == .emotionalTTS, profile.id == previousActiveTTSID {
+                    deletedActiveEmotionalTTS = true
                 }
                 // Delete Keychain credentials first so no orphaned secrets remain.
                 try composition.credentialStore.delete(for: profile.id)

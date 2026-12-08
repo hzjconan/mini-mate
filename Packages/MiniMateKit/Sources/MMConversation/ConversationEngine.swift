@@ -75,6 +75,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
     public var bargeInTrigger: BargeInTriggerKind?
     public var metrics: TurnMetrics
     public var greetingTrigger: GreetingTrigger?
+    public var fillerPhraseID: String?
 
     public init(
         turnID: UUID,
@@ -90,7 +91,8 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         skippedSentenceCount: Int = 0,
         bargeInTrigger: BargeInTriggerKind? = nil,
         metrics: TurnMetrics,
-        greetingTrigger: GreetingTrigger? = nil
+        greetingTrigger: GreetingTrigger? = nil,
+        fillerPhraseID: String? = nil
     ) {
         self.turnID = turnID
         self.startedAt = startedAt
@@ -106,6 +108,7 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         self.bargeInTrigger = bargeInTrigger
         self.metrics = metrics
         self.greetingTrigger = greetingTrigger
+        self.fillerPhraseID = fillerPhraseID
     }
 }
 
@@ -176,6 +179,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var lastGreetingFirstAudioLatencyMs: Double?
     public var greetingInterceptionStatus: GreetingInterceptionStatus
     public var isGreetingContextNoteActive: Bool
+    public var fillerPolicy: FillerPolicy
+    public var presetCacheStatus: PresetCacheStatus?
+    public var preloadedPresetCount: Int
 
     public init(
         connectionState: ConnectionState,
@@ -212,7 +218,10 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded,
         lastGreetingFirstAudioLatencyMs: Double? = nil,
         greetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated,
-        isGreetingContextNoteActive: Bool = false
+        isGreetingContextNoteActive: Bool = false,
+        fillerPolicy: FillerPolicy = FillerPolicy(),
+        presetCacheStatus: PresetCacheStatus? = nil,
+        preloadedPresetCount: Int = 0
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -249,6 +258,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.lastGreetingFirstAudioLatencyMs = lastGreetingFirstAudioLatencyMs
         self.greetingInterceptionStatus = greetingInterceptionStatus
         self.isGreetingContextNoteActive = isGreetingContextNoteActive
+        self.fillerPolicy = fillerPolicy
+        self.presetCacheStatus = presetCacheStatus
+        self.preloadedPresetCount = preloadedPresetCount
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
@@ -282,6 +294,10 @@ public protocol ConversationEngineDiagnostics: Sendable {
     func reconnectNow() async
     /// 009 US3：仅诊断用途的固定问候预览；非 nil questionID 只允许精确命中默认问题池。
     func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult
+    /// 004 US3：热更新垫场策略（不重连、不中断当前轮）。
+    func updateFillerPolicy(_ policy: FillerPolicy) async
+    /// 004 US3：空闲态经活跃 `AudioIO` + `PresetPlayer` 试播一条预置短句（供 SC-006 < 50 ms 实测）。
+    func playDebugPreset(category: String) async -> PresetPlayback?
 }
 
 public extension ConversationEngineDiagnostics {
@@ -290,4 +306,6 @@ public extension ConversationEngineDiagnostics {
     func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
         .rejected(.unsupported)
     }
+    func updateFillerPolicy(_ policy: FillerPolicy) async {}
+    func playDebugPreset(category: String) async -> PresetPlayback? { nil }
 }

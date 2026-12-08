@@ -16,6 +16,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
     public var outputLevelHoldDuration: TimeInterval
     public var bargeInParams: BargeInParams
     public var voiceCommandParams: VoiceCommandParams
+    public var fillerPolicy: FillerPolicy
 
     public init(
         driverID: String = "",
@@ -27,7 +28,8 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         playbackGain: Float = 0.85,
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams(),
-        voiceCommandParams: VoiceCommandParams = VoiceCommandParams()
+        voiceCommandParams: VoiceCommandParams = VoiceCommandParams(),
+        fillerPolicy: FillerPolicy = FillerPolicy()
     ) {
         self.driverID = driverID
         self.reconnectDelays = reconnectDelays
@@ -41,6 +43,7 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
             : OutputLevelSmoother.defaultHoldDuration
         self.bargeInParams = bargeInParams
         self.voiceCommandParams = voiceCommandParams
+        self.fillerPolicy = fillerPolicy
     }
 }
 
@@ -48,19 +51,24 @@ private enum ConversationEngineInternalError: Error, Sendable {
     case connectTimeout
 }
 
-/// 每轮句子的有界异步队列；播放协程顺序拉取，文字协程流式追加。
-private actor SentenceQueue {
-    private var buffered: [Sentence] = []
-    private var waiters: [CheckedContinuation<Sentence?, Never>] = []
+private enum PlaybackQueueItem: Sendable {
+    case filler
+    case sentence(Sentence)
+}
+
+/// 每轮播放项的有界异步队列（承载预置垫场与实质句子）；播放协程顺序拉取，文字/垫场协程流式追加。
+private actor PlaybackQueue {
+    private var buffered: [PlaybackQueueItem] = []
+    private var waiters: [CheckedContinuation<PlaybackQueueItem?, Never>] = []
     private var finished = false
 
-    func enqueue(_ sentence: Sentence) {
+    func enqueue(_ item: PlaybackQueueItem) {
         guard !finished else { return }
         if !waiters.isEmpty {
             let waiter = waiters.removeFirst()
-            waiter.resume(returning: sentence)
+            waiter.resume(returning: item)
         } else {
-            buffered.append(sentence)
+            buffered.append(item)
         }
     }
 
@@ -74,7 +82,7 @@ private actor SentenceQueue {
         }
     }
 
-    func next() async -> Sentence? {
+    func next() async -> PlaybackQueueItem? {
         if !buffered.isEmpty {
             return buffered.removeFirst()
         }
@@ -85,6 +93,12 @@ private actor SentenceQueue {
             waiters.append(continuation)
         }
     }
+}
+
+private enum FillerFollowUp: Sendable {
+    case none
+    case prefetched(PrefetchedSentence)
+    case streaming(Sentence)
 }
 
 private struct PrefetchedSentence: Sendable {
@@ -119,12 +133,18 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         config: RealtimeTextConversationEngineConfig = RealtimeTextConversationEngineConfig(),
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
-        greetingStateStore: (any GreetingStateStore)? = nil
+        greetingStateStore: (any GreetingStateStore)? = nil,
+        presetPlayer: (any PresetPlayer)? = nil,
+        presetCacheStore: PresetCacheStore? = nil,
+        presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil
     ) {
         self.init(audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
                   voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer, clock: clock,
                   config: config, onRecordingEvent: onRecordingEvent, refreshMemoryContext: refreshMemoryContext,
-                  offline: nil, greetingStateStore: greetingStateStore)
+                  offline: nil, greetingStateStore: greetingStateStore,
+                  presetPlayer: presetPlayer,
+                  presetCacheStore: presetCacheStore,
+                  presetIdentityProvider: presetIdentityProvider)
     }
 
     init(
@@ -138,7 +158,10 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
         offline: OfflineConversationDependencies?,
-        greetingStateStore: (any GreetingStateStore)? = nil
+        greetingStateStore: (any GreetingStateStore)? = nil,
+        presetPlayer: (any PresetPlayer)? = nil,
+        presetCacheStore: PresetCacheStore? = nil,
+        presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil
     ) {
         let eventPair = AsyncStream<ConversationEvent>.makeStream(bufferingPolicy: .bufferingNewest(256))
         let diagnosticsPair = AsyncStream<ConversationDiagnosticsSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(32))
@@ -158,6 +181,9 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
             refreshMemoryContext: refreshMemoryContext,
             offline: offline,
             greetingStateStore: greetingStateStore,
+            presetPlayer: presetPlayer,
+            presetCacheStore: presetCacheStore,
+            presetIdentityProvider: presetIdentityProvider,
             emitEvent: { event in
                 eventPair.1.yield(event)
             },
@@ -275,6 +301,14 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     public func reconnectNow() async {
         await actor.reconnectNow()
     }
+
+    public func updateFillerPolicy(_ policy: FillerPolicy) async {
+        await actor.updateFillerPolicy(policy)
+    }
+
+    public func playDebugPreset(category: String) async -> PresetPlayback? {
+        await actor.playDebugPreset(category: category)
+    }
 }
 
 private actor EngineActor {
@@ -300,7 +334,7 @@ private actor EngineActor {
     struct TurnRuntime {
         var parser = TagParser()
         var splitter: SentenceSplitter
-        var queue: SentenceQueue
+        var queue: PlaybackQueue
         var playbackTask: Task<Void, Never>?
         var hasPlayedAudio = false
         var isResponseDone = false
@@ -322,10 +356,14 @@ private actor EngineActor {
         var greetingInterruptionPolicy: GreetingInterruptionPolicy?
         var greetingStartContinuation: CheckedContinuation<Bool, Never>?
         var greetingQuestionAudible = false
+        var onlineTurnNumber: Int?
+        var fillerTask: Task<Void, Never>?
+        var hasPlayedFiller = false
+        var isPlayingFiller = false
 
         init(turnID: UUID) {
             self.splitter = SentenceSplitter(turnID: turnID)
-            self.queue = SentenceQueue()
+            self.queue = PlaybackQueue()
         }
     }
 
@@ -340,6 +378,15 @@ private actor EngineActor {
     private let refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)?
     private let offline: OfflineConversationDependencies?
     private let greetingStateStore: (any GreetingStateStore)?
+    private var presetPlayer: (any PresetPlayer)?
+    private let presetCacheStore: PresetCacheStore?
+    private let presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)?
+    private var onlineTurnSequence: Int = 0
+    private var lastFillerTurnSequence: Int?
+    private var cachedPresetCacheStatus: PresetCacheStatus?
+    private var cachedPreloadedPresetCount: Int = 0
+    private var isDebugPresetInFlight = false
+    private var activeDebugPresetTurnID: UUID?
     private var switcher = EngineSwitcher()
     private var pathTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -495,6 +542,9 @@ private actor EngineActor {
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)?,
         offline: OfflineConversationDependencies?,
         greetingStateStore: (any GreetingStateStore)?,
+        presetPlayer: (any PresetPlayer)?,
+        presetCacheStore: PresetCacheStore?,
+        presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)?,
         emitEvent: @escaping @Sendable (ConversationEvent) -> Void,
         emitDiagnostics: @escaping @Sendable (ConversationDiagnosticsSnapshot) -> Void
     ) {
@@ -516,6 +566,9 @@ private actor EngineActor {
         self.refreshMemoryContext = refreshMemoryContext
         self.offline = offline
         self.greetingStateStore = greetingStateStore
+        self.presetPlayer = presetPlayer
+        self.presetCacheStore = presetCacheStore
+        self.presetIdentityProvider = presetIdentityProvider
         self.emitEvent = emitEvent
         self.emitDiagnostics = emitDiagnostics
         self.voiceGate = self.voiceGateFactory(config.voiceGateKind, config.voiceGateParams)
@@ -544,7 +597,10 @@ private actor EngineActor {
         isStarted = true
         isStopping = false
         isInterruptedBySystem = false
+        onlineTurnSequence = 0
+        lastFillerTurnSequence = nil
         updateGateState(resolvedClosedGateState())
+        await preparePresetsOnStart()
 
         let shouldHoldOffline = isMuted || gazeDecision == .paused || isInterruptedBySystem
         if !shouldHoldOffline {
@@ -649,6 +705,8 @@ private actor EngineActor {
         stopPhrasePrepareTask = nil
         for turnID in runtimes.keys {
             cancelActionSchedule(for: turnID)
+            runtimes[turnID]?.fillerTask?.cancel()
+            runtimes[turnID]?.fillerTask = nil
         }
         deactivatePlayback(emitZeroIfNeeded: turnCoordinator.hasEmittedAssistantSpeechStarted)
         bargeInDetector.reset()
@@ -667,6 +725,7 @@ private actor EngineActor {
         let active = turnCoordinator.cancelActiveTurn()
         // stop 必须与 interrupt 一样先截断播放/合成，再等待播放协程退出；
         // 否则 waitForTurnPlaybackEnd 对 cancellation 无感，会把 stop 挂到自然播完。
+        await stopActiveDebugPresetIfNeeded()
         await audioIO.flush()
         await cancelSynthesis(for: active.cancelledTurnID)
         await adaptiveTasks.dial?.close()
@@ -1125,6 +1184,116 @@ private actor EngineActor {
             ? min(1.0, max(0.0, seconds))
             : OutputLevelSmoother.defaultHoldDuration
         await audioIO.setOutputLevelHoldDuration(config.outputLevelHoldDuration)
+        emitCurrentDiagnostics()
+    }
+
+    func updateFillerPolicy(_ policy: FillerPolicy) {
+        config.fillerPolicy = policy
+        emitCurrentDiagnostics()
+    }
+
+    private func canStartDebugPreset() -> Bool {
+        isStarted
+            && !isStopping
+            && turnCoordinator.phase == .idle
+            && !playbackActive
+            && !isMuted
+            && gazeDecision != .paused
+            && !isInterruptedBySystem
+    }
+
+    private func stopActiveDebugPresetIfNeeded() async {
+        guard let debugTurnID = activeDebugPresetTurnID else { return }
+        activeDebugPresetTurnID = nil
+        await presetPlayer?.stop(turnID: debugTurnID)
+        deactivatePlayback(emitZeroIfNeeded: true)
+    }
+
+    func playDebugPreset(category: String) async -> PresetPlayback? {
+        guard !isDebugPresetInFlight,
+              canStartDebugPreset(),
+              let player = resolvedPresetPlayer()
+        else {
+            return nil
+        }
+        isDebugPresetInFlight = true
+        defer { isDebugPresetInFlight = false }
+
+        await player.preload()
+        await refreshPresetDiagnostics()
+        let hasReady = await player.hasReadyPhrase(in: category)
+        // 跨越 3 个 await 后必须重验全部空闲/运行态守卫，防止重入叠加播放或覆盖活跃正式轮次。
+        guard hasReady, canStartDebugPreset() else {
+            if isStarted && !isStopping {
+                emitCurrentDiagnostics()
+            }
+            return nil
+        }
+
+        let debugTurnID = UUID()
+        activeDebugPresetTurnID = debugTurnID
+        playbackActive = true
+        emitCurrentDiagnostics()
+
+        let playback = await player.play(
+            category: category,
+            turnID: debugTurnID,
+            interruptible: true,
+            emitsEmotion: true
+        )
+
+        if activeDebugPresetTurnID == debugTurnID {
+            activeDebugPresetTurnID = nil
+            deactivatePlayback(emitZeroIfNeeded: true)
+        }
+        if isStarted && !isStopping {
+            await refreshPresetDiagnostics()
+            emitCurrentDiagnostics()
+        }
+        return playback
+    }
+
+    private func resolvedPresetPlayer() -> (any PresetPlayer)? {
+        if let presetPlayer {
+            return presetPlayer
+        }
+        guard let presetCacheStore else { return nil }
+        let identityProvider = presetIdentityProvider ?? { nil }
+        let player = DefaultPresetPlayer(
+            cacheStore: presetCacheStore,
+            audioIO: audioIO,
+            identityProvider: identityProvider,
+            clock: clock,
+            onEvent: emitEvent,
+            onPlayLatency: { [weak self] latency in
+                Task { await self?.recordPresetPlayLatency(latency) }
+            }
+        )
+        self.presetPlayer = player
+        return player
+    }
+
+    private func preparePresetsOnStart() async {
+        if let player = resolvedPresetPlayer() {
+            await player.preload()
+        }
+        await refreshPresetDiagnostics()
+    }
+
+    private func refreshPresetDiagnostics() async {
+        guard let presetCacheStore else {
+            cachedPresetCacheStatus = nil
+            cachedPreloadedPresetCount = 0
+            return
+        }
+        let identity = await presetIdentityProvider?()
+        cachedPresetCacheStatus = await presetCacheStore.status(for: identity)
+        cachedPreloadedPresetCount = await presetCacheStore.preloadedCount()
+    }
+
+    private func recordPresetPlayLatency(_ latency: TimeInterval) {
+        guard latency.isFinite, latency >= 0 else { return }
+        latencyRecorder.record(latency, metric: TurnMetrics.presetPlayMetricKey)
         emitCurrentDiagnostics()
     }
 
@@ -2404,6 +2573,8 @@ private actor EngineActor {
         if let oldTurnID {
             finishRecordingTurn(oldTurnID, interrupted: true)
             cancelActionSchedule(for: oldTurnID)
+            runtimes[oldTurnID]?.fillerTask?.cancel()
+            runtimes[oldTurnID]?.fillerTask = nil
         }
         deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
         latestEstimatedRemainingPlaybackDuration = nil
@@ -2536,6 +2707,8 @@ private actor EngineActor {
         finishRecordingTurn(oldTurnID, interrupted: true)
 
         cancelActionSchedule(for: oldTurnID)
+        runtimes[oldTurnID]?.fillerTask?.cancel()
+        runtimes[oldTurnID]?.fillerTask = nil
         deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
@@ -2680,6 +2853,7 @@ private actor EngineActor {
         }
 
         var supersededTurn: (id: UUID, hadSpeech: Bool)?
+        await stopActiveDebugPresetIfNeeded()
         if turnCoordinator.activeTurnID != nil {
             let superseded = turnCoordinator.cancelActiveTurn()
             if let oldTurnID = superseded.cancelledTurnID {
@@ -2724,6 +2898,8 @@ private actor EngineActor {
         let supersededSession = session
         finishRecordingTurn(turnID, interrupted: true)
         cancelActionSchedule(for: turnID)
+        runtimes[turnID]?.fillerTask?.cancel()
+        runtimes[turnID]?.fillerTask = nil
         if turnCoordinator.phase != .speaking {
             deactivatePlayback(emitZeroIfNeeded: false)
         }
@@ -2764,7 +2940,96 @@ private actor EngineActor {
         }
         if turnCoordinator.markUserSpeechEnded(for: turnID) {
             emit(.userSpeechEnded)
+            scheduleFillerIfEligible(turnID: turnID, userStoppedAt: now)
         }
+    }
+
+    private func scheduleFillerIfEligible(turnID: UUID, userStoppedAt: TimeInterval) {
+        guard !isOfflineTransport,
+              let runtime = runtimes[turnID],
+              !runtime.localTurn,
+              runtime.cue == nil,
+              runtime.greetingTrigger == nil,
+              metricsByTurn[turnID]?.firstTextAt == nil
+        else { return }
+
+        onlineTurnSequence += 1
+        let turnNumber = onlineTurnSequence
+        runtimes[turnID]?.onlineTurnNumber = turnNumber
+
+        guard resolvedPresetPlayer() != nil else { return }
+
+        let delay = config.fillerPolicy.threshold
+        runtimes[turnID]?.fillerTask?.cancel()
+        runtimes[turnID]?.fillerTask = Task { [weak self, clock] in
+            do {
+                try await clock.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await self?.handleFillerTimerFired(
+                turnID: turnID,
+                userStoppedAt: userStoppedAt,
+                turnNumber: turnNumber
+            )
+        }
+    }
+
+    private func canTriggerFiller(
+        turnID: UUID,
+        userStoppedAt: TimeInterval,
+        turnNumber: Int
+    ) -> Bool {
+        guard isStarted,
+              !isStopping,
+              !isOfflineTransport,
+              !isMuted,
+              gazeDecision != .paused,
+              !repliesHeld,
+              !isInterruptedBySystem,
+              turnCoordinator.isActive(turnID),
+              turnCoordinator.phase == .thinking,
+              runtimes[turnID]?.hasPlayedFiller == false,
+              metricsByTurn[turnID]?.firstTextAt == nil
+        else {
+            return false
+        }
+        return config.fillerPolicy.shouldPlay(
+            userSpeechEndedAt: userStoppedAt,
+            now: clock.now.timeIntervalSince1970,
+            firstTextArrived: false,
+            currentTurn: turnNumber,
+            lastFillerTurn: lastFillerTurnSequence
+        )
+    }
+
+    private func handleFillerTimerFired(
+        turnID: UUID,
+        userStoppedAt: TimeInterval,
+        turnNumber: Int
+    ) async {
+        guard canTriggerFiller(turnID: turnID, userStoppedAt: userStoppedAt, turnNumber: turnNumber),
+              let player = resolvedPresetPlayer()
+        else {
+            runtimes[turnID]?.fillerTask = nil
+            return
+        }
+
+        let hasReady = await player.hasReadyPhrase(in: "filler")
+        // 跨越 await 后再次校验 actor 状态与首字未到达，防止重入竞态。
+        guard hasReady,
+              canTriggerFiller(turnID: turnID, userStoppedAt: userStoppedAt, turnNumber: turnNumber),
+              let queue = runtimes[turnID]?.queue
+        else {
+            runtimes[turnID]?.fillerTask = nil
+            return
+        }
+
+        runtimes[turnID]?.hasPlayedFiller = true
+        runtimes[turnID]?.fillerTask = nil
+        lastFillerTurnSequence = turnNumber
+        await queue.enqueue(.filler)
     }
 
     // MARK: - Realtime output
@@ -2829,6 +3094,8 @@ private actor EngineActor {
                 wakeReplayTurnID = nil
             }
             if metricsByTurn[turnID]?.firstTextAt == nil {
+                runtimes[turnID]?.fillerTask?.cancel()
+                runtimes[turnID]?.fillerTask = nil
                 mutateMetrics(turnID: turnID) { metrics in
                     metrics.firstTextAt = clock.now.timeIntervalSince1970
                 }
@@ -2896,6 +3163,7 @@ private actor EngineActor {
             return
         }
         var supersededTurn: (id: UUID, hadSpeech: Bool)?
+        await stopActiveDebugPresetIfNeeded()
         if turnCoordinator.activeTurnID != nil {
             let superseded = turnCoordinator.cancelActiveTurn()
             if let oldTurnID = superseded.cancelledTurnID {
@@ -2939,6 +3207,7 @@ private actor EngineActor {
         }
         if turnCoordinator.markUserSpeechEnded(for: turnID) {
             emit(.userSpeechEnded)
+            scheduleFillerIfEligible(turnID: turnID, userStoppedAt: now)
         }
     }
 
@@ -3002,11 +3271,13 @@ private actor EngineActor {
             }
         }
         await sentenceEnqueueHook?()
-        await queue.enqueue(sentence)
+        await queue.enqueue(.sentence(sentence))
     }
 
     private func finishTextPipeline(turnID: UUID) async {
         guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
+        runtimes[turnID]?.fillerTask?.cancel()
+        runtimes[turnID]?.fillerTask = nil
         let trailingSegments = runtimes[turnID]?.parser.finish() ?? []
         if let warningTags = runtimes[turnID]?.parser.warnings.map(\.rawTag),
            var record = debugRecords[turnID]
@@ -3098,14 +3369,80 @@ private actor EngineActor {
         }
     }
 
-    private func runPlaybackLoop(turnID: UUID, queue: SentenceQueue) async {
-        guard var currentSentence = await queue.next() else {
+    private func runPlaybackLoop(turnID: UUID, queue: PlaybackQueue) async {
+        guard let firstItem = await queue.next() else {
             await finishTurnPlayback(turnID: turnID)
             return
         }
 
+        var currentSentence: Sentence
         var currentPrefetched: PrefetchedSentence? = nil
         let ttsProvider = synthesisProvider(for: turnID)
+
+        switch firstItem {
+        case .sentence(let sentence):
+            currentSentence = sentence
+
+        case .filler:
+            let followingItemTask = Task { await queue.next() }
+            let prefetchTask = Task { [weak self, ttsProvider] () -> FillerFollowUp in
+                guard let self else { return .none }
+                guard !Task.isCancelled,
+                      let nextItem = await followingItemTask.value,
+                      !Task.isCancelled
+                else { return .none }
+                guard case .sentence(let nextSentence) = nextItem else { return .none }
+                guard await self.isTurnActiveForPrefetch(turnID) else { return .none }
+                // 若垫场仍在播放，并发预取实质首句 TTS 音频以满足 F-3 (< 150 ms 衔接)；
+                // 若垫场已结束才到达首句，直接走流式首包避免额外等待整句。
+                guard await self.isFillerPlaying(turnID) else {
+                    return .streaming(nextSentence)
+                }
+                do {
+                    let chunks = try await Self.collectTTSChunks(
+                        from: ttsProvider.synthesize(nextSentence.text, emotion: nextSentence.emotion)
+                    )
+                    let totalDuration = chunks.reduce(0.0) { acc, chunk in
+                        acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
+                    }
+                    await self.markSentencePrefetched(
+                        turnID: turnID,
+                        sentenceIndex: nextSentence.index,
+                        totalDuration: totalDuration
+                    )
+                    return .prefetched(PrefetchedSentence(sentence: nextSentence, chunks: chunks, errorMessage: nil))
+                } catch {
+                    return .prefetched(PrefetchedSentence(
+                        sentence: nextSentence,
+                        chunks: [],
+                        errorMessage: SecretRedactor.sanitizedErrorMessage(error)
+                    ))
+                }
+            }
+
+            let fillerOutcome = await playFiller(turnID: turnID)
+            if fillerOutcome == .cancelled || !turnCoordinator.isActive(turnID) {
+                followingItemTask.cancel()
+                prefetchTask.cancel()
+                await queue.finish()
+                return
+            }
+
+            let followUp = await prefetchTask.value
+            guard turnCoordinator.isActive(turnID) else { return }
+            switch followUp {
+            case .none:
+                await finishTurnPlayback(turnID: turnID)
+                return
+            case .prefetched(let prefetched):
+                currentSentence = prefetched.sentence
+                currentPrefetched = prefetched
+            case .streaming(let sentence):
+                currentSentence = sentence
+                currentPrefetched = nil
+            }
+        }
+
         while true {
             guard turnCoordinator.isActive(turnID), isStarted, !isStopping else { return }
 
@@ -3116,9 +3453,10 @@ private actor EngineActor {
                     return nil
                 }
                 guard !Task.isCancelled,
-                      let nextSentence = await followingSentenceTask.value,
+                      let nextItem = await followingSentenceTask.value,
                       !Task.isCancelled
                 else { return nil }
+                guard case .sentence(let nextSentence) = nextItem else { return nil }
                 guard await self.isTurnActiveForPrefetch(turnID) else { return nil }
                 do {
                     let chunks = try await Self.collectTTSChunks(
@@ -3159,7 +3497,7 @@ private actor EngineActor {
             {
                 followingSentenceTask.cancel()
                 prefetchTask.cancel()
-                // SentenceQueue.next 不响应外层 Task cancellation；strict-order 失败必须
+                // PlaybackQueue.next 不响应外层 Task cancellation；strict-order 失败必须
                 // 主动 finish 队列，唤醒可能已登记的下一句 waiter，避免窄窗口泄漏。
                 await queue.finish()
                 if outcome == .completedWithoutAudio {
@@ -3180,6 +3518,62 @@ private actor EngineActor {
             currentSentence = next.sentence
             currentPrefetched = next
         }
+    }
+
+    private func isFillerPlaying(_ turnID: UUID) -> Bool {
+        runtimes[turnID]?.isPlayingFiller == true
+    }
+
+    private func playFiller(turnID: UUID) async -> SentencePlayOutcome {
+        guard turnCoordinator.isActive(turnID),
+              isStarted,
+              !isStopping,
+              let player = resolvedPresetPlayer()
+        else {
+            return .cancelled
+        }
+
+        runtimes[turnID]?.isPlayingFiller = true
+        playbackActive = true
+        mutateMetrics(turnID: turnID) { metrics in
+            metrics.fillerTriggeredAt = clock.now.timeIntervalSince1970
+        }
+        if turnCoordinator.markAssistantSpeechStarted(for: turnID) {
+            emit(.assistantSpeechStarted)
+        }
+
+        let playback = await player.play(
+            category: "filler",
+            turnID: turnID,
+            interruptible: true,
+            emitsEmotion: true
+        )
+
+        runtimes[turnID]?.isPlayingFiller = false
+
+        guard let playback else {
+            mutateMetrics(turnID: turnID) { metrics in
+                metrics.fillerTriggeredAt = nil
+            }
+            if runtimes[turnID]?.hasPlayedAudio != true {
+                deactivatePlayback(emitZeroIfNeeded: false)
+            }
+            return turnCoordinator.isActive(turnID) ? .completedWithoutAudio : .cancelled
+        }
+
+        mutateMetrics(turnID: turnID) { metrics in
+            metrics.fillerEndedAt = clock.now.timeIntervalSince1970
+        }
+        if var record = debugRecords[turnID] {
+            record.fillerPhraseID = playback.phrase.id
+            debugRecords[turnID] = record
+        }
+        markTurnHasPlayedAudio(turnID)
+
+        if playback.result == .stopped || !turnCoordinator.isActive(turnID) {
+            return .cancelled
+        }
+        return .completed
     }
 
     private func isKnownFailedGreetingPrefetchedSentence(
@@ -3397,6 +3791,9 @@ private actor EngineActor {
         mutateMetrics(turnID: turnID) { metrics in
             if metrics.firstAudioPlayedAt == nil {
                 metrics.firstAudioPlayedAt = clock.now.timeIntervalSince1970
+            }
+            if metrics.fillerEndedAt != nil && metrics.substantialAnswerStartedAt == nil {
+                metrics.substantialAnswerStartedAt = clock.now.timeIntervalSince1970
             }
         }
 
@@ -3739,6 +4136,11 @@ private actor EngineActor {
     private func cancelRuntimeAndPlayback(turnID: UUID) async {
         if runtimes[turnID]?.localTurn == true, runtimes[turnID]?.cue == nil { cancelLocalAudio() }
         cancelActionSchedule(for: turnID)
+        runtimes[turnID]?.fillerTask?.cancel()
+        runtimes[turnID]?.fillerTask = nil
+        if runtimes[turnID]?.isPlayingFiller == true || runtimes[turnID]?.hasPlayedFiller == true {
+            await presetPlayer?.stop(turnID: turnID)
+        }
         guard let queue = runtimes[turnID]?.queue else { return }
         let playbackTask = runtimes[turnID]?.playbackTask
         await queue.finish()
@@ -3765,6 +4167,8 @@ private actor EngineActor {
         if let turnID = active.cancelledTurnID {
             finishRecordingTurn(turnID, interrupted: true)
             cancelActionSchedule(for: turnID)
+            runtimes[turnID]?.fillerTask?.cancel()
+            runtimes[turnID]?.fillerTask = nil
         }
         deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
         // Close the local upload boundary before the first suspension point. Otherwise input
@@ -3781,6 +4185,7 @@ private actor EngineActor {
 
         // B-4 顺序：flush → cancelAll → cancelResponse → clearInputBuffer。
         await stopStopPhraseWindow()
+        await stopActiveDebugPresetIfNeeded()
         await audioIO.flush()
         await cancelSynthesis(for: active.cancelledTurnID)
         await interruptedSession?.cancelResponse()
@@ -4070,9 +4475,12 @@ private actor EngineActor {
         if let turnID = active.cancelledTurnID {
             finishRecordingTurn(turnID, interrupted: true)
             cancelActionSchedule(for: turnID)
+            runtimes[turnID]?.fillerTask?.cancel()
+            runtimes[turnID]?.fillerTask = nil
         }
         deactivatePlayback(emitZeroIfNeeded: active.shouldEmitAssistantSpeechEnded)
         await stopStopPhraseWindow()
+        await stopActiveDebugPresetIfNeeded()
         guard let turnID = active.cancelledTurnID else {
             latestEstimatedRemainingPlaybackDuration = nil
             latestIsResponseTextStreaming = false
@@ -4390,7 +4798,10 @@ private actor EngineActor {
             greetingContextSyncStatus: greetingContextSyncStatus,
             lastGreetingFirstAudioLatencyMs: lastGreetingFirstAudioLatencyMs,
             greetingInterceptionStatus: lastGreetingInterceptionStatus,
-            isGreetingContextNoteActive: greetingContextTracker.activeNote != nil
+            isGreetingContextNoteActive: greetingContextTracker.activeNote != nil,
+            fillerPolicy: config.fillerPolicy,
+            presetCacheStatus: cachedPresetCacheStatus,
+            preloadedPresetCount: cachedPreloadedPresetCount
         )
     }
 }
@@ -4431,9 +4842,12 @@ private extension EngineActor {
         self.context = context
         isStarted = true
         isInterruptedBySystem = false
+        onlineTurnSequence = 0
+        lastFillerTurnSequence = nil
         offlineStatus = .inactive
         lastRecoveryMilliseconds = nil
         updateGateState(resolvedClosedGateState())
+        await preparePresetsOnStart()
         connectionState = canReactToSwitch ? .connecting : .lost
         emit(.connectionStateChanged(connectionState))
         emitCurrentDiagnostics()
@@ -4588,7 +5002,7 @@ private extension EngineActor {
         offlineStatus = canTranscribe ? .voice : .perceptionOnly
         emitCurrentDiagnostics()
         guard canReactToSwitch else { return }
-        let phrase = canTranscribe ? offline.phrase("offlineNotice") : .perceptionOnlyNotice
+        let phrase = canTranscribe ? await offline.phraseAsync("offlineNotice") : .perceptionOnlyNotice
         await playSwitchCue(phrase, cue: AvatarCue(emotion: .concerned, action: .lookAround, hold: true))
     }
 
@@ -4668,7 +5082,7 @@ private extension EngineActor {
             installOnlineSession(connected)
             if let offline {
                 await playSwitchCue(
-                    offline.phrase("reconnected"), cue: AvatarCue(emotion: .happy, action: .notice, hold: true)
+                    await offline.phraseAsync("reconnected"), cue: AvatarCue(emotion: .happy, action: .notice, hold: true)
                 )
             }
         } catch {
@@ -4896,7 +5310,7 @@ private extension EngineActor {
             return
         }
         emit(.userTranscript(transcript, isFinal: true))
-        let (intent, phrase) = offline.match(command)
+        let (intent, phrase) = await offline.matchAsync(command)
         if var record = debugRecords[turnID] {
             record.assistantText = phrase.text
             record.emotionTags = [intent.emotion]
@@ -4936,12 +5350,18 @@ private extension EngineActor {
 
     func synthesisStream(for sentence: Sentence, turnID: UUID) async -> AsyncThrowingStream<AudioChunk, Error> {
         let provider = synthesisProvider(for: turnID)
-        if let phraseID = runtimes[turnID]?.localPhraseID,
-           let chunks = await offline?.cachedAudio?(phraseID), !chunks.isEmpty,
-           chunks.allSatisfy({ !$0.samples.isEmpty && $0.sampleRate == provider.outputFormat.sampleRate }) {
-            return AsyncThrowingStream { output in
-                for chunk in chunks { output.yield(chunk) }
-                output.finish()
+        if let phraseID = runtimes[turnID]?.localPhraseID {
+            let start = ContinuousClock.now
+            if let chunks = await offline?.cachedAudio?(phraseID), !chunks.isEmpty,
+               chunks.allSatisfy({ !$0.samples.isEmpty && $0.sampleRate == provider.outputFormat.sampleRate })
+            {
+                let elapsed = start.duration(to: ContinuousClock.now).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                recordPresetPlayLatency(max(0, seconds))
+                return AsyncThrowingStream { output in
+                    for chunk in chunks { output.yield(chunk) }
+                    output.finish()
+                }
             }
         }
         guard turnCoordinator.isActive(turnID), !Task.isCancelled else { return AsyncThrowingStream { $0.finish() } }

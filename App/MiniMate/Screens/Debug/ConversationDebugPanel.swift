@@ -25,6 +25,8 @@ struct ConversationDebugPanel: View {
         TurnMetrics.firstTextMetricKey,
         TurnMetrics.firstSentenceMetricKey,
         TurnMetrics.ttsFirstChunkMetricKey,
+        TurnMetrics.presetPlayMetricKey,
+        TurnMetrics.fillerHandoffMetricKey,
     ]
 
     var body: some View {
@@ -331,6 +333,50 @@ struct ConversationDebugPanel: View {
                 .disabled(!scene.isConversationRunning)
             }
 
+            Section("预置短句与垫场（US3）") {
+                LabeledContent("缓存状态", value: presetCacheStatusLabel(scene.presetCacheStatus))
+                LabeledContent("已预加载内存", value: "\(scene.preloadedPresetCount) / \(scene.totalPresetPhraseCount)")
+                let policy = scene.conversationDiagnostics.fillerPolicy
+                let policyMs = Int((Double(policy.threshold.components.seconds) * 1000
+                    + Double(policy.threshold.components.attoseconds) / 1e15).rounded())
+                LabeledContent("垫场策略", value: "\(policyMs) ms · 间隔 \(policy.minTurnsBetween) 轮")
+
+                Button {
+                    scene.playDebugPreset(category: "filler")
+                } label: {
+                    Label("试播预置短句（测 < 50 ms）", systemImage: "play.circle")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!scene.isConversationRunning)
+
+                if let resultMessage = scene.lastDebugPresetResultMessage, !resultMessage.isEmpty {
+                    Text(resultMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                #if DEBUG
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("DEBUG 垫场阈值（仅内存态）")
+                        Spacer()
+                        Text("\(scene.fillerThresholdMs) ms")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(scene.fillerThresholdMs) },
+                            set: { scene.updateFillerThresholdMs(Int($0.rounded())) }
+                        ),
+                        in: 200...2000,
+                        step: 100
+                    )
+                }
+                #endif
+            }
+
             Section("延迟指标（p50 / p90）") {
                 ForEach(Self.metricKeys, id: \.self) { metric in
                     let recorder = scene.conversationDiagnostics.latencyRecorder
@@ -393,6 +439,12 @@ struct ConversationDebugPanel: View {
                                 detailRow("act 标签", turn.actionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
                                 detailRow("cmd 标签", turn.commandTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
                                 detailRow("跳过句数", "\(turn.skippedSentenceCount)")
+                                if let fillerID = turn.fillerPhraseID {
+                                    detailRow("垫场短句", fillerID)
+                                }
+                                if turn.fillerPhraseID != nil || turn.metrics.fillerHandoffLatency != nil {
+                                    detailRow("垫场衔接", milliseconds(turn.metrics.fillerHandoffLatency))
+                                }
 
                                 Divider()
                                 detailRow("端点拖尾/提交前", milliseconds(turn.metrics.endpointLatency))
@@ -686,6 +738,16 @@ struct ConversationDebugPanel: View {
     private func turnSubtitle(_ turn: TurnDebugRecord) -> String {
         let emotions = turn.emotionTags.map(\.rawValue).joined(separator: "/")
         let emotionPart = emotions.isEmpty ? "no-emo" : emotions
-        return "\(emotionPart) · skipped \(turn.skippedSentenceCount) · \(milliseconds(turn.metrics.mAnswer))"
+        let fillerSuffix = turn.fillerPhraseID != nil ? " · 垫场" : ""
+        return "\(emotionPart) · skipped \(turn.skippedSentenceCount) · \(milliseconds(turn.metrics.mAnswer))\(fillerSuffix)"
+    }
+
+    private func presetCacheStatusLabel(_ status: PresetCacheStatus) -> String {
+        switch status {
+        case .ready: return "已就绪"
+        case .missing: return "未生成"
+        case .partial(let done, let total): return "部分完成（\(done)/\(total)）"
+        case .stale(let reason): return "已过期（\(reason.rawValue)）"
+        }
     }
 }

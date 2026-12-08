@@ -37,6 +37,7 @@ struct OfflineConversationDependencies: Sendable {
     let matcher: any IntentMatcher
     let tts: any TTSProvider
     let cachedAudio: (@Sendable (String) async -> [AudioChunk]?)?
+    let phraseSelector: (@Sendable (String) async -> Phrase?)?
     let paths: @Sendable () -> AsyncStream<ConversationNetworkPath>
     let refreshContext: (@Sendable () async throws -> String?)?
     let stopPhrasePreparation: StopPhrasePreparation
@@ -46,6 +47,7 @@ struct OfflineConversationDependencies: Sendable {
         matcher: any IntentMatcher = OfflineIntentMatcher.bundled,
         tts: any TTSProvider = SystemTTSProvider(),
         cachedAudio: (@Sendable (String) async -> [AudioChunk]?)? = nil,
+        phraseSelector: (@Sendable (String) async -> Phrase?)? = nil,
         paths: @escaping @Sendable () -> AsyncStream<ConversationNetworkPath> = { ConversationNetworkPath.monitor() },
         refreshContext: (@Sendable () async throws -> String?)? = nil,
         stopPhrasePreparation: StopPhrasePreparation = .system
@@ -54,6 +56,7 @@ struct OfflineConversationDependencies: Sendable {
         self.matcher = matcher
         self.tts = tts
         self.cachedAudio = cachedAudio
+        self.phraseSelector = phraseSelector
         self.paths = paths
         self.refreshContext = refreshContext
         self.stopPhrasePreparation = stopPhrasePreparation
@@ -62,6 +65,19 @@ struct OfflineConversationDependencies: Sendable {
     func match(_ transcript: String) -> (OfflineIntent, Phrase) {
         let intent = OfflineIntentMatcher.bundled.intent(matcher.match(transcript).intentID)
         return (intent, phrase(intent.replyCategory))
+    }
+
+    func matchAsync(_ transcript: String) async -> (OfflineIntent, Phrase) {
+        let intent = OfflineIntentMatcher.bundled.intent(matcher.match(transcript).intentID)
+        let selected = await phraseAsync(intent.replyCategory)
+        return (intent, selected)
+    }
+
+    func phraseAsync(_ category: String) async -> Phrase {
+        if let selected = await phraseSelector?(category) {
+            return selected
+        }
+        return phrase(category)
     }
 
     func phrase(_ category: String) -> Phrase {
@@ -77,16 +93,46 @@ struct OfflineConversationDependencies: Sendable {
         return Phrase(id: category + ".01", category: category, text: text, emotion: emotion)
     }
 
-    private static let phrases: [Phrase] = {
-        guard let url = Bundle.module.url(forResource: "preset-phrases", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let catalog = try? JSONDecoder().decode(Catalog.self, from: data),
-              catalog.catalogVersion > 0, !catalog.phrases.isEmpty else {
-            Logger(subsystem: "MiniMate", category: "offline").error("Offline phrase resource unavailable")
-            return []
+    func withPresetCache(
+        store: PresetCacheStore?,
+        identityProvider: (@Sendable () async -> PresetCacheIdentity?)?
+    ) -> OfflineConversationDependencies {
+        guard let store else { return self }
+        let resolvedSelector = self.phraseSelector ?? { category in
+            let identity = await identityProvider?()
+            guard await store.isPreloadedReady(for: identity) else { return nil }
+            guard let picked = await store.selectPhrase(in: category, requirePreloadedAudio: true) else {
+                return nil
+            }
+            return Phrase(
+                id: picked.phrase.id,
+                category: picked.phrase.category,
+                text: picked.phrase.text,
+                emotion: picked.phrase.emotion
+            )
         }
-        return catalog.phrases
-    }()
+        let resolvedCachedAudio = self.cachedAudio ?? { phraseID in
+            let identity = await identityProvider?()
+            if let chunk = await store.preloadedAudioIfReady(forPhraseID: phraseID, expected: identity) {
+                return [chunk]
+            }
+            return nil
+        }
+        return OfflineConversationDependencies(
+            transcriber: transcriber,
+            matcher: matcher,
+            tts: tts,
+            cachedAudio: resolvedCachedAudio,
+            phraseSelector: resolvedSelector,
+            paths: paths,
+            refreshContext: refreshContext,
+            stopPhrasePreparation: stopPhrasePreparation
+        )
+    }
+
+    private static let phrases: [Phrase] = PresetCatalog.bundled.phrases.map {
+        Phrase(id: $0.id, category: $0.category, text: $0.text, emotion: $0.emotion)
+    }
 }
 
 /// The offline and online paths share a conversation actor, audio device and turn pipeline.
@@ -107,13 +153,19 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
         refreshRecoveryContext: (@Sendable () async throws -> String?)? = nil,
-        greetingStateStore: (any GreetingStateStore)? = nil
+        greetingStateStore: (any GreetingStateStore)? = nil,
+        presetCacheStore: PresetCacheStore? = nil,
+        presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil,
+        presetPlayer: (any PresetPlayer)? = nil
     ) {
         self.init(audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
                   voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer, clock: clock,
                   config: config, onRecordingEvent: onRecordingEvent, refreshMemoryContext: refreshMemoryContext,
                   offline: OfflineConversationDependencies(refreshContext: refreshRecoveryContext),
-                  greetingStateStore: greetingStateStore)
+                  greetingStateStore: greetingStateStore,
+                  presetCacheStore: presetCacheStore,
+                  presetIdentityProvider: presetIdentityProvider,
+                  presetPlayer: presetPlayer)
     }
 
     init(
@@ -127,13 +179,23 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         onRecordingEvent: (@Sendable (ConversationRecordingEvent) -> Void)? = nil,
         refreshMemoryContext: (@Sendable (MemoryContextRefresh) async throws -> String?)? = nil,
         offline: OfflineConversationDependencies,
-        greetingStateStore: (any GreetingStateStore)? = nil
+        greetingStateStore: (any GreetingStateStore)? = nil,
+        presetCacheStore: PresetCacheStore? = nil,
+        presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil,
+        presetPlayer: (any PresetPlayer)? = nil
     ) {
+        let resolvedOffline = offline.withPresetCache(
+            store: presetCacheStore,
+            identityProvider: presetIdentityProvider
+        )
         engine = RealtimeTextConversationEngine(
             audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
             voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer,
             clock: clock, config: config, onRecordingEvent: onRecordingEvent, refreshMemoryContext: refreshMemoryContext,
-            offline: offline, greetingStateStore: greetingStateStore
+            offline: resolvedOffline, greetingStateStore: greetingStateStore,
+            presetPlayer: presetPlayer,
+            presetCacheStore: presetCacheStore,
+            presetIdentityProvider: presetIdentityProvider
         )
     }
 
@@ -166,6 +228,10 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func setOutputLevelHoldDuration(_ seconds: TimeInterval) async { await engine.setOutputLevelHoldDuration(seconds) }
     public func resetDiagnostics() async { await engine.resetDiagnostics() }
     public func reconnectNow() async { await engine.reconnectNow() }
+    public func updateFillerPolicy(_ policy: FillerPolicy) async { await engine.updateFillerPolicy(policy) }
+    public func playDebugPreset(category: String) async -> PresetPlayback? {
+        await engine.playDebugPreset(category: category)
+    }
     func processedInputChunkCount() async -> Int { await engine.processedInputChunkCount() }
 }
 

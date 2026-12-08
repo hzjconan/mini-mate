@@ -487,4 +487,90 @@ extension OfflineEngineTests {
         try #require(await fixture.until { recognizer.prepareCount == 1 })
         await fixture.engine.stop()
     }
+
+    @Test("004 US3 3A：离线引擎接入就绪 PresetCacheStore 零转换复用预合成音频，stale 自动回退系统 TTS")
+    func offlineEngineReusesReadyPresetCacheAndFallsBackWhenStale() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minimate-offline-preset-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = PresetCacheStore(rootDirectory: root, catalog: .bundled)
+        let v1 = PresetCacheIdentity(vendor: "mock-tts", voice: "v1", catalogVersion: PresetCatalog.bundled.catalogVersion)
+        let synth = DefaultPresetSynthesizer(
+            cacheStore: store,
+            identityProvider: { v1 },
+            ttsProviderFactory: { FakeTTSProvider(millisecondsPerCharacter: 20) }
+        )
+        for try await _ in synth.synthesizeAll() {}
+
+        // 场景 A：缓存就绪 → 断网提示与离线动作均直接命中预合成 WAV，SystemTTS 0 请求
+        let audioReady = FakeAudioIO()
+        let systemTTSReady = OfflineTestTTS()
+        let pathReady = AsyncStream<ConversationNetworkPath>.makeStream()
+        let recorderReady = OfflineEventRecorder()
+        let depsReady = OfflineConversationDependencies(
+            transcriber: StubLocalTranscriber(available: true, transcript: "转个圈"),
+            tts: systemTTSReady,
+            paths: { pathReady.stream }
+        )
+        let engineReady = OfflineConversationEngine(
+            audioIO: audioReady,
+            sessionFactory: { FakeRealtimeTextSession(scriptedOutputs: []) },
+            ttsProvider: OfflineTestTTS(),
+            offline: depsReady,
+            presetCacheStore: store,
+            presetIdentityProvider: { v1 }
+        )
+        let eventsTaskReady = Task {
+            for await event in engineReady.events { recorderReady.append(event) }
+        }
+        defer { eventsTaskReady.cancel() }
+        try await engineReady.start(context: SessionContext(persona: Persona(
+            name: "测试", description: "温柔", addressUserAs: "朋友", rules: []
+        )))
+        pathReady.continuation.yield(.unavailable)
+        try #require(await waitForOfflineTest { recorderReady.events.contains(.assistantCueEnded) })
+        let sound = (0..<320).map { Int16(sin(2 * Double.pi * 440 * Double($0) / 16_000) * 8_000) }
+        for _ in 0..<8 { audioReady.emitInput(AudioChunk(samples: sound, sampleRate: 16_000)) }
+        for _ in 0..<42 { audioReady.emitInput(AudioChunk(samples: [Int16](repeating: 0, count: 320), sampleRate: 16_000)) }
+        try #require(await waitForOfflineTest { recorderReady.events.contains(.assistantSpeechEnded) })
+        #expect(systemTTSReady.requests.withLock { $0.isEmpty })
+        #expect(audioReady.enqueuedItems.count >= 2)
+        await engineReady.stop()
+
+        // 场景 B：音色切换导致缓存 .stale → 自动回退 SystemTTS
+        let v2 = PresetCacheIdentity(vendor: "mock-tts", voice: "v2", catalogVersion: PresetCatalog.bundled.catalogVersion)
+        let audioStale = FakeAudioIO()
+        let systemTTSStale = OfflineTestTTS()
+        let pathStale = AsyncStream<ConversationNetworkPath>.makeStream()
+        let recorderStale = OfflineEventRecorder()
+        let depsStale = OfflineConversationDependencies(
+            transcriber: StubLocalTranscriber(available: true, transcript: "转个圈"),
+            tts: systemTTSStale,
+            paths: { pathStale.stream }
+        )
+        let engineStale = OfflineConversationEngine(
+            audioIO: audioStale,
+            sessionFactory: { FakeRealtimeTextSession(scriptedOutputs: []) },
+            ttsProvider: OfflineTestTTS(),
+            offline: depsStale,
+            presetCacheStore: store,
+            presetIdentityProvider: { v2 }
+        )
+        let eventsTaskStale = Task {
+            for await event in engineStale.events { recorderStale.append(event) }
+        }
+        defer { eventsTaskStale.cancel() }
+        try await engineStale.start(context: SessionContext(persona: Persona(
+            name: "测试", description: "温柔", addressUserAs: "朋友", rules: []
+        )))
+        pathStale.continuation.yield(.unavailable)
+        try #require(await waitForOfflineTest { recorderStale.events.contains(.assistantCueEnded) })
+        for _ in 0..<8 { audioStale.emitInput(AudioChunk(samples: sound, sampleRate: 16_000)) }
+        for _ in 0..<42 { audioStale.emitInput(AudioChunk(samples: [Int16](repeating: 0, count: 320), sampleRate: 16_000)) }
+        try #require(await waitForOfflineTest { recorderStale.events.contains(.assistantSpeechEnded) })
+        #expect(systemTTSStale.requests.withLock { $0.count } == 2)
+        await engineStale.stop()
+    }
 }

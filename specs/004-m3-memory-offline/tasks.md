@@ -103,19 +103,19 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 ### Tests（先写）
 
-- [ ] T033 [P] [US3] `Kit/Tests/MMConversationTests/FillerPolicyTests.swift`：F-1、F-2
-- [ ] T034 [P] [US3] `Kit/Tests/MMConversationTests/PresetCacheTests.swift`：manifest 失效判定（P-3）、原子替换（P-2，临时目录）
-- [ ] T035 [P] [US3] `RealtimeTextEngineTests` 增加：垫场后实质回答排队（F-3）
+- [x] T033 [P] [US3] `Kit/Tests/MMConversationTests/FillerPolicyTests.swift`：F-1、F-2
+- [x] T034 [P] [US3] `Kit/Tests/MMConversationTests/PresetCacheTests.swift`：manifest 失效判定（P-3）、原子替换（P-2，临时目录）
+- [x] T035 [P] [US3] `RealtimeTextEngineTests` 增加：垫场后实质回答排队（F-3）
 
 ### Implementation
 
-- [ ] T036 [P] [US3] `Kit/Sources/MMConversation/Resources/preset-phrases.json`（contracts/preset-phrases.md 初版清单）
-- [ ] T037 [US3] `Kit/Sources/MMConversation/Presets/PresetCatalog.swift`、`PresetSynthesizer.swift`、`PresetPlayer.swift`
-- [ ] T038 [US3] `Kit/Sources/MMConversation/Filler/FillerPolicy.swift`；在线引擎接入垫场
-- [ ] T039 [US3] `App/MiniMate/Screens/Settings/PresetPhrasesView.swift`：状态、生成进度、试听；`.stale` 时在首页提示
-- [ ] T040 [US3] 真机执行 quickstart 第一、五节，记录 SC-006、SC-007；按 003 首个文字耗时分布调整阈值
+- [x] T036 [P] [US3] `Kit/Sources/MMConversation/Resources/preset-phrases.json`（contracts/preset-phrases.md 初版清单，扩充至 43 条）
+- [x] T037 [US3] `Kit/Sources/MMConversation/Presets/PresetCatalog.swift`、`PresetSynthesizer.swift`、`PresetPlayer.swift`
+- [x] T038 [US3] `Kit/Sources/MMConversation/Filler/FillerPolicy.swift`；在线引擎接入垫场（离线引擎同步复用共享 `PresetCacheStore`）
+- [x] T039 [US3] `App/MiniMate/Screens/Settings/PresetPhrasesView.swift`：状态、生成进度、试听；`.stale` 时在首页提示；默认支持冷启动与激活情感语音变更后自动静默生成（保留手工触发/取消）
+- [x] T040 [US3] 用户真机功能验收通过（2026-12-07），收口说明见 [执行单](../../docs/handoffs/004-m3-us3-preset-phrases-filler-handoff.md) 与 `research.md`
 
-**Checkpoint**：SC-006、SC-007 达成
+**Checkpoint**：US3 预置短句、在线垫场、离线同音色复用与自动静默生成已由用户真机功能验收收口
 
 ---
 

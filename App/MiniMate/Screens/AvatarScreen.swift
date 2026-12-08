@@ -785,12 +785,21 @@ final class AvatarScene {
 
         let built: AppComposition.BuiltConversation
         do {
+            #if DEBUG
+            let fillerPolicy = FillerPolicy(
+                threshold: .milliseconds(fillerThresholdMs),
+                minTurnsBetween: conversationDiagnostics.fillerPolicy.minTurnsBetween
+            )
+            #else
+            let fillerPolicy = FillerPolicy()
+            #endif
             built = try await composition.makeConversationEngine(
                 voiceGateKind: conversationDiagnostics.gateKind,
                 voiceGateParams: conversationDiagnostics.voiceGateParams,
                 playbackGain: conversationDiagnostics.playbackGain,
                 outputLevelHoldDuration: conversationDiagnostics.outputLevelHoldDuration,
-                bargeInParams: conversationDiagnostics.bargeInParams
+                bargeInParams: conversationDiagnostics.bargeInParams,
+                fillerPolicy: fillerPolicy
             )
         } catch {
             _ = composition.conversationLifecycle.release(lease: lease)
@@ -924,6 +933,17 @@ final class AvatarScene {
     }
     var savedMemoryRevision: UInt64 { composition?.memoryRevision ?? 0 }
     var hasMemoryWriteFailure: Bool { composition?.hasMemoryWriteFailure ?? false }
+    private(set) var fillerThresholdMs: Int = 1200
+
+    func updateFillerThresholdMs(_ milliseconds: Int) {
+        let clamped = min(2000, max(200, milliseconds))
+        fillerThresholdMs = clamped
+        var updated = conversationDiagnostics.fillerPolicy
+        updated.threshold = .milliseconds(clamped)
+        conversationDiagnostics.fillerPolicy = updated
+        guard let engine = conversationEngine else { return }
+        Task { await engine.updateFillerPolicy(updated) }
+    }
 
     func savedMemoryPreview() throws -> MemoryPreview? {
         try composition?.savedMemoryPreview()
@@ -933,6 +953,30 @@ final class AvatarScene {
         try composition?.memoryTableCounts()
     }
     #endif
+
+    var presetCacheStatus: PresetCacheStatus { composition?.presetCacheStatus ?? .missing }
+    var preloadedPresetCount: Int { composition?.preloadedPresetCount ?? 0 }
+    var totalPresetPhraseCount: Int {
+        composition?.presetCacheStore.catalog.phrases.count ?? PresetCatalog.bundled.phrases.count
+    }
+    private(set) var lastDebugPresetResultMessage: String?
+
+    func playDebugPreset(category: String = "filler") {
+        guard let engine = conversationEngine, isConversationRunning else {
+            lastDebugPresetResultMessage = "未试播：请先启动对话且保持空闲态"
+            return
+        }
+        lastDebugPresetResultMessage = "正在试播…"
+        Task { @MainActor [weak self] in
+            let playback = await engine.playDebugPreset(category: category)
+            guard let self else { return }
+            if let playback {
+                self.lastDebugPresetResultMessage = "已试播：\(playback.phrase.id)（\(playback.result.rawValue)）"
+            } else {
+                self.lastDebugPresetResultMessage = "未试播：请确认对话处于空闲态且预合成短句已就绪"
+            }
+        }
+    }
 
     private func evaluateFirstGreetingTrigger() {
         guard let composition, let engine = conversationEngine else {
@@ -1894,6 +1938,7 @@ struct AvatarScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var scene = AvatarScene()
     @State private var isShowingDebugPanel = false
+    @State private var dismissedStaleRevision: UInt64?
 
     var body: some View {
         RealityView { (content: inout RealityViewCameraContent) in
@@ -1935,6 +1980,33 @@ struct AvatarScreen: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 6) {
+                if let composition,
+                   case .stale = composition.presetCacheStatus,
+                   dismissedStaleRevision != composition.presetCacheRevision
+                {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("预合成短句已过期")
+                            .font(.footnote.weight(.medium))
+                        NavigationLink("去更新") {
+                            PresetPhrasesView()
+                        }
+                        .font(.footnote.weight(.semibold))
+                        Button {
+                            dismissedStaleRevision = composition.presetCacheRevision
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭提示")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(.thinMaterial, in: Capsule())
+                }
                 if let message = scene.perceptionErrorMessage {
                     Text(message)
                         .font(.caption)
