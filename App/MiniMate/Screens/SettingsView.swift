@@ -1,3 +1,4 @@
+import Foundation
 import MMConversation
 import MMSecurity
 import SwiftUI
@@ -5,12 +6,19 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppComposition.self) private var composition
 
+    private let debugScene: AvatarScene?
+
     @State private var profilesByRole: [ProviderRole: [ProviderProfile]] = [:]
     @State private var activeIDByRole: [ProviderRole: UUID] = [:]
     @State private var statusesByID: [UUID: CredentialStatus] = [:]
     @State private var editorContext: EditorContext?
     @State private var errorMessage: String?
     @State private var memorySummaryText = "暂无"
+    @State private var isShowingHiddenDebugPanel = false
+
+    init(debugScene: AvatarScene? = nil) {
+        self.debugScene = debugScene
+    }
 
     private struct EditorContext: Identifiable {
         let id = UUID()
@@ -48,10 +56,13 @@ struct SettingsView: View {
                 }
             }
 
-            Section("诊断") {
-                NavigationLink("能力探测") {
-                    DiagnosticsView()
-                }
+            Section("关于") {
+                LabeledContent("版本", value: appVersionText)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 3) {
+                        guard debugScene != nil else { return }
+                        isShowingHiddenDebugPanel = true
+                    }
             }
         }
         .navigationTitle("设置")
@@ -84,6 +95,34 @@ struct SettingsView: View {
                 }
             )
             .environment(composition)
+        }
+        .fullScreenCover(isPresented: $isShowingHiddenDebugPanel) {
+            if let debugScene {
+                NavigationStack {
+                    AvatarDebugPanel(scene: debugScene)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("关闭") {
+                                    isShowingHiddenDebugPanel = false
+                                }
+                            }
+                        }
+                }
+                .environment(composition)
+                .task {
+                    await debugScene.startPerception()
+                    await debugScene.startConversation()
+                }
+                .onDisappear {
+                    debugScene.stopPerception()
+                    Task {
+                        await debugScene.stopConversation()
+                    }
+                }
+            }
+        }
+        .onChange(of: isShowingHiddenDebugPanel) { _, presented in
+            debugScene?.setDebugPanelPresented(presented)
         }
         .alert("操作失败", isPresented: Binding(
             get: { errorMessage != nil },
@@ -157,6 +196,13 @@ struct SettingsView: View {
         case .stale:
             return "已过期"
         }
+    }
+
+    private var appVersionText: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let build = info?["CFBundleVersion"] as? String ?? "—"
+        return "\(version) (\(build))"
     }
 
     private func setActive(_ profile: ProviderProfile) {

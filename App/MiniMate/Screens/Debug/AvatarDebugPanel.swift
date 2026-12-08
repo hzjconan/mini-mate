@@ -12,836 +12,975 @@ struct AvatarDebugPanel: View {
     @State private var selectedCueEmotion: EmotionTag = .playful
     @State private var selectedCueAction: ActionTag? = .lookAround
     @State private var cueHold: Bool = true
+    @AppStorage("debugPanel.avatar.avatarLab.blendShapes") private var isBlendShapeListExpanded = false
 
     var body: some View {
         List {
-            Section("状态与感知") {
-                LabeledContent("状态", value: stateLabel(scene.currentStateKind))
-                LabeledContent("底色情绪", value: scene.currentBaseEmotion.rawValue)
-                LabeledContent("保持提示", value: formatHeldCue(scene.currentHeldCue))
-                LabeledContent("人脸追踪", value: scene.isFaceTracked ? "已追踪" : "未追踪")
-                LabeledContent("注视屏幕", value: scene.isLookingAtScreen ? "是" : "否")
-                LabeledContent(
-                    "语义信号 (笑/皱/惊)",
-                    value: String(
-                        format: "%.2f / %.2f / %.2f",
-                        scene.latestFaceSignals.smile,
-                        scene.latestFaceSignals.frown,
-                        scene.latestFaceSignals.surprise
-                    )
-                )
-                LabeledContent(
-                    "激活表情",
-                    value: scene.latestFaceSignals.activeExpression?.rawValue ?? "none"
-                )
-                LabeledContent("人脸位置 (m)", value: formatPosition(scene.latestFacePosition))
-                LabeledContent("头部欧拉角 (°)", value: formatHeadDegrees(scene.latestHeadRotation))
-                LabeledContent("视线目标", value: String(format: "(%.2f, %.2f)", scene.latestEyeTarget.x, scene.latestEyeTarget.y))
-                if let error = scene.perceptionErrorMessage {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
+            DebugCollapsibleSection(
+                "实时状态",
+                summary: realtimeStatusSummary,
+                systemImage: "waveform.path.ecg",
+                storageKey: "debugPanel.avatar.status",
+                defaultExpanded: true
+            ) {
+                DebugSubsectionHeader("状态与感知")
+                statePerceptionRows
+
+                Divider()
+                DebugSubsectionHeader("语音对话")
+                conversationStatusRows
+
+                Divider()
+                DebugSubsectionHeader("手势与热状态")
+                gestureThermalRows
+
+                Divider()
+                DebugSubsectionHeader("能耗与在场")
+                powerPresenceRows
             }
 
-            Section("语音对话（M2）") {
-                LabeledContent("连接状态", value: conversationConnectionLabel)
-                LabeledContent("闸门状态", value: conversationGateLabel)
-                LabeledContent(
-                    "已上传音频",
-                    value: ByteCountFormatter.string(fromByteCount: scene.conversationDiagnostics.uploadedAudioBytes, countStyle: .binary)
-                )
-                if let status = scene.conversationStatusMessage, !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Toggle(
-                    "主界面语音状态胶囊",
-                    isOn: Binding(
-                        get: { scene.showConversationStatusCapsule },
-                        set: { scene.showConversationStatusCapsule = $0 }
-                    )
-                )
+            DebugCollapsibleSection(
+                "对话与事件注入",
+                summary: conversationGroupSummary,
+                systemImage: "bubble.left.and.bubble.right",
+                storageKey: "debugPanel.avatar.conversation"
+            ) {
                 NavigationLink("打开对话调试面板") {
                     ConversationDebugPanel(scene: scene)
                 }
-            }
-
-            Section("对话事件注入（US5）") {
-                Toggle(
-                    "主界面悬浮对话调试条",
-                    isOn: Binding(
-                        get: { scene.showConversationOverlay },
-                        set: { scene.showConversationOverlay = $0 }
-                    )
-                )
-
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 8) {
-                    Button("用户开始说话") {
-                        scene.injectConversationEvent(.userSpeechStarted)
-                    }
-                    Button("用户结束说话（记 M_feedback）") {
-                        scene.injectConversationEvent(.userSpeechEnded)
-                    }
-                    Button("助手开始说话") {
-                        scene.injectConversationEvent(.assistantSpeechStarted)
-                    }
-                    Button("助手结束说话") {
-                        scene.injectConversationEvent(.assistantSpeechEnded)
-                    }
-                    Button("重置回 Idle", role: .destructive) {
-                        scene.resetConversationState()
-                    }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("用户语气 <user:…>（Thinking 态生效）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 6) {
-                        ForEach(UserEmotion.allCases, id: \.self) { userEmotion in
-                            Button(userEmotionLabel(userEmotion)) {
-                                scene.injectConversationEvent(.userEmotion(userEmotion))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("助手情绪 <emo:…>", selection: $selectedAssistantEmotion) {
-                        ForEach(EmotionTag.allCases, id: \.self) { emotion in
-                            Text("\(emotionLabel(emotion)) (\(emotion.rawValue))").tag(emotion)
-                        }
-                    }
-                    HStack(spacing: 8) {
-                        Button("注入 <emo>") {
-                            scene.injectConversationEvent(.assistantEmotion(selectedAssistantEmotion))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button("开始说话 + 该情绪") {
-                            scene.injectSpeakingStart(emotion: selectedAssistantEmotion)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("助手动作 <act:…>（高优先级，不改状态）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 6) {
-                        ForEach(ActionTag.allCases, id: \.self) { action in
-                            Button(actionLabel(action)) {
-                                scene.injectConversationEvent(.assistantAction(action))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("口型电平 (assistantAudioLevel)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.debugAudioLevel))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.debugAudioLevel) },
-                            set: { scene.setDebugAudioLevel(Float($0)) }
-                        ),
-                        in: 0...1
-                    )
-                    Toggle(
-                        "模拟说话口型（30 Hz）",
-                        isOn: Binding(
-                            get: { scene.isSimulatingSpeechMouth },
-                            set: { scene.setSimulatingSpeechMouth($0) }
-                        )
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("形象提示（assistantCue / 005 EM-1–EM-5）")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Picker("提示表情", selection: $selectedCueEmotion) {
-                        ForEach(EmotionTag.allCases, id: \.self) { emotion in
-                            Text("\(emotionLabel(emotion)) (\(emotion.rawValue))").tag(emotion)
-                        }
-                    }
-                    Picker("提示动作", selection: $selectedCueAction) {
-                        Text("无动作").tag(Optional<ActionTag>.none)
-                        ForEach(ActionTag.allCases, id: \.self) { action in
-                            Text("\(actionLabel(action)) (\(action.rawValue))").tag(Optional(action))
-                        }
-                    }
-                    Toggle("持续保持（hold）", isOn: $cueHold)
-
-                    HStack(spacing: 8) {
-                        Button("发送 assistantCue") {
-                            scene.injectConversationEvent(.assistantCue(
-                                AvatarCue(
-                                    emotion: selectedCueEmotion,
-                                    action: selectedCueAction,
-                                    hold: cueHold
-                                )
-                            ))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-
-                        Button("发送 assistantCueEnded") {
-                            scene.injectConversationEvent(.assistantCueEnded)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Text("005 预设快捷触发")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 6) {
-                        Button("问好 playful/lookAround/hold") {
-                            scene.injectConversationEvent(.assistantCue(
-                                AvatarCue(emotion: .playful, action: .lookAround, hold: true)
-                            ))
-                        }
-                        Button("茄子 happy/heart/hold") {
-                            scene.injectConversationEvent(.assistantCue(
-                                AvatarCue(emotion: .happy, action: .heart, hold: true)
-                            ))
-                        }
-                        Button("庆祝 happy/spin/单次") {
-                            scene.injectConversationEvent(.assistantCue(
-                                AvatarCue(emotion: .happy, action: .spin, hold: false)
-                            ))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-
-                Button("指令忽略验证（发送 .assistantCommand(.photo)）") {
-                    scene.injectConversationEvent(.assistantCommand(.photo))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            Section("手势与热状态（US4 / SC-005）") {
-                LabeledContent("检测到手数", value: "\(scene.detectedHandCount)")
-                LabeledContent("最近手势", value: formatGestureEvent(scene.lastGestureEvent))
-                LabeledContent(
-                    "累计触发 (挥手/比心/点赞/嘘)",
-                    value: "\(scene.gestureEventCounts[.wave, default: 0]) / \(scene.gestureEventCounts[.heart, default: 0]) / \(scene.gestureEventCounts[.thumbsUp, default: 0]) / \(scene.gestureEventCounts[.shush, default: 0])"
-                )
-                LabeledContent("热状态 / 采样率", value: formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz))
-                LabeledContent("最近手部诊断", value: formatGestureDiagnostics(scene.lastGestureDiagnostics))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("反应冷却时间")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.1f s", scene.reactionCooldownSeconds))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { scene.reactionCooldownSeconds },
-                            set: { scene.setReactionCooldown($0) }
-                        ),
-                        in: 3.0...8.0,
-                        step: 0.5
-                    )
-                }
-                Button("清零手势计数", role: .destructive) {
-                    scene.resetGestureCounters()
-                }
-                .disabled(scene.lastGestureEvent == nil && scene.gestureEventCounts.isEmpty)
-            }
-
-            Section("能耗与在场（008）") {
-                if let d = scene.powerDiagnostics {
-                    LabeledContent("档位", value: d.presenceTier == .present ? "present（在场）" : "away（无人）")
-                    LabeledContent("距进入无人档", value: formatRemainingUntilAway(d))
-                    LabeledContent("亮度（原值 / 当前值）", value: formatBrightnessPair(d))
-                    LabeledContent("手势采样率", value: formatPowerGestureRates(d))
-                    LabeledContent("人脸追踪帧率", value: d.faceTrackingFPS.map { "\($0) fps（默认 60）" } ?? "—")
-                    LabeledContent("低电量模式", value: d.isLowPowerModeEnabled ? "开" : "关")
-                    LabeledContent("热状态", value: formatThermalState(d.thermalState))
-                } else {
-                    Text("采集中…").font(.caption).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("无人判定时长")
-                        Spacer()
-                        Text(formatClockDuration(scene.awayTimeoutSeconds))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { scene.awayTimeoutSeconds },
-                            set: { scene.setAwayTimeoutSeconds($0) }
-                        ),
-                        in: 10.0...600.0,
-                        step: 10.0
-                    )
-                }
-                Picker("背景预览（R6 测量用）", selection: Binding(
-                    get: { scene.debugBackgroundPreview },
-                    set: { scene.debugBackgroundPreview = $0 }
-                )) {
-                    Text("正常").tag(DebugBackgroundPreview.normal)
-                    Text("深色").tag(DebugBackgroundPreview.dark)
-                    Text("近黑").tag(DebugBackgroundPreview.nearBlack)
-                }
-                .pickerStyle(.segmented)
-            }
-
-            Section("镜像检测（SC-004，30 s）") {
-                HStack {
-                    Button(scene.isRunningMirrorCheck ? "停止检测" : "开始 30 s 检测") {
-                        if scene.isRunningMirrorCheck {
-                            scene.stopMirrorCheck()
-                        } else {
-                            scene.startMirrorCheck()
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(scene.isRunningMirrorCheck ? .red : .accentColor)
-
-                    Spacer()
-
-                    Text(String(
-                        format: "%.1fs / %.0fs · %d 帧",
-                        scene.mirrorCheckElapsed,
-                        scene.mirrorCheckTargetDuration,
-                        scene.mirrorCheckSampleCount
-                    ))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                }
-
-                if scene.isRunningMirrorCheck {
-                    Text("返回主界面，对着小瓜做 30 秒自由表情，完成后自动生成报告。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if let report = scene.lastMirrorReport {
-                    HStack {
-                        Text("判定")
-                        Spacer()
-                        Text(report.passed ? "通过 (|r| < 0.3)" : "未通过")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                (report.passed ? Color.green : Color.red).opacity(0.18),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(report.passed ? .green : .red)
-                    }
-                    LabeledContent(
-                        "最大 |r|",
-                        value: String(
-                            format: "%.4f (%@)",
-                            report.maxAbsCorrelation,
-                            report.maxChannelName ?? "—"
-                        )
-                    )
-                    LabeledContent("平均 |r|", value: String(format: "%.4f", report.meanAbsCorrelation))
-                    ForEach(Array(report.topChannels.prefix(3)), id: \.name) { item in
-                        LabeledContent(
-                            "Top · \(item.name)",
-                            value: String(format: "r=%.3f (|r|=%.3f)", item.correlation, item.absCorrelation)
-                        )
-                    }
-                    ShareLink(item: report.summaryText()) {
-                        Label("导出镜像检测报告", systemImage: "square.and.arrow.up")
-                    }
-                    Button("清空检测结果", role: .destructive) {
-                        scene.clearMirrorCheck()
-                    }
-                }
-            }
-
-            Section("稳定性压测（SC-006）") {
-                Picker("压测时长", selection: Binding(
-                    get: { scene.stabilityTargetDuration },
-                    set: { scene.setStabilityTargetDuration($0) }
-                )) {
-                    Text("10 分钟").tag(600.0)
-                    Text("60 分钟").tag(3600.0)
-                }
-                .pickerStyle(.segmented)
-                .disabled(scene.isRunningStabilityTest)
-
-                HStack {
-                    Button(scene.isRunningStabilityTest ? "停止压测" : "开始 \(Int(scene.stabilityTargetDuration / 60)) 分钟压测") {
-                        if scene.isRunningStabilityTest {
-                            scene.stopStabilityTest()
-                        } else {
-                            scene.startStabilityTest()
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(scene.isRunningStabilityTest ? .red : .accentColor)
-
-                    Spacer()
-
-                    Text("\(formatClockDuration(scene.stabilityElapsed)) / \(formatClockDuration(scene.stabilityTargetDuration)) · \(scene.stabilitySampleCount) 采样")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-
-                if scene.isRunningStabilityTest {
-                    Text("返回主界面正常交互 \(Int(scene.stabilityTargetDuration / 60)) 分钟（屏幕自动保持常亮），满时长后自动停止并生成报告。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if scene.isRunningStabilityTest || scene.stabilitySampleCount > 0 {
-                    LabeledContent("当前 FPS", value: String(format: "%.1f fps", scene.currentFps))
-                    LabeledContent("当前物理内存", value: String(format: "%.1f MiB", scene.currentMemoryMB))
-                    LabeledContent(
-                        "热状态 / 手势率",
-                        value: formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz)
-                    )
-                }
-
-                if let report = scene.lastStabilityReport {
-                    HStack {
-                        Text("SC-006 判定")
-                        Spacer()
-                        Text(report.passed ? "通过" : "未通过")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                (report.passed ? Color.green : Color.red).opacity(0.18),
-                                in: Capsule()
-                            )
-                            .foregroundStyle(report.passed ? .green : .red)
-                    }
-                    LabeledContent(
-                        "时长 / 样本数",
-                        value: String(format: "%.1f / %.0f s（%d）", report.duration, report.targetDuration, report.sampleCount)
-                    )
-                    LabeledContent(
-                        "FPS (avg/p50/p10/min)",
-                        value: String(format: "%.1f / %.1f / %.1f / %.1f", report.avgFps, report.p50Fps, report.p10Fps, report.minFps)
-                    )
-                    LabeledContent(
-                        "内存 (avg / max)",
-                        value: String(format: "%.1f / %.1f MiB", report.avgMemoryMB, report.maxMemoryMB)
-                    )
-                    LabeledContent(
-                        "热状态峰值 / 变迁",
-                        value: "\(report.peakThermalLevel.rawValue)（\(report.thermalTransitions.count) 节点）"
-                    )
-                    LabeledContent(
-                        "ARSession 中断（总/热态）",
-                        value: "\(report.sessionInterruptionCount) / \(report.thermalSessionInterruptionCount)"
-                    )
-                    LabeledContent(
-                        "人脸追踪占比",
-                        value: String(format: "%.1f%%", report.faceTrackedRatio * 100.0)
-                    )
-                    ShareLink(item: report.summaryMarkdown()) {
-                        Label("导出稳定性报告 (Markdown)", systemImage: "square.and.arrow.up")
-                    }
-                    ShareLink(item: report.csv()) {
-                        Label("导出逐秒明细 (CSV)", systemImage: "tablecells")
-                    }
-                    Button("清空压测结果", role: .destructive) {
-                        scene.clearStabilityTest()
-                    }
-                }
-            }
-
-            Section("录制感知") {
-                HStack {
-                    Button(scene.isRecordingPerception ? "停止录制" : "开始录制") {
-                        if scene.isRecordingPerception {
-                            scene.stopPerceptionRecording()
-                        } else {
-                            scene.startPerceptionRecording()
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(scene.isRecordingPerception ? .red : .accentColor)
-
-                    Spacer()
-
-                    Text("已录 \(scene.recordedFrameCount) 帧")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-
-                if !scene.isRecordingPerception, let jsonLines = scene.lastRecordedJSONLines {
-                    ShareLink(item: jsonLines) {
-                        Label("导出 JSON Lines", systemImage: "square.and.arrow.up")
-                    }
-                }
-
-                if scene.recordedFrameCount > 0 || scene.lastRecordedJSONLines != nil {
-                    Button("清空录制", role: .destructive) {
-                        scene.clearPerceptionRecording()
-                    }
-                }
-            }
-
-            Section("指标（M_track / M_reflex / M_feedback / M_wake）") {
-                let trackCount = scene.latencyRecorder.count(for: "M_track")
-                let reflexCount = scene.latencyRecorder.count(for: "M_reflex")
-                let feedbackCount = scene.latencyRecorder.count(for: "M_feedback")
-                let wakeCount = scene.latencyRecorder.count(for: "M_wake")
-
-                LabeledContent("M_track 样本数", value: "\(trackCount)")
-                LabeledContent("M_track p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_track")))
-                LabeledContent("M_track p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_track")))
-
-                LabeledContent("M_reflex 样本数", value: "\(reflexCount)")
-                LabeledContent("M_reflex p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_reflex")))
-                LabeledContent("M_reflex p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_reflex")))
-                LabeledContent("M_reflex 300–800 ms 命中率", value: formatReflexHitRate())
-
-                LabeledContent("M_feedback 样本数", value: "\(feedbackCount)")
-                LabeledContent("M_feedback p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_feedback")))
-                LabeledContent("M_feedback p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_feedback")))
-
-                LabeledContent("M_wake 样本数", value: "\(wakeCount)")
-                LabeledContent("M_wake p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_wake")))
-                LabeledContent("M_wake p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_wake")))
-
-                if trackCount > 0 || reflexCount > 0 || feedbackCount > 0 || wakeCount > 0 {
-                    ShareLink(item: scene.metricsCSV()) {
-                        Label("导出指标 CSV", systemImage: "square.and.arrow.up")
-                    }
-                    Button("清空指标", role: .destructive) {
-                        scene.clearMetrics()
-                    }
-                }
-            }
-
-            Section("表情预设（预览与导出）") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 8) {
-                    ForEach(EmotionTag.allCases, id: \.self) { emotion in
-                        Button(emotionLabel(emotion)) {
-                            scene.applyPresetToDebugWeights(emotion)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(scene.selectedPresetEmotion == emotion ? .accentColor : .secondary)
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.vertical, 4)
-
-                Button("还原（回到不做表情状态）") {
-                    scene.resetWeights()
-                }
-                .disabled(scene.selectedPresetEmotion == nil && scene.debugWeights.values.allSatisfy { $0 <= 0.001 })
-
-                if let selected = scene.selectedPresetEmotion,
-                   let presetJSON = scene.exportDebugWeightsAsPresetJSON(emotion: selected) {
-                    ShareLink(item: presetJSON) {
-                        Label("导出「\(emotionLabel(selected))」预设 JSON", systemImage: "square.and.arrow.up")
-                    }
-                }
-            }
-
-            Section("表情幅值微调（实时生效）") {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("皱眉 · 眯眼 (eyeSquint)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.concernedEyeSquint))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.concernedEyeSquint) },
-                            set: { scene.setConcernedEyeTuning(squint: Float($0), blink: scene.concernedEyeBlink) }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("皱眉 · 轻闭眼 (eyeBlink)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.concernedEyeBlink))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.concernedEyeBlink) },
-                            set: { scene.setConcernedEyeTuning(squint: scene.concernedEyeSquint, blink: Float($0)) }
-                        ),
-                        in: 0...0.6
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("惊讶 · 睁大眼 (eyeWide)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.surprisedEyeWide))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.surprisedEyeWide) },
-                            set: { scene.setSurprisedEyeTuning(eyeWide: Float($0), browOuterUp: scene.surprisedBrowOuterUp) }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("惊讶 · 挑眉 (browOuterUp)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.surprisedBrowOuterUp))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.surprisedBrowOuterUp) },
-                            set: { scene.setSurprisedEyeTuning(eyeWide: scene.surprisedEyeWide, browOuterUp: Float($0)) }
-                        ),
-                        in: 0...1
-                    )
-                }
 
                 Divider()
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("嘟嘴 · 撅嘴 (mouthPucker)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.poutMouthPucker))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.poutMouthPucker) },
-                            set: {
-                                scene.setPoutPresetTuning(
-                                    mouthPucker: Float($0),
-                                    cheekPuff: scene.poutCheekPuff,
-                                    browDown: scene.poutBrowDown,
-                                    browInnerUp: scene.poutBrowInnerUp
-                                )
-                            }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("嘟嘴 · 鼓腮 (cheekPuff)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.poutCheekPuff))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.poutCheekPuff) },
-                            set: {
-                                scene.setPoutPresetTuning(
-                                    mouthPucker: scene.poutMouthPucker,
-                                    cheekPuff: Float($0),
-                                    browDown: scene.poutBrowDown,
-                                    browInnerUp: scene.poutBrowInnerUp
-                                )
-                            }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("嘟嘴 · 轻皱眉 (browDown)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.poutBrowDown))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.poutBrowDown) },
-                            set: {
-                                scene.setPoutPresetTuning(
-                                    mouthPucker: scene.poutMouthPucker,
-                                    cheekPuff: scene.poutCheekPuff,
-                                    browDown: Float($0),
-                                    browInnerUp: scene.poutBrowInnerUp
-                                )
-                            }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("嘟嘴 · 委屈抬眉 (browInnerUp)")
-                            .font(.caption)
-                        Spacer()
-                        Text(String(format: "%.2f", scene.poutBrowInnerUp))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.poutBrowInnerUp) },
-                            set: {
-                                scene.setPoutPresetTuning(
-                                    mouthPucker: scene.poutMouthPucker,
-                                    cheekPuff: scene.poutCheekPuff,
-                                    browDown: scene.poutBrowDown,
-                                    browInnerUp: Float($0)
-                                )
-                            }
-                        ),
-                        in: 0...1
-                    )
-                }
-
-                HStack(spacing: 10) {
-                    Button("预览嘟嘴") {
-                        scene.applyPoutPresetToDebugWeights()
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(scene.isPreviewingPout ? .accentColor : .secondary)
-
-                    Button(scene.isPreviewingMutePosture ? "退出静音预览" : "预览静音姿态") {
-                        scene.setPreviewingMutePosture(!scene.isPreviewingMutePosture)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(scene.isPreviewingMutePosture ? .purple : .secondary)
-
-                    Button("模拟打断嘟嘴") {
-                        scene.triggerDebugPout()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.small)
-
-                Button("重置微调为当前默认值", role: .destructive) {
-                    scene.resetEyeTuning()
-                }
+                DebugSubsectionHeader("对话事件注入")
+                conversationInjectionRows
             }
 
-            Section("动作") {
-                Toggle(
-                    "循环播放（回形象页持续观察）",
-                    isOn: Binding(
-                        get: { scene.loopsPreviewAction },
-                        set: { value in
-                            scene.loopsPreviewAction = value
-                            if !value {
-                                scene.stopPreview()
-                            }
-                        }
-                    )
-                )
+            DebugCollapsibleSection(
+                "形象实验室",
+                summary: avatarLabSummary,
+                systemImage: "face.smiling",
+                storageKey: "debugPanel.avatar.avatarLab"
+            ) {
+                DebugSubsectionHeader("表情预设（预览与导出）")
+                expressionPresetRows
 
-                Picker(
-                    "播放速度",
-                    selection: Binding(
-                        get: { Double(scene.previewSpeed) },
-                        set: { scene.setPreviewSpeed(Float($0)) }
-                    )
-                ) {
-                    Text("1×").tag(1.0)
-                    Text("0.5×").tag(0.5)
-                    Text("0.25×").tag(0.25)
-                }
-                .pickerStyle(.segmented)
+                Divider()
+                DebugSubsectionHeader("表情幅值微调（实时生效）")
+                expressionTuningRows
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96))], spacing: 8) {
-                    ForEach(ActionTag.allCases, id: \.self) { tag in
-                        Button(actionLabel(tag)) {
-                            scene.preview(tag, loop: scene.loopsPreviewAction)
-                        }
-                        .buttonStyle(.bordered)
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.vertical, 4)
+                Divider()
+                DebugSubsectionHeader("动作")
+                actionRows
 
-                if let playing = scene.playingAction {
-                    Text("播放中：\(actionLabel(playing))")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                DisclosureGroup(isExpanded: $isBlendShapeListExpanded) {
+                    blendShapeRows
+                } label: {
+                    Text("表情系数（\(BlendShapeIndex.arkitNames.count)）")
+                        .font(.subheadline.weight(.semibold))
                 }
 
-                Button("停止动作", role: .destructive) {
-                    scene.stopPreview()
-                }
-            }
-
-            Section("表情系数（\(BlendShapeIndex.arkitNames.count)）") {
-                ForEach(BlendShapeIndex.arkitNames, id: \.self) { name in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(name)
-                                .font(.caption.monospaced())
-                            Spacer()
-                            Text(String(format: "%.2f", scene.debugWeights[name] ?? 0))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: binding(for: name), in: 0...1)
-                    }
-                }
-            }
-
-            Section {
                 Button("全部归零", role: .destructive) {
                     scene.resetWeights()
                 }
             }
+
+            DebugCollapsibleSection(
+                "测试与导出",
+                summary: testExportSummary,
+                systemImage: "checkmark.seal",
+                storageKey: "debugPanel.avatar.testExport"
+            ) {
+                DebugSubsectionHeader("镜像检测（SC-004，30 s）")
+                mirrorCheckRows
+
+                Divider()
+                DebugSubsectionHeader("稳定性压测（SC-006）")
+                stabilityTestRows
+
+                Divider()
+                DebugSubsectionHeader("录制感知")
+                perceptionRecordingRows
+
+                Divider()
+                DebugSubsectionHeader("指标（M_track / M_reflex / M_feedback / M_wake）")
+                metricsRows
+            }
+
+            DebugCollapsibleSection(
+                "系统能力",
+                summary: "能力探测与导出",
+                systemImage: "wrench.and.screwdriver",
+                storageKey: "debugPanel.avatar.system"
+            ) {
+                NavigationLink("能力探测") {
+                    DiagnosticsView()
+                }
+                Text("原设置页“诊断”入口已迁移到调试面板。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .navigationTitle("调试面板")
+    }
+
+    private var realtimeStatusSummary: String {
+        "\(conversationConnectionLabel) · \(formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz))"
+    }
+
+    private var conversationGroupSummary: String {
+        scene.isConversationRunning ? "运行中 · \(conversationGateLabel)" : "未运行"
+    }
+
+    private var avatarLabSummary: String {
+        if let playing = scene.playingAction {
+            return "播放中：\(actionLabel(playing))"
+        }
+        if let selected = scene.selectedPresetEmotion {
+            return "预设：\(emotionLabel(selected))"
+        }
+        return "—"
+    }
+
+    private var testExportSummary: String {
+        if scene.isRunningStabilityTest {
+            return "压测中 \(formatClockDuration(scene.stabilityElapsed)) / \(formatClockDuration(scene.stabilityTargetDuration))"
+        }
+        if scene.isRunningMirrorCheck {
+            return "镜像检测中 \(formatClockDuration(scene.mirrorCheckElapsed))"
+        }
+        if scene.isRecordingPerception {
+            return "录制中 · \(scene.recordedFrameCount) 帧"
+        }
+        return "—"
+    }
+
+    @ViewBuilder
+    private var statePerceptionRows: some View {
+        LabeledContent("状态", value: stateLabel(scene.currentStateKind))
+        LabeledContent("底色情绪", value: scene.currentBaseEmotion.rawValue)
+        LabeledContent("保持提示", value: formatHeldCue(scene.currentHeldCue))
+        LabeledContent("人脸追踪", value: scene.isFaceTracked ? "已追踪" : "未追踪")
+        LabeledContent("注视屏幕", value: scene.isLookingAtScreen ? "是" : "否")
+        LabeledContent(
+            "语义信号 (笑/皱/惊)",
+            value: String(
+                format: "%.2f / %.2f / %.2f",
+                scene.latestFaceSignals.smile,
+                scene.latestFaceSignals.frown,
+                scene.latestFaceSignals.surprise
+            )
+        )
+        LabeledContent(
+            "激活表情",
+            value: scene.latestFaceSignals.activeExpression?.rawValue ?? "none"
+        )
+        LabeledContent("人脸位置 (m)", value: formatPosition(scene.latestFacePosition))
+        LabeledContent("头部欧拉角 (°)", value: formatHeadDegrees(scene.latestHeadRotation))
+        LabeledContent("视线目标", value: String(format: "(%.2f, %.2f)", scene.latestEyeTarget.x, scene.latestEyeTarget.y))
+        if let error = scene.perceptionErrorMessage {
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+    }
+
+    @ViewBuilder
+    private var conversationStatusRows: some View {
+        LabeledContent("连接状态", value: conversationConnectionLabel)
+        LabeledContent("闸门状态", value: conversationGateLabel)
+        LabeledContent(
+            "已上传音频",
+            value: ByteCountFormatter.string(fromByteCount: scene.conversationDiagnostics.uploadedAudioBytes, countStyle: .binary)
+        )
+        if let status = scene.conversationStatusMessage, !status.isEmpty {
+            Text(status)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        Toggle(
+            "主界面语音状态胶囊",
+            isOn: Binding(
+                get: { scene.showConversationStatusCapsule },
+                set: { scene.showConversationStatusCapsule = $0 }
+            )
+        )
+    }
+
+    @ViewBuilder
+    private var conversationInjectionRows: some View {
+        Toggle(
+            "主界面悬浮对话调试条",
+            isOn: Binding(
+                get: { scene.showConversationOverlay },
+                set: { scene.showConversationOverlay = $0 }
+            )
+        )
+
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 8) {
+            Button("用户开始说话") {
+                scene.injectConversationEvent(.userSpeechStarted)
+            }
+            Button("用户结束说话（记 M_feedback）") {
+                scene.injectConversationEvent(.userSpeechEnded)
+            }
+            Button("助手开始说话") {
+                scene.injectConversationEvent(.assistantSpeechStarted)
+            }
+            Button("助手结束说话") {
+                scene.injectConversationEvent(.assistantSpeechEnded)
+            }
+            Button("重置回 Idle", role: .destructive) {
+                scene.resetConversationState()
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .padding(.vertical, 2)
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text("用户语气 <user:…>（Thinking 态生效）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 6) {
+                ForEach(UserEmotion.allCases, id: \.self) { userEmotion in
+                    Button(userEmotionLabel(userEmotion)) {
+                        scene.injectConversationEvent(.userEmotion(userEmotion))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("助手情绪 <emo:…>", selection: $selectedAssistantEmotion) {
+                ForEach(EmotionTag.allCases, id: \.self) { emotion in
+                    Text("\(emotionLabel(emotion)) (\(emotion.rawValue))").tag(emotion)
+                }
+            }
+            HStack(spacing: 8) {
+                Button("注入 <emo>") {
+                    scene.injectConversationEvent(.assistantEmotion(selectedAssistantEmotion))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("开始说话 + 该情绪") {
+                    scene.injectSpeakingStart(emotion: selectedAssistantEmotion)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text("助手动作 <act:…>（高优先级，不改状态）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 6) {
+                ForEach(ActionTag.allCases, id: \.self) { action in
+                    Button(actionLabel(action)) {
+                        scene.injectConversationEvent(.assistantAction(action))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("口型电平 (assistantAudioLevel)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.debugAudioLevel))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.debugAudioLevel) },
+                    set: { scene.setDebugAudioLevel(Float($0)) }
+                ),
+                in: 0...1
+            )
+            Toggle(
+                "模拟说话口型（30 Hz）",
+                isOn: Binding(
+                    get: { scene.isSimulatingSpeechMouth },
+                    set: { scene.setSimulatingSpeechMouth($0) }
+                )
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+            Text("形象提示（assistantCue / 005 EM-1–EM-5）")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Picker("提示表情", selection: $selectedCueEmotion) {
+                ForEach(EmotionTag.allCases, id: \.self) { emotion in
+                    Text("\(emotionLabel(emotion)) (\(emotion.rawValue))").tag(emotion)
+                }
+            }
+            Picker("提示动作", selection: $selectedCueAction) {
+                Text("无动作").tag(Optional<ActionTag>.none)
+                ForEach(ActionTag.allCases, id: \.self) { action in
+                    Text("\(actionLabel(action)) (\(action.rawValue))").tag(Optional(action))
+                }
+            }
+            Toggle("持续保持（hold）", isOn: $cueHold)
+
+            HStack(spacing: 8) {
+                Button("发送 assistantCue") {
+                    scene.injectConversationEvent(.assistantCue(
+                        AvatarCue(
+                            emotion: selectedCueEmotion,
+                            action: selectedCueAction,
+                            hold: cueHold
+                        )
+                    ))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button("发送 assistantCueEnded") {
+                    scene.injectConversationEvent(.assistantCueEnded)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Text("005 预设快捷触发")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 6) {
+                Button("问好 playful/lookAround/hold") {
+                    scene.injectConversationEvent(.assistantCue(
+                        AvatarCue(emotion: .playful, action: .lookAround, hold: true)
+                    ))
+                }
+                Button("茄子 happy/heart/hold") {
+                    scene.injectConversationEvent(.assistantCue(
+                        AvatarCue(emotion: .happy, action: .heart, hold: true)
+                    ))
+                }
+                Button("庆祝 happy/spin/单次") {
+                    scene.injectConversationEvent(.assistantCue(
+                        AvatarCue(emotion: .happy, action: .spin, hold: false)
+                    ))
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+
+        Button("指令忽略验证（发送 .assistantCommand(.photo)）") {
+            scene.injectConversationEvent(.assistantCommand(.photo))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var gestureThermalRows: some View {
+        LabeledContent("检测到手数", value: "\(scene.detectedHandCount)")
+        LabeledContent("最近手势", value: formatGestureEvent(scene.lastGestureEvent))
+        LabeledContent(
+            "累计触发 (挥手/比心/点赞/嘘)",
+            value: "\(scene.gestureEventCounts[.wave, default: 0]) / \(scene.gestureEventCounts[.heart, default: 0]) / \(scene.gestureEventCounts[.thumbsUp, default: 0]) / \(scene.gestureEventCounts[.shush, default: 0])"
+        )
+        LabeledContent("热状态 / 采样率", value: formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz))
+        LabeledContent("最近手部诊断", value: formatGestureDiagnostics(scene.lastGestureDiagnostics))
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("反应冷却时间")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.1f s", scene.reactionCooldownSeconds))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { scene.reactionCooldownSeconds },
+                    set: { scene.setReactionCooldown($0) }
+                ),
+                in: 3.0...8.0,
+                step: 0.5
+            )
+        }
+        Button("清零手势计数", role: .destructive) {
+            scene.resetGestureCounters()
+        }
+        .disabled(scene.lastGestureEvent == nil && scene.gestureEventCounts.isEmpty)
+    }
+
+    @ViewBuilder
+    private var powerPresenceRows: some View {
+        if let d = scene.powerDiagnostics {
+            LabeledContent("档位", value: d.presenceTier == .present ? "present（在场）" : "away（无人）")
+            LabeledContent("距进入无人档", value: formatRemainingUntilAway(d))
+            LabeledContent("亮度（原值 / 当前值）", value: formatBrightnessPair(d))
+            LabeledContent("手势采样率", value: formatPowerGestureRates(d))
+            LabeledContent("人脸追踪帧率", value: d.faceTrackingFPS.map { "\($0) fps（默认 60）" } ?? "—")
+            LabeledContent("低电量模式", value: d.isLowPowerModeEnabled ? "开" : "关")
+            LabeledContent("热状态", value: formatThermalState(d.thermalState))
+        } else {
+            Text("采集中…").font(.caption).foregroundStyle(.secondary)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("无人判定时长")
+                Spacer()
+                Text(formatClockDuration(scene.awayTimeoutSeconds))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { scene.awayTimeoutSeconds },
+                    set: { scene.setAwayTimeoutSeconds($0) }
+                ),
+                in: 10.0...600.0,
+                step: 10.0
+            )
+        }
+        Picker("背景预览（R6 测量用）", selection: Binding(
+            get: { scene.debugBackgroundPreview },
+            set: { scene.debugBackgroundPreview = $0 }
+        )) {
+            Text("正常").tag(DebugBackgroundPreview.normal)
+            Text("深色").tag(DebugBackgroundPreview.dark)
+            Text("近黑").tag(DebugBackgroundPreview.nearBlack)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder
+    private var mirrorCheckRows: some View {
+        HStack {
+            Button(scene.isRunningMirrorCheck ? "停止检测" : "开始 30 s 检测") {
+                if scene.isRunningMirrorCheck {
+                    scene.stopMirrorCheck()
+                } else {
+                    scene.startMirrorCheck()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(scene.isRunningMirrorCheck ? .red : .accentColor)
+
+            Spacer()
+
+            Text(String(
+                format: "%.1fs / %.0fs · %d 帧",
+                scene.mirrorCheckElapsed,
+                scene.mirrorCheckTargetDuration,
+                scene.mirrorCheckSampleCount
+            ))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        }
+
+        if scene.isRunningMirrorCheck {
+            Text("返回主界面，对着小瓜做 30 秒自由表情，完成后自动生成报告。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        if let report = scene.lastMirrorReport {
+            HStack {
+                Text("判定")
+                Spacer()
+                Text(report.passed ? "通过 (|r| < 0.3)" : "未通过")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (report.passed ? Color.green : Color.red).opacity(0.18),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(report.passed ? .green : .red)
+            }
+            LabeledContent(
+                "最大 |r|",
+                value: String(
+                    format: "%.4f (%@)",
+                    report.maxAbsCorrelation,
+                    report.maxChannelName ?? "—"
+                )
+            )
+            LabeledContent("平均 |r|", value: String(format: "%.4f", report.meanAbsCorrelation))
+            ForEach(Array(report.topChannels.prefix(3)), id: \.name) { item in
+                LabeledContent(
+                    "Top · \(item.name)",
+                    value: String(format: "r=%.3f (|r|=%.3f)", item.correlation, item.absCorrelation)
+                )
+            }
+            ShareLink(item: report.summaryText()) {
+                Label("导出镜像检测报告", systemImage: "square.and.arrow.up")
+            }
+            Button("清空检测结果", role: .destructive) {
+                scene.clearMirrorCheck()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var stabilityTestRows: some View {
+        Picker("压测时长", selection: Binding(
+            get: { scene.stabilityTargetDuration },
+            set: { scene.setStabilityTargetDuration($0) }
+        )) {
+            Text("10 分钟").tag(600.0)
+            Text("60 分钟").tag(3600.0)
+        }
+        .pickerStyle(.segmented)
+        .disabled(scene.isRunningStabilityTest)
+
+        HStack {
+            Button(scene.isRunningStabilityTest ? "停止压测" : "开始 \(Int(scene.stabilityTargetDuration / 60)) 分钟压测") {
+                if scene.isRunningStabilityTest {
+                    scene.stopStabilityTest()
+                } else {
+                    scene.startStabilityTest()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(scene.isRunningStabilityTest ? .red : .accentColor)
+
+            Spacer()
+
+            Text("\(formatClockDuration(scene.stabilityElapsed)) / \(formatClockDuration(scene.stabilityTargetDuration)) · \(scene.stabilitySampleCount) 采样")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+        }
+
+        if scene.isRunningStabilityTest {
+            Text("返回主界面正常交互 \(Int(scene.stabilityTargetDuration / 60)) 分钟（屏幕自动保持常亮），满时长后自动停止并生成报告。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        if scene.isRunningStabilityTest || scene.stabilitySampleCount > 0 {
+            LabeledContent("当前 FPS", value: String(format: "%.1f fps", scene.currentFps))
+            LabeledContent("当前物理内存", value: String(format: "%.1f MiB", scene.currentMemoryMB))
+            LabeledContent(
+                "热状态 / 手势率",
+                value: formatThermalRate(state: scene.thermalState, rateHz: scene.effectiveGestureRateHz)
+            )
+        }
+
+        if let report = scene.lastStabilityReport {
+            HStack {
+                Text("SC-006 判定")
+                Spacer()
+                Text(report.passed ? "通过" : "未通过")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (report.passed ? Color.green : Color.red).opacity(0.18),
+                        in: Capsule()
+                    )
+                    .foregroundStyle(report.passed ? .green : .red)
+            }
+            LabeledContent(
+                "时长 / 样本数",
+                value: String(format: "%.1f / %.0f s（%d）", report.duration, report.targetDuration, report.sampleCount)
+            )
+            LabeledContent(
+                "FPS (avg/p50/p10/min)",
+                value: String(format: "%.1f / %.1f / %.1f / %.1f", report.avgFps, report.p50Fps, report.p10Fps, report.minFps)
+            )
+            LabeledContent(
+                "内存 (avg / max)",
+                value: String(format: "%.1f / %.1f MiB", report.avgMemoryMB, report.maxMemoryMB)
+            )
+            LabeledContent(
+                "热状态峰值 / 变迁",
+                value: "\(report.peakThermalLevel.rawValue)（\(report.thermalTransitions.count) 节点）"
+            )
+            LabeledContent(
+                "ARSession 中断（总/热态）",
+                value: "\(report.sessionInterruptionCount) / \(report.thermalSessionInterruptionCount)"
+            )
+            LabeledContent(
+                "人脸追踪占比",
+                value: String(format: "%.1f%%", report.faceTrackedRatio * 100.0)
+            )
+            ShareLink(item: report.summaryMarkdown()) {
+                Label("导出稳定性报告 (Markdown)", systemImage: "square.and.arrow.up")
+            }
+            ShareLink(item: report.csv()) {
+                Label("导出逐秒明细 (CSV)", systemImage: "tablecells")
+            }
+            Button("清空压测结果", role: .destructive) {
+                scene.clearStabilityTest()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var perceptionRecordingRows: some View {
+        HStack {
+            Button(scene.isRecordingPerception ? "停止录制" : "开始录制") {
+                if scene.isRecordingPerception {
+                    scene.stopPerceptionRecording()
+                } else {
+                    scene.startPerceptionRecording()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(scene.isRecordingPerception ? .red : .accentColor)
+
+            Spacer()
+
+            Text("已录 \(scene.recordedFrameCount) 帧")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+        }
+
+        if !scene.isRecordingPerception, let jsonLines = scene.lastRecordedJSONLines {
+            ShareLink(item: jsonLines) {
+                Label("导出 JSON Lines", systemImage: "square.and.arrow.up")
+            }
+        }
+
+        if scene.recordedFrameCount > 0 || scene.lastRecordedJSONLines != nil {
+            Button("清空录制", role: .destructive) {
+                scene.clearPerceptionRecording()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var metricsRows: some View {
+        let trackCount = scene.latencyRecorder.count(for: "M_track")
+        let reflexCount = scene.latencyRecorder.count(for: "M_reflex")
+        let feedbackCount = scene.latencyRecorder.count(for: "M_feedback")
+        let wakeCount = scene.latencyRecorder.count(for: "M_wake")
+
+        LabeledContent("M_track 样本数", value: "\(trackCount)")
+        LabeledContent("M_track p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_track")))
+        LabeledContent("M_track p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_track")))
+
+        LabeledContent("M_reflex 样本数", value: "\(reflexCount)")
+        LabeledContent("M_reflex p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_reflex")))
+        LabeledContent("M_reflex p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_reflex")))
+        LabeledContent("M_reflex 300–800 ms 命中率", value: formatReflexHitRate())
+
+        LabeledContent("M_feedback 样本数", value: "\(feedbackCount)")
+        LabeledContent("M_feedback p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_feedback")))
+        LabeledContent("M_feedback p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_feedback")))
+
+        LabeledContent("M_wake 样本数", value: "\(wakeCount)")
+        LabeledContent("M_wake p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_wake")))
+        LabeledContent("M_wake p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_wake")))
+
+        if trackCount > 0 || reflexCount > 0 || feedbackCount > 0 || wakeCount > 0 {
+            ShareLink(item: scene.metricsCSV()) {
+                Label("导出指标 CSV", systemImage: "square.and.arrow.up")
+            }
+            Button("清空指标", role: .destructive) {
+                scene.clearMetrics()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var expressionPresetRows: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 8) {
+            ForEach(EmotionTag.allCases, id: \.self) { emotion in
+                Button(emotionLabel(emotion)) {
+                    scene.applyPresetToDebugWeights(emotion)
+                }
+                .buttonStyle(.bordered)
+                .tint(scene.selectedPresetEmotion == emotion ? .accentColor : .secondary)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 4)
+
+        Button("还原（回到不做表情状态）") {
+            scene.resetWeights()
+        }
+        .disabled(scene.selectedPresetEmotion == nil && scene.debugWeights.values.allSatisfy { $0 <= 0.001 })
+
+        if let selected = scene.selectedPresetEmotion,
+           let presetJSON = scene.exportDebugWeightsAsPresetJSON(emotion: selected) {
+            ShareLink(item: presetJSON) {
+                Label("导出「\(emotionLabel(selected))」预设 JSON", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var expressionTuningRows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("皱眉 · 眯眼 (eyeSquint)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.concernedEyeSquint))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.concernedEyeSquint) },
+                    set: { scene.setConcernedEyeTuning(squint: Float($0), blink: scene.concernedEyeBlink) }
+                ),
+                in: 0...1
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("皱眉 · 轻闭眼 (eyeBlink)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.concernedEyeBlink))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.concernedEyeBlink) },
+                    set: { scene.setConcernedEyeTuning(squint: scene.concernedEyeSquint, blink: Float($0)) }
+                ),
+                in: 0...0.6
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("惊讶 · 睁大眼 (eyeWide)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.surprisedEyeWide))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.surprisedEyeWide) },
+                    set: { scene.setSurprisedEyeTuning(eyeWide: Float($0), browOuterUp: scene.surprisedBrowOuterUp) }
+                ),
+                in: 0...1
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("惊讶 · 挑眉 (browOuterUp)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.surprisedBrowOuterUp))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.surprisedBrowOuterUp) },
+                    set: { scene.setSurprisedEyeTuning(eyeWide: scene.surprisedEyeWide, browOuterUp: Float($0)) }
+                ),
+                in: 0...1
+            )
+        }
+
+        Divider()
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("嘟嘴 · 撅嘴 (mouthPucker)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.poutMouthPucker))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.poutMouthPucker) },
+                    set: {
+                        scene.setPoutPresetTuning(
+                            mouthPucker: Float($0),
+                            cheekPuff: scene.poutCheekPuff,
+                            browDown: scene.poutBrowDown,
+                            browInnerUp: scene.poutBrowInnerUp
+                        )
+                    }
+                ),
+                in: 0...1
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("嘟嘴 · 鼓腮 (cheekPuff)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.poutCheekPuff))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.poutCheekPuff) },
+                    set: {
+                        scene.setPoutPresetTuning(
+                            mouthPucker: scene.poutMouthPucker,
+                            cheekPuff: Float($0),
+                            browDown: scene.poutBrowDown,
+                            browInnerUp: scene.poutBrowInnerUp
+                        )
+                    }
+                ),
+                in: 0...1
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("嘟嘴 · 轻皱眉 (browDown)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.poutBrowDown))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.poutBrowDown) },
+                    set: {
+                        scene.setPoutPresetTuning(
+                            mouthPucker: scene.poutMouthPucker,
+                            cheekPuff: scene.poutCheekPuff,
+                            browDown: Float($0),
+                            browInnerUp: scene.poutBrowInnerUp
+                        )
+                    }
+                ),
+                in: 0...1
+            )
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("嘟嘴 · 委屈抬眉 (browInnerUp)")
+                    .font(.caption)
+                Spacer()
+                Text(String(format: "%.2f", scene.poutBrowInnerUp))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.poutBrowInnerUp) },
+                    set: {
+                        scene.setPoutPresetTuning(
+                            mouthPucker: scene.poutMouthPucker,
+                            cheekPuff: scene.poutCheekPuff,
+                            browDown: scene.poutBrowDown,
+                            browInnerUp: Float($0)
+                        )
+                    }
+                ),
+                in: 0...1
+            )
+        }
+
+        HStack(spacing: 10) {
+            Button("预览嘟嘴") {
+                scene.applyPoutPresetToDebugWeights()
+            }
+            .buttonStyle(.bordered)
+            .tint(scene.isPreviewingPout ? .accentColor : .secondary)
+
+            Button(scene.isPreviewingMutePosture ? "退出静音预览" : "预览静音姿态") {
+                scene.setPreviewingMutePosture(!scene.isPreviewingMutePosture)
+            }
+            .buttonStyle(.bordered)
+            .tint(scene.isPreviewingMutePosture ? .purple : .secondary)
+
+            Button("模拟打断嘟嘴") {
+                scene.triggerDebugPout()
+            }
+            .buttonStyle(.bordered)
+        }
+        .controlSize(.small)
+
+        Button("重置微调为当前默认值", role: .destructive) {
+            scene.resetEyeTuning()
+        }
+    }
+
+    @ViewBuilder
+    private var actionRows: some View {
+        Toggle(
+            "循环播放（回形象页持续观察）",
+            isOn: Binding(
+                get: { scene.loopsPreviewAction },
+                set: { value in
+                    scene.loopsPreviewAction = value
+                    if !value {
+                        scene.stopPreview()
+                    }
+                }
+            )
+        )
+
+        Picker(
+            "播放速度",
+            selection: Binding(
+                get: { Double(scene.previewSpeed) },
+                set: { scene.setPreviewSpeed(Float($0)) }
+            )
+        ) {
+            Text("1×").tag(1.0)
+            Text("0.5×").tag(0.5)
+            Text("0.25×").tag(0.25)
+        }
+        .pickerStyle(.segmented)
+
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96))], spacing: 8) {
+            ForEach(ActionTag.allCases, id: \.self) { tag in
+                Button(actionLabel(tag)) {
+                    scene.preview(tag, loop: scene.loopsPreviewAction)
+                }
+                .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 4)
+
+        if let playing = scene.playingAction {
+            Text("播放中：\(actionLabel(playing))")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+
+        Button("停止动作", role: .destructive) {
+            scene.stopPreview()
+        }
+    }
+
+    @ViewBuilder
+    private var blendShapeRows: some View {
+        ForEach(BlendShapeIndex.arkitNames, id: \.self) { name in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(name)
+                        .font(.caption.monospaced())
+                    Spacer()
+                    Text(String(format: "%.2f", scene.debugWeights[name] ?? 0))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: binding(for: name), in: 0...1)
+            }
+        }
     }
 
     private var conversationConnectionLabel: String {

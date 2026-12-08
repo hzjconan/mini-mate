@@ -14,6 +14,7 @@ struct ConversationDebugPanel: View {
     @State private var memoryReadFailed = false
     @State private var memoryFacts: [MemoryFactSnapshot] = []
     @State private var memorySummaries: [SummarySnapshot] = []
+    @AppStorage("debugPanel.conversation.memoryDetails") private var isMemoryDetailListExpanded = false
     #endif
 
     private static let metricKeys: [String] = [
@@ -31,449 +32,74 @@ struct ConversationDebugPanel: View {
 
     var body: some View {
         List {
-            #if DEBUG
-            savedTurnsSection
-            #endif
-            Section("状态与隐私（SC-008）") {
-                LabeledContent("连接状态", value: connectionLabel(scene.conversationDiagnostics.connectionState))
-                LabeledContent("闸门状态", value: gateLabel(scene.conversationDiagnostics.gateState))
-                if scene.conversationDiagnostics.offlineStatus != .inactive {
-                    let voiceAvailable = scene.conversationDiagnostics.offlineStatus == .voice
-                    LabeledContent("离线能力", value: voiceAvailable ? "端侧语音" : "仅感知")
-                }
-                if let recovery = scene.conversationDiagnostics.offlineRecoveryMilliseconds {
-                    LabeledContent("最近回网耗时", value: String(format: "%.0f ms", recovery))
-                }
-                LabeledContent("闸门模式", value: gateKindLabel(scene.conversationDiagnostics.gateKind))
-                LabeledContent(
-                    "实时输入电平",
-                    value: String(format: "%.1f dBFS", scene.conversationDiagnostics.latestInputLevelDB)
-                )
-                LabeledContent(
-                    "实时输出电平",
-                    value: String(format: "%.2f", scene.conversationDiagnostics.latestOutputLevel)
-                )
-                LabeledContent("已上传音频", value: uploadedBytesLabel(scene.conversationDiagnostics.uploadedAudioBytes))
-                if let error = scene.conversationDiagnostics.lastErrorMessage, !error.isEmpty {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-                if let status = scene.conversationStatusMessage, !status.isEmpty {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 10) {
-                    Button(scene.isConversationRunning ? "停止" : "启动") {
-                        Task {
-                            if scene.isConversationRunning {
-                                await scene.stopConversation()
-                            } else {
-                                await scene.startConversation()
-                            }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("立即重连") {
-                        scene.reconnectConversation()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!scene.isConversationRunning)
-
-                    Button("重启对话") {
-                        Task { await scene.restartConversation() }
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.small)
-            }
-
-            #if DEBUG
-            Section("自我介绍问候（009）") {
-                LabeledContent("轮次阶段", value: turnPhaseLabel(scene.conversationDiagnostics.turnPhase))
-                LabeledContent("最近触发", value: scene.conversationDiagnostics.lastGreetingTrigger?.rawValue ?? "—")
-                LabeledContent("最近问题 ID", value: scene.conversationDiagnostics.lastGreetingQuestionID ?? "—")
-                LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.greetingContextSyncStatus))
-                LabeledContent(
-                    "问候上下文 note",
-                    value: scene.conversationDiagnostics.isGreetingContextNoteActive ? "活跃（重连会携带）" : "不携带"
-                )
-                LabeledContent("主动拦截", value: scene.conversationDiagnostics.greetingInterceptionStatus.rawValue)
-                LabeledContent("点播结果", value: scene.greetingDebugPreviewStatusMessage ?? "—")
-                LabeledContent(
-                    "首块延迟",
-                    value: scene.conversationDiagnostics.lastGreetingFirstAudioLatencyMs.map { String(format: "%.0f ms", $0) } ?? "—"
-                )
-                HStack(spacing: 10) {
-                    Button("播放自我介绍") {
-                        scene.playGreetingDebugPreview()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!scene.isConversationRunning)
-
-                    Button("重置首次问候", role: .destructive) {
-                        scene.resetFirstGreetingForDebug()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.small)
-
-                HStack(spacing: 10) {
-                    Button("定向：笑话题") {
-                        scene.playGreetingDebugPreview(questionID: "question.joke")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!scene.isConversationRunning)
-
-                    Button("定向：今天题") {
-                        scene.playGreetingDebugPreview(questionID: "question.today")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!scene.isConversationRunning)
-                }
-                .controlSize(.small)
-                Text("预览不消费首次机会，但会记录本次预览问题 ID；定向题仅用于 SC-006 诊断验收；重置用于真机重新验收 AT-1…AT-7。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            // DEBUG 临时诊断：TTS 网络探针；根因确认并修复后应移除。
-            Section("TTS 网络探针（临时诊断）") {
-                Button {
-                    scene.runTTSNetworkProbe()
-                } label: {
-                    HStack(spacing: 8) {
-                        if scene.isRunningTTSNetworkProbe {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                        Text(scene.isRunningTTSNetworkProbe ? "正在运行 TTS 网络探针…" : "运行 TTS 网络探针")
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(scene.isRunningTTSNetworkProbe)
-
-                Text("发送固定测试文本到当前 TTS 服务，用于诊断网络与首包耗时；日志不包含密钥。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                if let status = scene.ttsNetworkProbeStatusMessage, !status.isEmpty {
-                    if status.contains("失败") {
-                        Text(status)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text(status)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if let summary = scene.ttsNetworkProbeSummaryText, !summary.isEmpty {
-                    Text(summary)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                }
-
-                HStack(spacing: 10) {
-                    if let fileURL = scene.ttsNetworkProbeExportFileURL {
-                        ShareLink(item: fileURL) {
-                            Label("导出 JSONL", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    } else if let jsonl = scene.ttsNetworkProbeJSONL, !jsonl.isEmpty {
-                        ShareLink(item: jsonl) {
-                            Label("导出 JSONL 文本", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.bordered)
-                    }
-
-                    Button("清空日志", role: .destructive) {
-                        scene.clearTTSNetworkProbeLogs()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(scene.isRunningTTSNetworkProbe || scene.ttsNetworkProbeJSONL == nil)
-                }
-                .controlSize(.small)
-            }
-            #endif
-
-            Section("闸门与回声调参（V3 / V8）") {
-                Picker(
-                    "人声闸门",
-                    selection: Binding(
-                        get: { scene.conversationDiagnostics.gateKind },
-                        set: { scene.setVoiceGateKind($0) }
-                    )
-                ) {
-                    Text("Energy（本地能量+ZCR）").tag(VoiceGateKind.energy)
-                    Text("SpeechDetector（系统）").tag(VoiceGateKind.speechDetector)
-                }
-
-                if scene.conversationDiagnostics.gateKind == .speechDetector {
-                    LabeledContent(
-                        "系统检测器",
-                        value: scene.conversationDiagnostics.isSpeechDetectorActive ? "已激活" : "不可用（已回退 Energy）"
-                    )
-                    if !scene.conversationDiagnostics.isSpeechDetectorActive {
-                        Text(
-                            scene.conversationDiagnostics.speechDetectorUnavailableReason
-                                ?? SpeechDetectorGate.standaloneUnavailableReason
-                        )
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                    }
-                }
-
-                tuningSlider(
-                    title: "播放增益 playbackGain",
-                    value: Binding(
-                        get: { Double(scene.conversationDiagnostics.playbackGain) },
-                        set: { scene.setPlaybackGain(Float($0)) }
-                    ),
-                    range: 0.2...1.0,
-                    format: "%.2f"
-                )
-
-                tuningSlider(
-                    title: "口型短停顿保持",
-                    value: Binding(
-                        get: { min(800.0, max(0.0, scene.conversationDiagnostics.outputLevelHoldDuration * 1000.0)) },
-                        set: { scene.setOutputLevelHoldDuration($0 / 1000.0) }
-                    ),
-                    range: 0.0...800.0,
-                    step: 25.0,
-                    format: "%.0f ms"
-                )
-
-                tuningSlider(
-                    title: "基础门槛 baseThresholdDB",
-                    value: gateParamBinding(\.baseThresholdDB),
-                    range: -55.0 ... -20.0,
-                    format: "%.1f dBFS"
-                )
-
-                tuningSlider(
-                    title: "不看屏幕提升 raisedBoostDB",
-                    value: gateParamBinding(\.raisedBoostDB),
-                    range: 3.0...18.0,
-                    format: "+%.1f dB"
-                )
-
-                tuningSlider(
-                    title: "播放提升 playbackBoostDB",
-                    value: gateParamBinding(\.playbackBoostDB),
-                    range: 3.0...18.0,
-                    format: "+%.1f dB"
-                )
-
-                tuningSlider(
-                    title: "静音收尾 closeSilenceDuration",
-                    value: gateParamBinding(\.closeSilenceDuration),
-                    range: 0.5...1.5,
-                    format: "%.2f s"
-                )
-            }
-
-            Section("打断与停口令（US4 / SC-006）") {
-                LabeledContent("注视状态（含 1 s 宽限）", value: lookingStatusLabel(scene.conversationDiagnostics.isUserEffectivelyLooking))
-                LabeledContent(
-                    "剩余待播估算",
-                    value: remainingPlaybackLabel(
-                        remaining: scene.conversationDiagnostics.estimatedRemainingPlaybackDuration,
-                        isStreaming: scene.conversationDiagnostics.isResponseTextStreaming
-                    )
-                )
-                LabeledContent("端侧停口令状态", value: stopPhraseStatusLabel(scene.conversationDiagnostics.stopPhraseStatus))
-                if let transcript = scene.conversationDiagnostics.lastStopPhraseTranscript, !transcript.isEmpty {
-                    LabeledContent("最近识别文本", value: transcript)
-                }
-                if let matched = scene.conversationDiagnostics.lastMatchedStopPhrase, !matched.isEmpty {
-                    LabeledContent("最近命中停口令", value: matched)
-                }
-
-                tuningSlider(
-                    title: "最小剩余播放时长",
-                    value: bargeInParamBinding(\.minRemainingPlaybackDuration),
-                    range: 0.0...5.0,
-                    format: "%.2f s"
-                )
-
-                tuningSlider(
-                    title: "被打断嘟嘴时长",
-                    value: Binding(
-                        get: { scene.poutDurationSeconds },
-                        set: { scene.setPoutDuration($0) }
-                    ),
-                    range: 0.0...5.0,
-                    format: "%.2f s"
-                )
-
-                Button("模拟被打断嘟嘴") {
-                    scene.triggerDebugPout()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
-            Section("视线软闸门与静音（US5 / SC-007）") {
-                LabeledContent("视线软闸门决策", value: gazeDecisionLabel(scene.currentGazeDecision))
-                LabeledContent("端侧监听模式", value: listeningModeLabel(scene.conversationDiagnostics.onDeviceListeningMode))
-                LabeledContent("最近命中静音词", value: scene.conversationDiagnostics.lastMatchedMutePhrase ?? "—")
-                LabeledContent("最近命中唤醒词", value: scene.conversationDiagnostics.lastMatchedWakeWord ?? "—")
-                LabeledContent("唤醒连说补发", value: scene.conversationDiagnostics.isWakeTurnReplaying ? "补发中" : "空闲")
-                Toggle(
-                    "静音（调试开关）",
-                    isOn: Binding(
-                        get: { scene.conversationDiagnostics.gateState == .muted },
-                        set: { scene.setConversationMuted($0) }
-                    )
-                )
-                .disabled(!scene.isConversationRunning)
-            }
-
-            Section("预置短句与垫场（US3）") {
-                LabeledContent("缓存状态", value: presetCacheStatusLabel(scene.presetCacheStatus))
-                LabeledContent("已预加载内存", value: "\(scene.preloadedPresetCount) / \(scene.totalPresetPhraseCount)")
-                let policy = scene.conversationDiagnostics.fillerPolicy
-                let policyMs = Int((Double(policy.threshold.components.seconds) * 1000
-                    + Double(policy.threshold.components.attoseconds) / 1e15).rounded())
-                LabeledContent("垫场策略", value: "\(policyMs) ms · 间隔 \(policy.minTurnsBetween) 轮")
-
-                Button {
-                    scene.playDebugPreset(category: "filler")
-                } label: {
-                    Label("试播预置短句（测 < 50 ms）", systemImage: "play.circle")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(!scene.isConversationRunning)
-
-                if let resultMessage = scene.lastDebugPresetResultMessage, !resultMessage.isEmpty {
-                    Text(resultMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+            DebugCollapsibleSection(
+                "运行状态",
+                summary: runningStatusSummary,
+                systemImage: "antenna.radiowaves.left.and.right",
+                storageKey: "debugPanel.conversation.status",
+                defaultExpanded: true
+            ) {
+                DebugSubsectionHeader("状态与隐私（SC-008）")
+                statusPrivacyRows
 
                 #if DEBUG
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("DEBUG 垫场阈值（仅内存态）")
-                        Spacer()
-                        Text("\(scene.fillerThresholdMs) ms")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(scene.fillerThresholdMs) },
-                            set: { scene.updateFillerThresholdMs(Int($0.rounded())) }
-                        ),
-                        in: 200...2000,
-                        step: 100
-                    )
-                }
+                Divider()
+                DebugSubsectionHeader("自我介绍问候（009）")
+                greetingRows
+
+                Divider()
+                DebugSubsectionHeader("对话保存")
+                savedTurnsRows
                 #endif
             }
 
-            Section("延迟指标（p50 / p90）") {
-                ForEach(Self.metricKeys, id: \.self) { metric in
-                    let recorder = scene.conversationDiagnostics.latencyRecorder
-                    LabeledContent(metric) {
-                        Text(metricSummary(recorder: recorder, metric: metric))
-                            .font(.caption.monospaced())
-                    }
-                }
+            DebugCollapsibleSection(
+                "调参与闸门",
+                summary: tuningSummary,
+                systemImage: "slider.horizontal.3",
+                storageKey: "debugPanel.conversation.tuning"
+            ) {
+                DebugSubsectionHeader("闸门与回声调参（V3 / V8）")
+                gateEchoRows
 
-                HStack(spacing: 10) {
-                    ShareLink(item: scene.conversationDiagnostics.latencyRecorder.csv()) {
-                        Label("导出 CSV", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.bordered)
+                Divider()
+                DebugSubsectionHeader("打断与停口令（US4 / SC-006）")
+                bargeInRows
 
-                    Button("清空指标与字节计数", role: .destructive) {
-                        scene.resetConversationDiagnostics()
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .controlSize(.small)
+                Divider()
+                DebugSubsectionHeader("视线软闸门与静音（US5 / SC-007）")
+                gazeMuteRows
+
+                Divider()
+                DebugSubsectionHeader("预置短句与垫场（US3）")
+                presetFillerRows
             }
 
-            Section("最近对话轮次（最新在前）") {
-                if scene.conversationDiagnostics.recentTurns.isEmpty {
-                    Text("暂无对话轮次")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(scene.conversationDiagnostics.recentTurns) { turn in
-                        DisclosureGroup {
-                            VStack(alignment: .leading, spacing: 7) {
-                                detailRow("用户转写", turn.userTranscript.isEmpty ? "—" : turn.userTranscript)
-                                detailRow("用户情绪", turn.userEmotion?.rawValue ?? "—")
-                                detailRow("助手文字", turn.assistantText.isEmpty ? "—" : turn.assistantText)
-                                if !turn.rawAssistantText.isEmpty, turn.rawAssistantText != turn.assistantText {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("模型原文")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                        Text(turn.rawAssistantText)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                }
-                                if !turn.tagWarnings.isEmpty {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("标签警告")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
-                                        Text(turn.tagWarnings.joined(separator: ", "))
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.orange)
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                }
-                                detailRow("emo 标签", turn.emotionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
-                                detailRow("act 标签", turn.actionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
-                                detailRow("cmd 标签", turn.commandTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
-                                detailRow("跳过句数", "\(turn.skippedSentenceCount)")
-                                if let fillerID = turn.fillerPhraseID {
-                                    detailRow("垫场短句", fillerID)
-                                }
-                                if turn.fillerPhraseID != nil || turn.metrics.fillerHandoffLatency != nil {
-                                    detailRow("垫场衔接", milliseconds(turn.metrics.fillerHandoffLatency))
-                                }
+            DebugCollapsibleSection(
+                "指标与轮次",
+                summary: metricsSummary,
+                systemImage: "chart.xyaxis.line",
+                storageKey: "debugPanel.conversation.metrics",
+                defaultExpanded: true
+            ) {
+                DebugSubsectionHeader("延迟指标（p50 / p90）")
+                latencyMetricsRows
 
-                                Divider()
-                                detailRow("端点拖尾/提交前", milliseconds(turn.metrics.endpointLatency))
-                                detailRow("Manual commit", milliseconds(turn.metrics.manualCommitLatency))
-                                detailRow("首字耗时", milliseconds(turn.metrics.firstTextLatency))
-                                detailRow("首句耗时", milliseconds(turn.metrics.firstSentenceLatency))
-                                detailRow("TTS 首包", milliseconds(turn.metrics.ttsFirstChunkLatency))
-                                detailRow("M_feedback", milliseconds(turn.metrics.mFeedback))
-                                detailRow("M_answer", milliseconds(turn.metrics.mAnswer))
-                                if turn.metrics.mBargeIn != nil || turn.bargeInTrigger != nil {
-                                    detailRow("M_bargein", milliseconds(turn.metrics.mBargeIn))
-                                    detailRow("打断来源", bargeInTriggerLabel(turn.bargeInTrigger))
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(turn.userTranscript.isEmpty ? "未转写轮次" : turn.userTranscript)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Text(turnSubtitle(turn))
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
+                Divider()
+                DebugSubsectionHeader("最近对话轮次（最新在前）")
+                recentTurnsRows
             }
+
+            #if DEBUG
+            DebugCollapsibleSection(
+                "临时诊断",
+                summary: "TTS 网络探针",
+                systemImage: "network.badge.shield.half.filled",
+                storageKey: "debugPanel.conversation.temporary"
+            ) {
+                ttsProbeRows
+            }
+            #endif
         }
         #if DEBUG
         .task(id: scene.savedMemoryRevision) {
@@ -494,33 +120,509 @@ struct ConversationDebugPanel: View {
         .navigationTitle("对话调试面板")
     }
 
+    private var runningStatusSummary: String {
+        "\(connectionLabel(scene.conversationDiagnostics.connectionState)) · \(gateLabel(scene.conversationDiagnostics.gateState))"
+    }
+
+    private var tuningSummary: String {
+        "\(gateKindLabel(scene.conversationDiagnostics.gateKind)) · \(listeningModeLabel(scene.conversationDiagnostics.onDeviceListeningMode))"
+    }
+
+    private var metricsSummary: String {
+        "\(scene.conversationDiagnostics.recentTurns.count) 轮记录"
+    }
+
+
     #if DEBUG
-    private var savedTurnsSection: some View {
-        Section("对话保存") {
-            LabeledContent("情绪段本地预算", value: scene.memoryMoodBudget.formatted())
-            Slider(value: Binding(
-                get: { Double(scene.memoryMoodBudget) },
-                set: { scene.setMemoryMoodBudget($0) }
-            ), in: 100...500, step: 10)
-            Text("下次上下文组装生效；重启复位150。").font(.caption).foregroundStyle(.secondary)
-            LabeledContent("记忆模型", value: scene.memoryProviderSummary)
-            Text(scene.memoryMaintenanceStatus)
-            if !scene.memoryPersonaDiagnostic.isEmpty { Text(scene.memoryPersonaDiagnostic).font(.caption) }
-            if !scene.memoryContextDiagnostic.isEmpty { Text(scene.memoryContextDiagnostic).font(.caption) }
-            if !scene.memoryLastCallDiagnostic.isEmpty { Text(scene.memoryLastCallDiagnostic).font(.caption.monospaced()) }
-            ForEach(memoryFacts, id: \.id) { fact in
-                Text("\(fact.isObsolete ? "[过时] " : "")\(fact.key)：\(fact.content)")
-                    .font(.caption).foregroundStyle(fact.isObsolete ? .secondary : .primary)
+    private func savedTurn(_ turn: SavedTurnPreview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("你").font(.caption).foregroundStyle(.secondary)
+            Text(turn.userText.isEmpty ? "未收到转写" : turn.userText)
+            Text("小瓜").font(.caption).foregroundStyle(.secondary)
+            Text(turn.assistantText.isEmpty ? "无答复文本" : turn.assistantText)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var statusPrivacyRows: some View {
+        LabeledContent("连接状态", value: connectionLabel(scene.conversationDiagnostics.connectionState))
+        LabeledContent("闸门状态", value: gateLabel(scene.conversationDiagnostics.gateState))
+        if scene.conversationDiagnostics.offlineStatus != .inactive {
+            let voiceAvailable = scene.conversationDiagnostics.offlineStatus == .voice
+            LabeledContent("离线能力", value: voiceAvailable ? "端侧语音" : "仅感知")
+        }
+        if let recovery = scene.conversationDiagnostics.offlineRecoveryMilliseconds {
+            LabeledContent("最近回网耗时", value: String(format: "%.0f ms", recovery))
+        }
+        LabeledContent("闸门模式", value: gateKindLabel(scene.conversationDiagnostics.gateKind))
+        LabeledContent(
+            "实时输入电平",
+            value: String(format: "%.1f dBFS", scene.conversationDiagnostics.latestInputLevelDB)
+        )
+        LabeledContent(
+            "实时输出电平",
+            value: String(format: "%.2f", scene.conversationDiagnostics.latestOutputLevel)
+        )
+        LabeledContent("已上传音频", value: uploadedBytesLabel(scene.conversationDiagnostics.uploadedAudioBytes))
+        if let error = scene.conversationDiagnostics.lastErrorMessage, !error.isEmpty {
+            Text(error)
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        if let status = scene.conversationStatusMessage, !status.isEmpty {
+            Text(status)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        HStack(spacing: 10) {
+            Button(scene.isConversationRunning ? "停止" : "启动") {
+                Task {
+                    if scene.isConversationRunning {
+                        await scene.stopConversation()
+                    } else {
+                        await scene.startConversation()
+                    }
+                }
             }
-            ForEach(memorySummaries.sorted { $0.createdAt < $1.createdAt }, id: \.id) { summary in
-                Text("[\(summary.kind)] \(summary.text)").font(.caption)
+            .buttonStyle(.borderedProminent)
+
+            Button("立即重连") {
+                scene.reconnectConversation()
             }
-            if scene.hasMemoryWriteFailure {
-                Text("保存失败").foregroundStyle(.orange)
+            .buttonStyle(.bordered)
+            .disabled(!scene.isConversationRunning)
+
+            Button("重启对话") {
+                Task { await scene.restartConversation() }
             }
-            if memoryReadFailed {
-                Text("读取失败").foregroundStyle(.orange)
-            } else if let savedMemory {
+            .buttonStyle(.bordered)
+        }
+        .controlSize(.small)
+    }
+    #if DEBUG
+
+    @ViewBuilder
+    private var greetingRows: some View {
+        LabeledContent("轮次阶段", value: turnPhaseLabel(scene.conversationDiagnostics.turnPhase))
+        LabeledContent("最近触发", value: scene.conversationDiagnostics.lastGreetingTrigger?.rawValue ?? "—")
+        LabeledContent("最近问题 ID", value: scene.conversationDiagnostics.lastGreetingQuestionID ?? "—")
+        LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.greetingContextSyncStatus))
+        LabeledContent(
+            "问候上下文 note",
+            value: scene.conversationDiagnostics.isGreetingContextNoteActive ? "活跃（重连会携带）" : "不携带"
+        )
+        LabeledContent("主动拦截", value: scene.conversationDiagnostics.greetingInterceptionStatus.rawValue)
+        LabeledContent("点播结果", value: scene.greetingDebugPreviewStatusMessage ?? "—")
+        LabeledContent(
+            "首块延迟",
+            value: scene.conversationDiagnostics.lastGreetingFirstAudioLatencyMs.map { String(format: "%.0f ms", $0) } ?? "—"
+        )
+        HStack(spacing: 10) {
+            Button("播放自我介绍") {
+                scene.playGreetingDebugPreview()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!scene.isConversationRunning)
+
+            Button("重置首次问候", role: .destructive) {
+                scene.resetFirstGreetingForDebug()
+            }
+            .buttonStyle(.bordered)
+        }
+        .controlSize(.small)
+
+        HStack(spacing: 10) {
+            Button("定向：笑话题") {
+                scene.playGreetingDebugPreview(questionID: "question.joke")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!scene.isConversationRunning)
+
+            Button("定向：今天题") {
+                scene.playGreetingDebugPreview(questionID: "question.today")
+            }
+            .buttonStyle(.bordered)
+            .disabled(!scene.isConversationRunning)
+        }
+        .controlSize(.small)
+        Text("预览不消费首次机会，但会记录本次预览问题 ID；定向题仅用于 SC-006 诊断验收；重置用于真机重新验收 AT-1…AT-7。")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+    }
+    #endif
+    #if DEBUG
+
+    @ViewBuilder
+    private var ttsProbeRows: some View {
+        Button {
+            scene.runTTSNetworkProbe()
+        } label: {
+            HStack(spacing: 8) {
+                if scene.isRunningTTSNetworkProbe {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Text(scene.isRunningTTSNetworkProbe ? "正在运行 TTS 网络探针…" : "运行 TTS 网络探针")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(scene.isRunningTTSNetworkProbe)
+
+        Text("发送固定测试文本到当前 TTS 服务，用于诊断网络与首包耗时；日志不包含密钥。")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+
+        if let status = scene.ttsNetworkProbeStatusMessage, !status.isEmpty {
+            if status.contains("失败") {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        if let summary = scene.ttsNetworkProbeSummaryText, !summary.isEmpty {
+            Text(summary)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+        }
+
+        HStack(spacing: 10) {
+            if let fileURL = scene.ttsNetworkProbeExportFileURL {
+                ShareLink(item: fileURL) {
+                    Label("导出 JSONL", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+            } else if let jsonl = scene.ttsNetworkProbeJSONL, !jsonl.isEmpty {
+                ShareLink(item: jsonl) {
+                    Label("导出 JSONL 文本", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            Button("清空日志", role: .destructive) {
+                scene.clearTTSNetworkProbeLogs()
+            }
+            .buttonStyle(.bordered)
+            .disabled(scene.isRunningTTSNetworkProbe || scene.ttsNetworkProbeJSONL == nil)
+        }
+        .controlSize(.small)
+    }
+    #endif
+
+    @ViewBuilder
+    private var gateEchoRows: some View {
+        Picker(
+            "人声闸门",
+            selection: Binding(
+                get: { scene.conversationDiagnostics.gateKind },
+                set: { scene.setVoiceGateKind($0) }
+            )
+        ) {
+            Text("Energy（本地能量+ZCR）").tag(VoiceGateKind.energy)
+            Text("SpeechDetector（系统）").tag(VoiceGateKind.speechDetector)
+        }
+
+        if scene.conversationDiagnostics.gateKind == .speechDetector {
+            LabeledContent(
+                "系统检测器",
+                value: scene.conversationDiagnostics.isSpeechDetectorActive ? "已激活" : "不可用（已回退 Energy）"
+            )
+            if !scene.conversationDiagnostics.isSpeechDetectorActive {
+                Text(
+                    scene.conversationDiagnostics.speechDetectorUnavailableReason
+                        ?? SpeechDetectorGate.standaloneUnavailableReason
+                )
+                .font(.caption2)
+                .foregroundStyle(.orange)
+            }
+        }
+
+        tuningSlider(
+            title: "播放增益 playbackGain",
+            value: Binding(
+                get: { Double(scene.conversationDiagnostics.playbackGain) },
+                set: { scene.setPlaybackGain(Float($0)) }
+            ),
+            range: 0.2...1.0,
+            format: "%.2f"
+        )
+
+        tuningSlider(
+            title: "口型短停顿保持",
+            value: Binding(
+                get: { min(800.0, max(0.0, scene.conversationDiagnostics.outputLevelHoldDuration * 1000.0)) },
+                set: { scene.setOutputLevelHoldDuration($0 / 1000.0) }
+            ),
+            range: 0.0...800.0,
+            step: 25.0,
+            format: "%.0f ms"
+        )
+
+        tuningSlider(
+            title: "基础门槛 baseThresholdDB",
+            value: gateParamBinding(\.baseThresholdDB),
+            range: -55.0 ... -20.0,
+            format: "%.1f dBFS"
+        )
+
+        tuningSlider(
+            title: "不看屏幕提升 raisedBoostDB",
+            value: gateParamBinding(\.raisedBoostDB),
+            range: 3.0...18.0,
+            format: "+%.1f dB"
+        )
+
+        tuningSlider(
+            title: "播放提升 playbackBoostDB",
+            value: gateParamBinding(\.playbackBoostDB),
+            range: 3.0...18.0,
+            format: "+%.1f dB"
+        )
+
+        tuningSlider(
+            title: "静音收尾 closeSilenceDuration",
+            value: gateParamBinding(\.closeSilenceDuration),
+            range: 0.5...1.5,
+            format: "%.2f s"
+        )
+    }
+
+    @ViewBuilder
+    private var bargeInRows: some View {
+        LabeledContent("注视状态（含 1 s 宽限）", value: lookingStatusLabel(scene.conversationDiagnostics.isUserEffectivelyLooking))
+        LabeledContent(
+            "剩余待播估算",
+            value: remainingPlaybackLabel(
+                remaining: scene.conversationDiagnostics.estimatedRemainingPlaybackDuration,
+                isStreaming: scene.conversationDiagnostics.isResponseTextStreaming
+            )
+        )
+        LabeledContent("端侧停口令状态", value: stopPhraseStatusLabel(scene.conversationDiagnostics.stopPhraseStatus))
+        if let transcript = scene.conversationDiagnostics.lastStopPhraseTranscript, !transcript.isEmpty {
+            LabeledContent("最近识别文本", value: transcript)
+        }
+        if let matched = scene.conversationDiagnostics.lastMatchedStopPhrase, !matched.isEmpty {
+            LabeledContent("最近命中停口令", value: matched)
+        }
+
+        tuningSlider(
+            title: "最小剩余播放时长",
+            value: bargeInParamBinding(\.minRemainingPlaybackDuration),
+            range: 0.0...5.0,
+            format: "%.2f s"
+        )
+
+        tuningSlider(
+            title: "被打断嘟嘴时长",
+            value: Binding(
+                get: { scene.poutDurationSeconds },
+                set: { scene.setPoutDuration($0) }
+            ),
+            range: 0.0...5.0,
+            format: "%.2f s"
+        )
+
+        Button("模拟被打断嘟嘴") {
+            scene.triggerDebugPout()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var gazeMuteRows: some View {
+        LabeledContent("视线软闸门决策", value: gazeDecisionLabel(scene.currentGazeDecision))
+        LabeledContent("端侧监听模式", value: listeningModeLabel(scene.conversationDiagnostics.onDeviceListeningMode))
+        LabeledContent("最近命中静音词", value: scene.conversationDiagnostics.lastMatchedMutePhrase ?? "—")
+        LabeledContent("最近命中唤醒词", value: scene.conversationDiagnostics.lastMatchedWakeWord ?? "—")
+        LabeledContent("唤醒连说补发", value: scene.conversationDiagnostics.isWakeTurnReplaying ? "补发中" : "空闲")
+        Toggle(
+            "静音（调试开关）",
+            isOn: Binding(
+                get: { scene.conversationDiagnostics.gateState == .muted },
+                set: { scene.setConversationMuted($0) }
+            )
+        )
+        .disabled(!scene.isConversationRunning)
+    }
+
+    @ViewBuilder
+    private var presetFillerRows: some View {
+        LabeledContent("缓存状态", value: presetCacheStatusLabel(scene.presetCacheStatus))
+        LabeledContent("已预加载内存", value: "\(scene.preloadedPresetCount) / \(scene.totalPresetPhraseCount)")
+        let policy = scene.conversationDiagnostics.fillerPolicy
+        let policyMs = Int((Double(policy.threshold.components.seconds) * 1000
+            + Double(policy.threshold.components.attoseconds) / 1e15).rounded())
+        LabeledContent("垫场策略", value: "\(policyMs) ms · 间隔 \(policy.minTurnsBetween) 轮")
+
+        Button {
+            scene.playDebugPreset(category: "filler")
+        } label: {
+            Label("试播预置短句（测 < 50 ms）", systemImage: "play.circle")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!scene.isConversationRunning)
+
+        if let resultMessage = scene.lastDebugPresetResultMessage, !resultMessage.isEmpty {
+            Text(resultMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        #if DEBUG
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("DEBUG 垫场阈值（仅内存态）")
+                Spacer()
+                Text("\(scene.fillerThresholdMs) ms")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Slider(
+                value: Binding(
+                    get: { Double(scene.fillerThresholdMs) },
+                    set: { scene.updateFillerThresholdMs(Int($0.rounded())) }
+                ),
+                in: 200...2000,
+                step: 100
+            )
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var latencyMetricsRows: some View {
+        ForEach(Self.metricKeys, id: \.self) { metric in
+            let recorder = scene.conversationDiagnostics.latencyRecorder
+            LabeledContent(metric) {
+                Text(metricSummary(recorder: recorder, metric: metric))
+                    .font(.caption.monospaced())
+            }
+        }
+
+        HStack(spacing: 10) {
+            ShareLink(item: scene.conversationDiagnostics.latencyRecorder.csv()) {
+                Label("导出 CSV", systemImage: "square.and.arrow.up")
+            }
+            .buttonStyle(.bordered)
+
+            Button("清空指标与字节计数", role: .destructive) {
+                scene.resetConversationDiagnostics()
+            }
+            .buttonStyle(.bordered)
+        }
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var recentTurnsRows: some View {
+        if scene.conversationDiagnostics.recentTurns.isEmpty {
+            Text("暂无对话轮次")
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(scene.conversationDiagnostics.recentTurns) { turn in
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 7) {
+                        detailRow("用户转写", turn.userTranscript.isEmpty ? "—" : turn.userTranscript)
+                        detailRow("用户情绪", turn.userEmotion?.rawValue ?? "—")
+                        detailRow("助手文字", turn.assistantText.isEmpty ? "—" : turn.assistantText)
+                        if !turn.rawAssistantText.isEmpty, turn.rawAssistantText != turn.assistantText {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("模型原文")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Text(turn.rawAssistantText)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        if !turn.tagWarnings.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("标签警告")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                Text(turn.tagWarnings.joined(separator: ", "))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.orange)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        detailRow("emo 标签", turn.emotionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
+                        detailRow("act 标签", turn.actionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
+                        detailRow("cmd 标签", turn.commandTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
+                        detailRow("跳过句数", "\(turn.skippedSentenceCount)")
+                        if let fillerID = turn.fillerPhraseID {
+                            detailRow("垫场短句", fillerID)
+                        }
+                        if turn.fillerPhraseID != nil || turn.metrics.fillerHandoffLatency != nil {
+                            detailRow("垫场衔接", milliseconds(turn.metrics.fillerHandoffLatency))
+                        }
+
+                        Divider()
+                        detailRow("端点拖尾/提交前", milliseconds(turn.metrics.endpointLatency))
+                        detailRow("Manual commit", milliseconds(turn.metrics.manualCommitLatency))
+                        detailRow("首字耗时", milliseconds(turn.metrics.firstTextLatency))
+                        detailRow("首句耗时", milliseconds(turn.metrics.firstSentenceLatency))
+                        detailRow("TTS 首包", milliseconds(turn.metrics.ttsFirstChunkLatency))
+                        detailRow("M_feedback", milliseconds(turn.metrics.mFeedback))
+                        detailRow("M_answer", milliseconds(turn.metrics.mAnswer))
+                        if turn.metrics.mBargeIn != nil || turn.bargeInTrigger != nil {
+                            detailRow("M_bargein", milliseconds(turn.metrics.mBargeIn))
+                            detailRow("打断来源", bargeInTriggerLabel(turn.bargeInTrigger))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(turn.userTranscript.isEmpty ? "未转写轮次" : turn.userTranscript)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Text(turnSubtitle(turn))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+    #if DEBUG
+
+    @ViewBuilder
+    private var savedTurnsRows: some View {
+        LabeledContent("情绪段本地预算", value: scene.memoryMoodBudget.formatted())
+        Slider(value: Binding(
+            get: { Double(scene.memoryMoodBudget) },
+            set: { scene.setMemoryMoodBudget($0) }
+        ), in: 100...500, step: 10)
+        Text("下次上下文组装生效；重启复位150。").font(.caption).foregroundStyle(.secondary)
+        LabeledContent("记忆模型", value: scene.memoryProviderSummary)
+        Text(scene.memoryMaintenanceStatus)
+        if !scene.memoryPersonaDiagnostic.isEmpty { Text(scene.memoryPersonaDiagnostic).font(.caption) }
+        if !scene.memoryContextDiagnostic.isEmpty { Text(scene.memoryContextDiagnostic).font(.caption) }
+        if !scene.memoryLastCallDiagnostic.isEmpty { Text(scene.memoryLastCallDiagnostic).font(.caption.monospaced()) }
+        if scene.hasMemoryWriteFailure {
+            Text("保存失败").foregroundStyle(.orange)
+        }
+        if memoryReadFailed {
+            Text("读取失败").foregroundStyle(.orange)
+        } else if let savedMemory {
+            DisclosureGroup(isExpanded: $isMemoryDetailListExpanded) {
+                ForEach(memoryFacts, id: \.id) { fact in
+                    Text("\(fact.isObsolete ? "[过时] " : "")\(fact.key)：\(fact.content)")
+                        .font(.caption).foregroundStyle(fact.isObsolete ? .secondary : .primary)
+                }
+                ForEach(memorySummaries.sorted { $0.createdAt < $1.createdAt }, id: \.id) { summary in
+                    Text("[\(summary.kind)] \(summary.text)").font(.caption)
+                }
                 if let counts = memoryTableCounts {
                     LabeledContent(
                         "各表记录数",
@@ -541,20 +643,13 @@ struct ConversationDebugPanel: View {
                         savedTurn(turn)
                     }
                 }
+            } label: {
+                Text("记忆明细（事实 \(memoryFacts.count) · 摘要 \(memorySummaries.count) · 轮次 \(savedMemory.count)）")
+                    .font(.subheadline.weight(.semibold))
             }
         }
     }
-
-    private func savedTurn(_ turn: SavedTurnPreview) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("你").font(.caption).foregroundStyle(.secondary)
-            Text(turn.userText.isEmpty ? "未收到转写" : turn.userText)
-            Text("小瓜").font(.caption).foregroundStyle(.secondary)
-            Text(turn.assistantText.isEmpty ? "无答复文本" : turn.assistantText)
-        }
-    }
     #endif
-
     private func gateParamBinding(_ keyPath: WritableKeyPath<VoiceGateParams, Double>) -> Binding<Double> {
         Binding(
             get: { scene.conversationDiagnostics.voiceGateParams[keyPath: keyPath] },

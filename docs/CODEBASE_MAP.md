@@ -35,8 +35,8 @@
 - **iOS App 入口**：`App/MiniMate/MiniMateApp.swift`（`@main MiniMateApp` → `HomeView`，注入 `AppComposition`）
 - **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`，持有应用级 `ConversationLifecycleCoordinator` 与共享 `PresetCacheStore`（冷启动预加载 + 默认自动静默生成与手动合成/取消状态管理），初始化磁盘存储并在冷启动恢复会话，为实时对话引擎接入 `TurnRecorder`）
 - **在线/离线组合**：`AppComposition.makeConversationEngine` 通过共享 `OfflineConversationEngine` 与 `PresetCacheStore` 接入 `NWPathMonitor`、本机转写、同音色预合成短句（失效回退 `SystemTTSProvider`）。离线识别只用闭集词表，句向量阈值因真机盲验未增加命中而保持关闭。
-- **对话落盘**：`RealtimeTextConversationEngine` 在轮次终结时通过 `MMCore/ConversationRecordingEvent.swift` 的契约交付原始轮次 ID 和净文本。`AvatarScene` 停止对话时等待写入完成。`Debug/ConversationDebugPanel.swift` 的已保存轮次区块显示计数、最早一轮和最近两轮。
-- **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；内置 `AvatarDebugPanel` 实时观察、事件注入与 10 分钟 SC-006 稳定性压测导出；语音状态胶囊默认隐藏，仅在调试开关打开时底部居中显示）
+- **对话落盘**：`RealtimeTextConversationEngine` 在轮次终结时通过 `MMCore/ConversationRecordingEvent.swift` 的契约交付原始轮次 ID 和净文本。`AvatarScene` 停止对话时等待写入完成。`Debug/ConversationDebugPanel.swift` 的记忆明细与已保存轮次（计数、最早一轮、最近两轮）默认折叠在「对话保存」的「记忆明细」DisclosureGroup 内。
+- **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；语音状态胶囊默认隐藏，仅在调试开关打开时底部居中显示）。调试面板入口：Debug 编译右下角浮动按钮直达，Release 不渲染该按钮，统一隐藏入口为「设置 → 关于 → 版本」行三击开全屏调试面板（桥接感知/对话启停）；`Debug/AvatarDebugPanel` 与 `Debug/ConversationDebugPanel` 均按功能分折叠分组（`DebugCollapsibleSection`，展开状态持久化），能力探测入口在主调试面板「系统能力」组内。
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
 - **3D 资产构建管线**：
   - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`

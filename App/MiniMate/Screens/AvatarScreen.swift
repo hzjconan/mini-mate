@@ -2601,6 +2601,7 @@ struct AvatarScreen: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
+            #if DEBUG
             Button {
                 scene.setDebugPanelPresented(true)
                 isShowingDebugPanel = true
@@ -2611,6 +2612,7 @@ struct AvatarScreen: View {
                     .background(.thinMaterial, in: Circle())
             }
             .padding()
+            #endif
         }
         .navigationDestination(isPresented: $isShowingDebugPanel) {
             AvatarDebugPanel(scene: scene)
@@ -2656,7 +2658,7 @@ struct AvatarScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink {
-                    SettingsView()
+                    SettingsView(debugScene: scene)
                 } label: {
                     Image(systemName: "gearshape")
                 }
