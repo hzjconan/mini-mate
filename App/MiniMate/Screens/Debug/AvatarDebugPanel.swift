@@ -295,6 +295,9 @@ struct AvatarDebugPanel: View {
                     Text("近黑").tag(DebugBackgroundPreview.nearBlack)
                 }
                 .pickerStyle(.segmented)
+                NavigationLink("US2 前置调研（R2 / R3）") {
+                    PowerResearchProbeView(scene: scene)
+                }
             }
 
             Section("镜像检测（SC-004，30 s）") {

@@ -53,9 +53,12 @@
 
 - **TTS 流式 continuation 锁反转陷阱**：`FakeTTSProvider` / `DoubaoTTSProvider` 严禁在持有 `OSAllocatedUnfairLock` 时调用 `continuation.yield`，否则 stream termination handler 取同一把锁可形成死锁；锁内只取/检查 continuation 与状态，出锁后再 yield。
 - **1b 停口令与 greeting teardown 线性化陷阱**：`playback1b` 窗口须携带 `startedAt`，迟到 match 必须属于当前 turn 和当前窗口；greeting 在入口与创建伪轮前都须等待旧 1a/1b input-discard teardown 完成，避免旧全局 flush 清掉新音频。
+- **iOS 27.2.1 `windowScene.screen.brightness` 异步生效与不自动恢复陷阱（008 R3 实测）**：写入 `screen.brightness` 立即读回仍为旧值，约 `6.98 ms` 后异步派发 `brightnessDidChangeNotification`；30 Hz 过渡期间滞后通知偏差可达 `0.0222 > 0.02` 误触发 `BrightnessSession.isSuspendedByUser`，过渡及收尾宽限窗须屏蔽/区间过滤自触发通知；切后台/锁屏/强杀系统均**不**自动恢复亮度，必须在 `willResignActive` 即刻恢复 `restoreValue()`。
 
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
+
+- `[008-phase4-r2-r3]` 完成 008 Phase 4 US2 前置调研（T018 R2 + T019 R3）探测工具与真机实测收口（iPhone 16 Pro Max，iOS 27.2.1，Release）：`MMPerception` 新增 `FaceTrackingR2Probe`（9 条单测）与 `ARKitPerceptionSource` 临时 R2 切换钩子（未覆写生产 `setFaceTrackingRate`）；App 新增 `BrightnessR3Probe`（无 `UIScreen.main`、默认静默）与 `PowerResearchProbeView`；Round 2 标准档复审零阻断，全量单测基线 **719/719（77 suites）**；实测结论回写 `008/research.md`——**R2 未通过 500 ms 门禁**（`60→30` 中断 `558.8–598.4 ms`，`M_track` 30 fps 劣化至 `379.6 ms`，确定**跳过 T024** 维持 60 fps）；**R3 实测确认**亮度写入异步（~7 ms）、30 Hz 过渡滞后通知误触发覆盖、切后台/锁屏/强杀系统均不恢复，直接定型 T020 通知过滤与 `willResignActive` 恢复方案。
 
 - `[008-phase1-3]` 完成 008 Phase 1–3（T001–T017）文档契约同步、纯逻辑底座、观测面板与真机基线收口：`docs/tech-selection.md` 升至 `v3.12` 并同步 002/005 契约与 008 `tasks.md`/`data-model.md`；`MMCore` 新增 `Power/`（`PresenceTierPolicy`、`PowerProfileResolver`、`BrightnessSession`）与 `EmissionThrottle`；`MMPerception` 新增 `AdaptiveGestureRate`、`PerceptionSource` 增补 `setGestureRates`/`setFaceTrackingRate` 默认实现、`ARKitPerceptionSource` 暴露只读 `currentFaceTrackingFramesPerSecond`；`AvatarScreen`/`AvatarDebugPanel` 新增仅面板开启时采样的「能耗与在场（008）」分区、R6 背景预览与 10/60 分钟压测选择（关闭面板零运行行为变化）；Round 1 标准档复审零阻断，全量单测基线 **710/710（76 suites）**；真机 Release Power Profiler 实测回写 `008/research.md`（R1：A `25.1` / B `24.0` / C `22.7` / D `23.3 %/hr`，GPU `5.0–5.6` + Display `4.0` 为主要大头；R6：浅色→深色 Display Impact `4.0→3.0` `-25%`，近黑持平 `3.0`，D3 色值维持不变）。
 

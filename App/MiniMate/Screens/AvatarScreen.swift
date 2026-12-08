@@ -130,6 +130,27 @@ final class AvatarScene {
     private(set) var powerDiagnostics: PowerDiagnostics?
     @ObservationIgnored private var powerDiagnosticsTask: Task<Void, Never>?
 
+    // 008 US2 前置调研（R2 / R3 临时探测，默认完全静默）
+    enum R2FormatOverrideMode: String, CaseIterable, Identifiable {
+        case defaultFormat
+        case reduced30FPS
+
+        var id: String { rawValue }
+    }
+
+    private(set) var r2SupportedVideoFormats: [FaceTrackingVideoFormatInfo] = []
+    private(set) var r2SelectedReducedFormat: FaceTrackingVideoFormatInfo?
+    private(set) var r2ManualFormatMode: R2FormatOverrideMode = .defaultFormat
+    private(set) var isRunningR2SwitchBenchmark: Bool = false
+    private(set) var r2CompletedSwitches: Int = 0
+    let r2TargetSwitches: Int = 20
+    private(set) var r2BenchmarkStatusMessage: String?
+    private(set) var lastR2BenchmarkReport: FaceTrackingSwitchBenchmarkReport?
+    let brightnessR3Probe = BrightnessR3Probe()
+    @ObservationIgnored private var r2BenchmarkTask: Task<Void, Never>?
+    @ObservationIgnored private var r2FormatTask: Task<Void, Never>?
+    @ObservationIgnored private var r2FormatOperationGeneration: UInt64 = 0
+
     // US4 手势与热状态只读观测（3A）
     private(set) var lastGestureEvent: GestureEvent?
     private(set) var gestureEventCounts: [GestureKind: Int] = [:]
@@ -412,6 +433,11 @@ final class AvatarScene {
 
     func stopPerception() {
         stopPowerDiagnosticsPolling()
+        cancelR2SwitchBenchmark()
+        r2ManualFormatMode = .defaultFormat
+        if brightnessR3Probe.isMonitoringLifecycle {
+            brightnessR3Probe.restoreOriginalBrightnessAndStop()
+        }
         setIdleTimerDisabled(false)
         if isRunningStabilityTest {
             stopStabilityTest()
@@ -452,6 +478,10 @@ final class AvatarScene {
 
     func handleBackground() async {
         stopPowerDiagnosticsPolling()
+        if isRunningR2SwitchBenchmark {
+            cancelR2SwitchBenchmark()
+        }
+        // R3-2 / R3-3 须观测系统原生后台恢复行为，此处严禁恢复 brightnessR3Probe 测试亮度。
         let backgroundGeneration = sceneLifecycle.enterBackground()
         setIdleTimerDisabled(false)
         #if DEBUG
@@ -541,10 +571,7 @@ final class AvatarScene {
         let screenBrightness: Double?
         let faceTrackingFPS: Int?
         #if os(iOS)
-        if let brightness = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first?.screen.brightness
-        {
+        if let brightness = WindowSceneScreenResolver.activeScreen()?.brightness {
             screenBrightness = Double(brightness)
         } else {
             screenBrightness = nil
@@ -590,6 +617,230 @@ final class AvatarScene {
     private func stopPowerDiagnosticsPolling() {
         powerDiagnosticsTask?.cancel()
         powerDiagnosticsTask = nil
+    }
+
+    // MARK: - 008 US2 前置调研（R2 临时探测控制）
+
+    func refreshR2VideoFormats() {
+        #if os(iOS)
+        let formats = ARKitPerceptionSource.supportedFaceTrackingVideoFormats()
+        r2SupportedVideoFormats = formats
+        r2SelectedReducedFormat = FaceTrackingVideoFormatSelector.selectReducedFormat(from: formats, targetFPS: 30)
+        if r2SelectedReducedFormat == nil, lastR2BenchmarkReport == nil {
+            lastR2BenchmarkReport = FaceTrackingSwitchBenchmarkReport.evaluate(
+                supportedFormats: formats,
+                samples: [],
+                requiredSwitchCount: r2TargetSwitches
+            )
+        }
+        #else
+        r2SupportedVideoFormats = []
+        r2SelectedReducedFormat = nil
+        #endif
+        refreshPowerDiagnostics()
+    }
+
+    func setR2ManualFormatMode(_ mode: R2FormatOverrideMode) {
+        guard !isRunningR2SwitchBenchmark else { return }
+        #if os(iOS)
+        guard let arkitSource = perceptionSource as? ARKitPerceptionSource else {
+            r2BenchmarkStatusMessage = "当前未使用 ARKit 感知源"
+            return
+        }
+        let targetIndex: Int?
+        switch mode {
+        case .defaultFormat:
+            targetIndex = nil
+        case .reduced30FPS:
+            guard let reduced = r2SelectedReducedFormat else {
+                r2BenchmarkStatusMessage = "未找到 30 fps 候选格式"
+                return
+            }
+            targetIndex = reduced.id
+        }
+        r2FormatOperationGeneration &+= 1
+        let generation = r2FormatOperationGeneration
+        r2FormatTask?.cancel()
+        r2FormatTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let appliedFPS = await arkitSource.applyProbeVideoFormat(index: targetIndex)
+            guard !Task.isCancelled,
+                  self.r2FormatOperationGeneration == generation,
+                  !self.isRunningR2SwitchBenchmark
+            else { return }
+            self.r2FormatTask = nil
+            if let appliedFPS {
+                self.r2ManualFormatMode = mode
+                self.r2BenchmarkStatusMessage = "已手动切至 \(appliedFPS) fps"
+                self.refreshPowerDiagnostics()
+            } else {
+                self.r2BenchmarkStatusMessage = "切换失败（ARSession 未运行或处于中断）"
+            }
+        }
+        #else
+        r2BenchmarkStatusMessage = "当前平台不支持 ARKit 格式切换"
+        #endif
+    }
+
+    func startR2SwitchBenchmark() {
+        guard !isRunningR2SwitchBenchmark else { return }
+        #if os(iOS)
+        if r2SupportedVideoFormats.isEmpty {
+            refreshR2VideoFormats()
+        }
+        guard let arkitSource = perceptionSource as? ARKitPerceptionSource else {
+            r2BenchmarkStatusMessage = "当前未使用 ARKit 感知源"
+            return
+        }
+        guard let reduced = r2SelectedReducedFormat else {
+            r2BenchmarkStatusMessage = "当前设备不支持 30 fps 人脸追踪格式"
+            lastR2BenchmarkReport = FaceTrackingSwitchBenchmarkReport.evaluate(
+                supportedFormats: r2SupportedVideoFormats,
+                samples: [],
+                requiredSwitchCount: r2TargetSwitches
+            )
+            return
+        }
+        guard isFaceTracked else {
+            r2BenchmarkStatusMessage = "请正对摄像头确认人脸已追踪后再开始"
+            return
+        }
+
+        let formatsSnapshot = r2SupportedVideoFormats
+        let targetCount = r2TargetSwitches
+
+        r2FormatTask?.cancel()
+        r2FormatTask = nil
+        r2FormatOperationGeneration &+= 1
+        let generation = r2FormatOperationGeneration
+        isRunningR2SwitchBenchmark = true
+        r2CompletedSwitches = 0
+        r2ManualFormatMode = .defaultFormat
+        r2BenchmarkStatusMessage = "预热中（等待追踪稳定）…"
+
+        r2BenchmarkTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var isAtReduced = false
+            var abortedMessage: String?
+            defer {
+                if self.r2FormatOperationGeneration == generation {
+                    arkitSource.setR2SwitchTrackingEnabled(false)
+                    self.isRunningR2SwitchBenchmark = false
+                    self.r2ManualFormatMode = .defaultFormat
+                    self.r2BenchmarkTask = nil
+                    self.refreshPowerDiagnostics()
+                }
+            }
+
+            _ = await arkitSource.applyProbeVideoFormat(index: nil)
+            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
+            arkitSource.setR2SwitchTrackingEnabled(true)
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
+
+            var collectedSamples: [FaceTrackingSwitchSample] = []
+            collectedSamples.reserveCapacity(targetCount)
+
+            for i in 1...targetCount {
+                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
+                let toReduced = (i % 2 == 1)
+                let targetIndex: Int? = toReduced ? reduced.id : nil
+                let fromFPS = arkitSource.currentFaceTrackingFramesPerSecond
+                let startedAttending = (self.currentStateKind == .attending)
+                self.r2BenchmarkStatusMessage = "切换中 \(i)/\(targetCount)（\(toReduced ? "→ 30 fps" : "→ 默认")）…"
+
+                guard await arkitSource.applyProbeVideoFormat(
+                    index: targetIndex,
+                    beginSwitchIndex: i,
+                    fromFPS: fromFPS
+                ) != nil else {
+                    abortedMessage = "第 \(i) 次切换失败（ARSession 未运行或中断中），已中止"
+                    break
+                }
+                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
+                isAtReduced = toReduced
+                self.refreshPowerDiagnostics()
+
+                var leftAttending = false
+                for _ in 0..<15 {
+                    if Task.isCancelled || self.r2FormatOperationGeneration != generation { break }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if startedAttending && self.currentStateKind != .attending {
+                        leftAttending = true
+                    }
+                }
+                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
+
+                if let sample = arkitSource.finishR2SwitchWindow(sawStateMachineLeave: leftAttending) {
+                    collectedSamples.append(sample)
+                }
+                self.r2CompletedSwitches = i
+            }
+
+            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
+
+            if isAtReduced || abortedMessage != nil {
+                _ = await arkitSource.applyProbeVideoFormat(index: nil)
+            }
+            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
+            arkitSource.setR2SwitchTrackingEnabled(false)
+
+            let report = FaceTrackingSwitchBenchmarkReport.evaluate(
+                supportedFormats: formatsSnapshot,
+                samples: collectedSamples,
+                requiredSwitchCount: targetCount
+            )
+            self.lastR2BenchmarkReport = report
+            if let abortedMessage {
+                self.r2BenchmarkStatusMessage = abortedMessage
+            } else {
+                self.r2BenchmarkStatusMessage = report.gatePassed
+                    ? "20 次切换压测完成：通过 T024 门禁"
+                    : "20 次切换压测完成：未通过 T024 门禁"
+            }
+        }
+        #else
+        r2BenchmarkStatusMessage = "当前平台不支持 ARKit 切换压测"
+        #endif
+    }
+
+    func cancelR2SwitchBenchmark() {
+        let wasRunning = isRunningR2SwitchBenchmark || r2BenchmarkTask != nil
+        r2FormatOperationGeneration &+= 1
+        let generation = r2FormatOperationGeneration
+        r2BenchmarkTask?.cancel()
+        r2BenchmarkTask = nil
+        r2FormatTask?.cancel()
+        r2FormatTask = nil
+        isRunningR2SwitchBenchmark = false
+        r2ManualFormatMode = .defaultFormat
+        guard wasRunning else { return }
+        r2BenchmarkStatusMessage = "压测已取消（完成 \(r2CompletedSwitches)/\(r2TargetSwitches)）"
+        #if os(iOS)
+        if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+            arkitSource.setR2SwitchTrackingEnabled(false)
+            r2FormatTask = Task { @MainActor [weak self] in
+                guard let self, self.r2FormatOperationGeneration == generation else { return }
+                _ = await arkitSource.applyProbeVideoFormat(index: nil)
+                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
+                self.r2FormatTask = nil
+                self.refreshPowerDiagnostics()
+            }
+        }
+        #endif
+    }
+
+    func r2ReportMarkdown() -> String {
+        let report = lastR2BenchmarkReport ?? FaceTrackingSwitchBenchmarkReport.evaluate(
+            supportedFormats: r2SupportedVideoFormats,
+            samples: [],
+            requiredSwitchCount: r2TargetSwitches
+        )
+        return report.summaryMarkdown(
+            trackLatencyCount: latencyRecorder.count(for: "M_track"),
+            trackP50Seconds: latencyRecorder.p50(for: "M_track"),
+            trackP90Seconds: latencyRecorder.p90(for: "M_track")
+        )
     }
 
     // MARK: - SC-006 稳定性压测（10 / 60 分钟）

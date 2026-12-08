@@ -62,8 +62,8 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 ### 前置调研
 
-- [ ] T018 [US2] R2：调试面板临时列出 `ARFaceTrackingConfiguration.supportedVideoFormats`；在 30 fps / 默认格式之间切换 20 次，统计追踪中断时长；30 fps 下采集 M_track。结论与门禁判定写入 `research.md`
-- [ ] T019 [US2] R3：真机验证 `windowScene.screen.brightness` 读写、App 自身写入是否触发 `brightnessDidChangeNotification`、切后台 / 锁屏 / 强杀时的系统恢复行为、与自动亮度的交互；结论写入 `research.md`
+- [x] T018 [US2] R2：调试面板临时列出 `ARFaceTrackingConfiguration.supportedVideoFormats`；在 30 fps / 默认格式之间切换 20 次，统计追踪中断时长；30 fps 下采集 M_track。结论与门禁判定写入 `research.md`
+- [x] T019 [US2] R3：真机验证 `windowScene.screen.brightness` 读写、App 自身写入是否触发 `brightnessDidChangeNotification`、切后台 / 锁屏 / 强杀时的系统恢复行为、与自动亮度的交互；结论写入 `research.md`
 
 ### Implementation
 
