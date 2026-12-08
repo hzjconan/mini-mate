@@ -749,8 +749,14 @@ struct HandGestureClassifierTests {
     // MARK: - ThermalGesturePolicy
 
     @Test func thermalGesturePolicyEffectiveRateMatchesSpec() {
+        #expect(ThermalGesturePolicy.maxRate(for: .nominal) == 15)
+        #expect(ThermalGesturePolicy.maxRate(for: .fair) == 8)
+        #expect(ThermalGesturePolicy.maxRate(for: .serious) == 5)
+        #expect(ThermalGesturePolicy.maxRate(for: .critical) == 0)
+
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 12, thermalState: .nominal) == 12)
-        #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 12, thermalState: .fair) == 12)
+        #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 12, thermalState: .fair) == 8)
+        #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 6, thermalState: .fair) == 6)
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 12, thermalState: .serious) == 5)
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 12, thermalState: .critical) == 0)
         #expect(ThermalGesturePolicy.effectiveRate(configuredHz: 3, thermalState: .serious) == 3)

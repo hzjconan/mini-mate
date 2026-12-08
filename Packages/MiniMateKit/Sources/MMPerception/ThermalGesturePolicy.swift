@@ -3,13 +3,16 @@ import Foundation
 /// 热状态驱动的手势采样频率上限策略（对应 plan.md 热降频与 contracts/perception-source.md P-4）。
 public enum ThermalGesturePolicy: Sendable {
     /// 各热状态允许的最大手势检测频率（Hz）：
-    /// - `.nominal` / `.fair` → `15.0`
+    /// - `.nominal` → `15.0`
+    /// - `.fair` → `8.0`
     /// - `.serious` → `5.0`
     /// - `.critical` → `0.0`（暂停手势，保证人脸追踪优先）
     public static func maxRate(for state: ProcessInfo.ThermalState) -> Double {
         switch state {
-        case .nominal, .fair:
+        case .nominal:
             return 15.0
+        case .fair:
+            return 8.0
         case .serious:
             return 5.0
         case .critical:

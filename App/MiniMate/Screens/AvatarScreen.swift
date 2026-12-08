@@ -148,10 +148,12 @@ final class AvatarScene {
     @ObservationIgnored private var isEventUserTurnActive = false
     @ObservationIgnored private var lastObservedTurnPhase: TurnPhase = .idle
 
-    // US4 手势与热状态只读观测（3A）
+    // US4 手势与热状态/低电量只读观测（3A）
     private(set) var lastGestureEvent: GestureEvent?
     private(set) var gestureEventCounts: [GestureKind: Int] = [:]
+    private(set) var isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     private(set) var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    @ObservationIgnored private let systemPowerObserverBag = NotificationObserverBag()
     private(set) var effectiveGestureRateHz: Double = ThermalGesturePolicy.effectiveRate(
         configuredHz: 12.0,
         thermalState: ProcessInfo.processInfo.thermalState
@@ -265,19 +267,13 @@ final class AvatarScene {
         syncReactionCooldownToStateMachine()
         syncPoutSettingsToStateMachine()
 
-        var intensity: Float = 2000
-        var fillIntensity: Float = 900
+        var intensity: Float = 2300
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-light"),
            index + 1 < arguments.count,
            let value = Float(arguments[index + 1]) {
             intensity = value
-        }
-        if let index = arguments.firstIndex(of: "-fill"),
-           index + 1 < arguments.count,
-           let value = Float(arguments[index + 1]) {
-            fillIntensity = value
         }
         if let index = arguments.firstIndex(of: "-playAction"),
            index + 1 < arguments.count {
@@ -306,21 +302,22 @@ final class AvatarScene {
         let light = DirectionalLight()
         light.light.intensity = intensity
         light.transform.rotation = simd_quatf(angle: -.pi / 4, axis: [1, 0, 0])
-        // 不投实时阴影：短裤下摆会把整条腿罩进主光的阴影里，腿部只剩补光，
-        // 真机肤色明显深于脸部。关掉投影后腿部与脸部接受同样的主光 + 补光。
+        // 不投实时阴影：短裤下摆会把整条腿罩进主光的阴影里，关掉投影让腿部与脸部亮度更均衡。
         light.shadow = nil
         root.addChild(light)
-
-        // 正面下方补光，抬亮腿部和下巴底面。
-        let fill = DirectionalLight()
-        fill.light.intensity = fillIntensity
-        fill.transform.rotation = simd_quatf(angle: .pi / 6, axis: [1, 0, 0])
-        fill.shadow = nil
-        root.addChild(fill)
 
         camera.camera.fieldOfViewInDegrees = 35
         camera.camera.near = 0.05
         camera.camera.far = 100
+        registerSystemPowerObservers()
+    }
+
+    static func applyLightweightRenderingEffects(to content: inout RealityViewCameraContent) {
+        content.renderingEffects.antialiasing = .none
+        content.renderingEffects.motionBlur = .disabled
+        content.renderingEffects.depthOfField = .disabled
+        content.renderingEffects.cameraGrain = .disabled
+        content.renderingEffects.dynamicRange = .standard
     }
 
     func configure(from composition: AppComposition) {
@@ -413,6 +410,7 @@ final class AvatarScene {
             setIdleTimerDisabled(true)
             lastAppliedPowerProfile = nil
             brightnessController.attachIfNeeded()
+            refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
             applyPowerProfileIfNeeded()
         }
         perceptionTask = Task { [weak self] in
@@ -549,6 +547,7 @@ final class AvatarScene {
             wakeLatencyTracker.reset()
             lastAppliedPowerProfile = nil
         }
+        refreshSystemPowerState(reapplyProfile: !wasBackgrounded, refreshDiagnosticsIfPresented: false)
         if isAvatarScreenVisible && isSceneActive {
             brightnessController.attachIfNeeded()
             if wasBackgrounded {
@@ -575,6 +574,9 @@ final class AvatarScene {
 
     func setDebugPanelPresented(_ presented: Bool) {
         isDebugPanelPresented = presented
+        if presented {
+            refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
+        }
         evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
         if isRunningStabilityTest {
             let now = clock.now.timeIntervalSinceReferenceDate
@@ -612,6 +614,7 @@ final class AvatarScene {
             let latestThermal = arkitSource.currentThermalState
             if thermalState != latestThermal {
                 thermalState = latestThermal
+                applyPowerProfileIfNeeded()
             }
             let latestGestureHz = arkitSource.effectiveGestureRateHz
             if effectiveGestureRateHz != latestGestureHz {
@@ -673,6 +676,7 @@ final class AvatarScene {
     }
 
     private func refreshPowerDiagnostics() {
+        refreshSystemPowerState(reapplyProfile: true, refreshDiagnosticsIfPresented: false)
         let now = clock.now.timeIntervalSinceReferenceDate
         let screenBrightness = brightnessController.currentScreenBrightness()
         let faceTrackingFPS: Int?
@@ -699,8 +703,8 @@ final class AvatarScene {
             userBrightness: brightnessController.userBrightness,
             screenBrightness: screenBrightness,
             isBrightnessSuspendedByUser: brightnessController.isSuspendedByUser,
-            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            thermalState: ProcessInfo.processInfo.thermalState,
+            isLowPowerModeEnabled: isLowPowerModeEnabled,
+            thermalState: thermalState,
             gestureCeilingHz: profile.gestureCeilingHz,
             gestureScoutHz: profile.gestureScoutHz,
             gestureRateHz: effectiveGestureRateHz,
@@ -767,11 +771,72 @@ final class AvatarScene {
         )
     }
 
+    private func registerSystemPowerObservers() {
+        let center = NotificationCenter.default
+        let lowPowerToken = center.addObserver(
+            forName: Notification.Name.NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.refreshSystemPowerState(reapplyProfile: true)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.refreshSystemPowerState(reapplyProfile: true)
+                }
+            }
+        }
+        systemPowerObserverBag.add(lowPowerToken)
+
+        let thermalToken = center.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.refreshSystemPowerState(reapplyProfile: true)
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.refreshSystemPowerState(reapplyProfile: true)
+                }
+            }
+        }
+        systemPowerObserverBag.add(thermalToken)
+    }
+
+    private func refreshSystemPowerState(
+        reapplyProfile: Bool,
+        refreshDiagnosticsIfPresented: Bool = true
+    ) {
+        let latestLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let latestThermal = ProcessInfo.processInfo.thermalState
+        var didChange = false
+        if isLowPowerModeEnabled != latestLowPower {
+            isLowPowerModeEnabled = latestLowPower
+            didChange = true
+        }
+        if thermalState != latestThermal {
+            thermalState = latestThermal
+            didChange = true
+        }
+        guard didChange else { return }
+        if reapplyProfile {
+            applyPowerProfileIfNeeded()
+        }
+        if refreshDiagnosticsIfPresented && isDebugPanelPresented {
+            refreshPowerDiagnostics()
+        }
+    }
+
     private func currentPowerConditions() -> PowerConditions {
         PowerConditions(
             tier: presenceTierPolicy.tier,
             thermalState: thermalState,
-            isLowPowerModeEnabled: false,
+            isLowPowerModeEnabled: isLowPowerModeEnabled,
             isPhotoFlowLocked: false,
             configuredGestureHz: 12.0,
             supportsReducedFaceTrackingRate: false,
@@ -893,6 +958,7 @@ final class AvatarScene {
             let latestThermal = arkitSource.currentThermalState
             if thermalState != latestThermal {
                 thermalState = latestThermal
+                applyPowerProfileIfNeeded()
             }
             if isDebugPanelPresented || isRunningStabilityTest {
                 let latestGestureHz = arkitSource.effectiveGestureRateHz
@@ -959,6 +1025,7 @@ final class AvatarScene {
         if isSceneActive {
             brightnessController.attachIfNeeded()
         }
+        refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
         applyPowerProfileIfNeeded()
         evaluateFirstGreetingTrigger()
     }
@@ -2391,6 +2458,7 @@ struct AvatarScreen: View {
     var body: some View {
         RealityView { (content: inout RealityViewCameraContent) in
             content.camera = .virtual
+            AvatarScene.applyLightweightRenderingEffects(to: &content)
             content.add(scene.root)
             scene.subscribeToUpdates(in: &content)
             await scene.load()

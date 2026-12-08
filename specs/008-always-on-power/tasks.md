@@ -103,8 +103,8 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 **Independent Test**：quickstart 第五节；T005 已覆盖解析逻辑。
 
-- [ ] T034 [US4] `AvatarScene` 跟踪 `isLowPowerModeEnabled`（`NSProcessInfoPowerStateDidChange`）与热状态变化，作为 `PowerConditions` 输入并触发重新解析；`ThermalGesturePolicy` 与 `PowerProfileResolver` 内置热状态表同步把 `.fair` 改为 8，并更新 `HandGestureClassifierTests` 中 `.fair` 的期望
-- [ ] T035 [US4] 真机执行 quickstart 第五节（低电量模式 + Xcode 模拟热状态），结果写入 `research.md`
+- [x] T034 [US4] `AvatarScene` 跟踪 `isLowPowerModeEnabled`（`NSProcessInfoPowerStateDidChange`）与热状态变化，作为 `PowerConditions` 输入并触发重新解析；`ThermalGesturePolicy` 与 `PowerProfileResolver` 内置热状态表同步把 `.fair` 改为 8，并更新 `HandGestureClassifierTests` 中 `.fair` 的期望
+- [x] T035 [US4] 真机执行 quickstart 第五节（低电量模式 + Xcode 模拟热状态），结果写入 `research.md`
 
 ---
 
@@ -114,9 +114,9 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 **Independent Test**：R5 结论 + 场景 C 的 GPU / 显示分项对比。
 
-- [ ] T036 [US5] R5 调研：iOS 26 SDK 中 `RealityView` / `RealityViewCameraContent` 的帧率相关 API、`ARView(cameraMode: .nonAR)`、`RealityRenderer` + 自管 Metal 视图的改造成本、低电量模式下系统行为；做最小原型并把可行性与成本写入 `research.md`，交用户决定是否实施
-- [ ] T037 [US5] R5 通过且用户同意：实现 `RenderRate.reduced` 并把 `supportsReducedRenderRate` 置为 true；R5 不通过：评估两盏方向光合并、贴图尺寸，观感不退化才落地
-- [ ] T038 [US5] 真机对比场景 C 的 GPU / 显示分项，结果写入 `research.md`
+- [x] T036 [US5] R5 调研：iOS 26 SDK 中 `RealityView` / `RealityViewCameraContent` 的帧率相关 API、`ARView(cameraMode: .nonAR)`、`RealityRenderer` + 自管 Metal 视图的改造成本、低电量模式下系统行为；做最小原型并把可行性与成本写入 `research.md`，交用户决定是否实施
+- [x] T037 [US5] R5 通过且用户同意：实现 `RenderRate.reduced` 并把 `supportsReducedRenderRate` 置为 true；R5 不通过：评估两盏方向光合并、贴图尺寸，观感不退化才落地（已落地**方案 1**：`RealityView` 永久精简 `renderingEffects` 关 4× MSAA/后处理 + 合并单方向光 `2300`；未换宿主，`supportsReducedRenderRate` 保持 `false`）
+- [x] T038 [US5] 真机对比场景 C 的 GPU / 显示分项，结果写入 `research.md`
 
 ---
 

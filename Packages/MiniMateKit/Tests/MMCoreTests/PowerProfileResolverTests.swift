@@ -35,6 +35,45 @@ struct PowerProfileResolverTests {
         #expect(critical.gestureScoutHz == 0)
     }
 
+    @Test func capsGestureRatesUnderFairThermalAndCombinedConditions() {
+        let fairPresent = PowerProfileResolver.resolve(
+            PowerConditions(
+                tier: .present,
+                thermalState: .fair,
+                supportsReducedFaceTrackingRate: true
+            )
+        )
+        #expect(fairPresent.gestureCeilingHz == 8)
+        #expect(fairPresent.gestureScoutHz == 3)
+        #expect(fairPresent.faceTrackingRate == .full)
+
+        let fairAway = PowerProfileResolver.resolve(
+            PowerConditions(tier: .away, thermalState: .fair)
+        )
+        #expect(fairAway.gestureCeilingHz == 2)
+        #expect(fairAway.gestureScoutHz == 2)
+
+        let fairLowPower = PowerProfileResolver.resolve(
+            PowerConditions(
+                tier: .present,
+                thermalState: .fair,
+                isLowPowerModeEnabled: true
+            )
+        )
+        #expect(fairLowPower.gestureCeilingHz == 5)
+        #expect(fairLowPower.gestureScoutHz == 2)
+
+        let criticalLowPower = PowerProfileResolver.resolve(
+            PowerConditions(
+                tier: .present,
+                thermalState: .critical,
+                isLowPowerModeEnabled: true
+            )
+        )
+        #expect(criticalLowPower.gestureCeilingHz == 0)
+        #expect(criticalLowPower.gestureScoutHz == 0)
+    }
+
     @Test func capsGestureRatesInLowPowerMode() {
         let lowPower = PowerProfileResolver.resolve(
             PowerConditions(tier: .present, isLowPowerModeEnabled: true)

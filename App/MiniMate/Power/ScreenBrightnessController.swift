@@ -24,7 +24,7 @@ private struct UncheckedObserverToken: @unchecked Sendable {
 }
 
 /// 非隔离通知观察者清理器：解决 Swift 6 `@MainActor deinit` 不能访问隔离属性的问题。
-private final class NotificationObserverBag: @unchecked Sendable {
+final class NotificationObserverBag: @unchecked Sendable {
     private let tokens = OSAllocatedUnfairLock(initialState: [UncheckedObserverToken]())
 
     func add(_ token: NSObjectProtocol) {

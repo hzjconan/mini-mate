@@ -119,7 +119,7 @@ public enum PowerProfileResolver {
     private static func thermalCeilingHz(for state: ProcessInfo.ThermalState) -> Double {
         switch state {
         case .nominal: return 15
-        case .fair: return 15
+        case .fair: return 8
         case .serious: return 5
         case .critical: return 0
         @unknown default: return 5
