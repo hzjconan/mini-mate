@@ -20,11 +20,18 @@ enum DebugBackgroundPreview: String, CaseIterable, Identifiable {
 }
 
 struct PowerDiagnostics: Equatable {
-    var screenBrightness: Double?        // nil = 读不到
+    var presenceTier: PresenceTier
+    var remainingUntilAway: TimeInterval?   // nil = away 或被持续型信号冻结
+    var awayTimeoutSeconds: TimeInterval
+    var userBrightness: Double?             // nil = 未附着
+    var screenBrightness: Double?           // nil = 读不到
+    var isBrightnessSuspendedByUser: Bool
     var isLowPowerModeEnabled: Bool
     var thermalState: ProcessInfo.ThermalState
-    var gestureRateHz: Double            // 沿用 effectiveGestureRateHz
-    var faceTrackingFPS: Int?            // nil = 非 ARKit 源或未运行
+    var gestureCeilingHz: Double
+    var gestureScoutHz: Double
+    var gestureRateHz: Double               // 当前生效有效频率
+    var faceTrackingFPS: Int?               // nil = 非 ARKit 源或未运行
 }
 
 /// 形象场景：持有渲染器、正面相机、感知源与情绪状态机，按帧把姿态合成后交给渲染器。
@@ -128,28 +135,17 @@ final class AvatarScene {
     // 008 能耗与在场观测（仅调试面板打开时采集）
     var debugBackgroundPreview: DebugBackgroundPreview = .normal
     private(set) var powerDiagnostics: PowerDiagnostics?
+    private(set) var usesAwayBackground: Bool = false
+    private(set) var awayTimeoutSeconds: TimeInterval = PresenceTierPolicyParams.defaultAwayAfter
     @ObservationIgnored private var powerDiagnosticsTask: Task<Void, Never>?
-
-    // 008 US2 前置调研（R2 / R3 临时探测，默认完全静默）
-    enum R2FormatOverrideMode: String, CaseIterable, Identifiable {
-        case defaultFormat
-        case reduced30FPS
-
-        var id: String { rawValue }
-    }
-
-    private(set) var r2SupportedVideoFormats: [FaceTrackingVideoFormatInfo] = []
-    private(set) var r2SelectedReducedFormat: FaceTrackingVideoFormatInfo?
-    private(set) var r2ManualFormatMode: R2FormatOverrideMode = .defaultFormat
-    private(set) var isRunningR2SwitchBenchmark: Bool = false
-    private(set) var r2CompletedSwitches: Int = 0
-    let r2TargetSwitches: Int = 20
-    private(set) var r2BenchmarkStatusMessage: String?
-    private(set) var lastR2BenchmarkReport: FaceTrackingSwitchBenchmarkReport?
-    let brightnessR3Probe = BrightnessR3Probe()
-    @ObservationIgnored private var r2BenchmarkTask: Task<Void, Never>?
-    @ObservationIgnored private var r2FormatTask: Task<Void, Never>?
-    @ObservationIgnored private var r2FormatOperationGeneration: UInt64 = 0
+    @ObservationIgnored private var presenceTierPolicy = PresenceTierPolicy()
+    @ObservationIgnored private let brightnessController: ScreenBrightnessController
+    @ObservationIgnored private var wakeLatencyTracker = WakeLatencyTracker()
+    @ObservationIgnored private var lastAppliedPowerProfile: PowerProfile?
+    @ObservationIgnored private var lastPresenceEvaluatedAt: TimeInterval?
+    @ObservationIgnored private var isEventAssistantSpeaking = false
+    @ObservationIgnored private var isEventUserTurnActive = false
+    @ObservationIgnored private var lastObservedTurnPhase: TurnPhase = .idle
 
     // US4 手势与热状态只读观测（3A）
     private(set) var lastGestureEvent: GestureEvent?
@@ -255,8 +251,15 @@ final class AvatarScene {
         self.renderer = renderer
         self.root = renderer.root
         self.clock = clock
+        self.brightnessController = ScreenBrightnessController(clock: clock)
         self.perceptionSource = perceptionSource
         self.stateMachine = stateMachine ?? RuleBasedEmotionStateMachine(clock: clock)
+        self.brightnessController.onFirstRestoreWrite = { [weak self] writeTime in
+            guard let self else { return }
+            if let sample = self.wakeLatencyTracker.observeFirstRestoreWrite(at: writeTime) {
+                self.latencyRecorder.record(sample, metric: "M_wake")
+            }
+        }
         syncReactionCooldownToStateMachine()
         syncPoutSettingsToStateMachine()
 
@@ -323,6 +326,7 @@ final class AvatarScene {
         isConfiguredFromComposition = true
         self.composition = composition
         self.clock = composition.clock
+        self.brightnessController.updateClock(composition.clock)
         if self.perceptionSource == nil {
             self.perceptionSource = composition.makePerceptionSource()
         }
@@ -405,6 +409,9 @@ final class AvatarScene {
 
         if isSceneActive {
             setIdleTimerDisabled(true)
+            lastAppliedPowerProfile = nil
+            brightnessController.attachIfNeeded()
+            applyPowerProfileIfNeeded()
         }
         perceptionTask = Task { [weak self] in
             for await features in stream {
@@ -432,12 +439,9 @@ final class AvatarScene {
     }
 
     func stopPerception() {
+        brightnessController.restoreImmediately()
+        lastAppliedPowerProfile = nil
         stopPowerDiagnosticsPolling()
-        cancelR2SwitchBenchmark()
-        r2ManualFormatMode = .defaultFormat
-        if brightnessR3Probe.isMonitoringLifecycle {
-            brightnessR3Probe.restoreOriginalBrightnessAndStop()
-        }
         setIdleTimerDisabled(false)
         if isRunningStabilityTest {
             stopStabilityTest()
@@ -477,11 +481,17 @@ final class AvatarScene {
     }
 
     func handleBackground() async {
+        let backgroundNow = clock.now.timeIntervalSinceReferenceDate
+        brightnessController.restoreAndDetach()
+        wakeLatencyTracker.reset()
+        presenceTierPolicy.reset(at: backgroundNow)
+        lastPresenceEvaluatedAt = backgroundNow
+        isEventAssistantSpeaking = false
+        isEventUserTurnActive = false
+        lastObservedTurnPhase = .idle
+        usesAwayBackground = false
+        lastAppliedPowerProfile = nil
         stopPowerDiagnosticsPolling()
-        if isRunningR2SwitchBenchmark {
-            cancelR2SwitchBenchmark()
-        }
-        // R3-2 / R3-3 须观测系统原生后台恢复行为，此处严禁恢复 brightnessR3Probe 测试亮度。
         let backgroundGeneration = sceneLifecycle.enterBackground()
         setIdleTimerDisabled(false)
         #if DEBUG
@@ -534,7 +544,21 @@ final class AvatarScene {
     }
 
     func handleForeground() async {
+        let wasBackgrounded = !sceneLifecycle.isActive
         sceneLifecycle.enterForeground()
+        if wasBackgrounded {
+            let foregroundNow = clock.now.timeIntervalSinceReferenceDate
+            presenceTierPolicy.reset(at: foregroundNow)
+            lastPresenceEvaluatedAt = foregroundNow
+            wakeLatencyTracker.reset()
+            lastAppliedPowerProfile = nil
+        }
+        if isAvatarScreenVisible && isSceneActive {
+            brightnessController.attachIfNeeded()
+            if wasBackgrounded {
+                applyPowerProfileIfNeeded()
+            }
+        }
         firstGreetingFailureCount = 0
         lastFirstGreetingFailureAt = nil
         composition?.recoverMemory()
@@ -545,13 +569,17 @@ final class AvatarScene {
         }
         await startConversation()
         evaluateFirstGreetingTrigger()
-        if isDebugPanelPresented {
+        if isDebugPanelPresented && isSceneActive {
             startPowerDiagnosticsPolling()
+        }
+        if wasBackgrounded && isAvatarScreenVisible && isSceneActive {
+            applyPowerProfileIfNeeded()
         }
     }
 
     func setDebugPanelPresented(_ presented: Bool) {
         isDebugPanelPresented = presented
+        evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
         if isRunningStabilityTest {
             let now = clock.now.timeIntervalSinceReferenceDate
             if presented {
@@ -568,14 +596,10 @@ final class AvatarScene {
     }
 
     private func refreshPowerDiagnostics() {
-        let screenBrightness: Double?
+        let now = clock.now.timeIntervalSinceReferenceDate
+        let screenBrightness = brightnessController.currentScreenBrightness()
         let faceTrackingFPS: Int?
         #if os(iOS)
-        if let brightness = WindowSceneScreenResolver.activeScreen()?.brightness {
-            screenBrightness = Double(brightness)
-        } else {
-            screenBrightness = nil
-        }
         if let arkitSource = perceptionSource as? ARKitPerceptionSource {
             let fps = arkitSource.currentFaceTrackingFramesPerSecond
             faceTrackingFPS = fps > 0 ? fps : nil
@@ -583,14 +607,21 @@ final class AvatarScene {
             faceTrackingFPS = nil
         }
         #else
-        screenBrightness = nil
         faceTrackingFPS = nil
         #endif
 
+        let profile = lastAppliedPowerProfile ?? PowerProfileResolver.resolve(currentPowerConditions())
         let snapshot = PowerDiagnostics(
+            presenceTier: presenceTierPolicy.tier,
+            remainingUntilAway: presenceTierPolicy.remainingUntilAway(at: now),
+            awayTimeoutSeconds: awayTimeoutSeconds,
+            userBrightness: brightnessController.userBrightness,
             screenBrightness: screenBrightness,
+            isBrightnessSuspendedByUser: brightnessController.isSuspendedByUser,
             isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
             thermalState: ProcessInfo.processInfo.thermalState,
+            gestureCeilingHz: profile.gestureCeilingHz,
+            gestureScoutHz: profile.gestureScoutHz,
             gestureRateHz: effectiveGestureRateHz,
             faceTrackingFPS: faceTrackingFPS
         )
@@ -619,227 +650,111 @@ final class AvatarScene {
         powerDiagnosticsTask = nil
     }
 
-    // MARK: - 008 US2 前置调研（R2 临时探测控制）
+    // MARK: - 008 在场档位与能耗档案控制
 
-    func refreshR2VideoFormats() {
-        #if os(iOS)
-        let formats = ARKitPerceptionSource.supportedFaceTrackingVideoFormats()
-        r2SupportedVideoFormats = formats
-        r2SelectedReducedFormat = FaceTrackingVideoFormatSelector.selectReducedFormat(from: formats, targetFPS: 30)
-        if r2SelectedReducedFormat == nil, lastR2BenchmarkReport == nil {
-            lastR2BenchmarkReport = FaceTrackingSwitchBenchmarkReport.evaluate(
-                supportedFormats: formats,
-                samples: [],
-                requiredSwitchCount: r2TargetSwitches
-            )
+    func setAwayTimeoutSeconds(_ seconds: TimeInterval) {
+        presenceTierPolicy.params.awayAfter = seconds
+        awayTimeoutSeconds = presenceTierPolicy.params.awayAfter
+        evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+        if isDebugPanelPresented {
+            refreshPowerDiagnostics()
         }
-        #else
-        r2SupportedVideoFormats = []
-        r2SelectedReducedFormat = nil
-        #endif
-        refreshPowerDiagnostics()
     }
 
-    func setR2ManualFormatMode(_ mode: R2FormatOverrideMode) {
-        guard !isRunningR2SwitchBenchmark else { return }
-        #if os(iOS)
-        guard let arkitSource = perceptionSource as? ARKitPerceptionSource else {
-            r2BenchmarkStatusMessage = "当前未使用 ARKit 感知源"
-            return
-        }
-        let targetIndex: Int?
-        switch mode {
-        case .defaultFormat:
-            targetIndex = nil
-        case .reduced30FPS:
-            guard let reduced = r2SelectedReducedFormat else {
-                r2BenchmarkStatusMessage = "未找到 30 fps 候选格式"
-                return
-            }
-            targetIndex = reduced.id
-        }
-        r2FormatOperationGeneration &+= 1
-        let generation = r2FormatOperationGeneration
-        r2FormatTask?.cancel()
-        r2FormatTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let appliedFPS = await arkitSource.applyProbeVideoFormat(index: targetIndex)
-            guard !Task.isCancelled,
-                  self.r2FormatOperationGeneration == generation,
-                  !self.isRunningR2SwitchBenchmark
-            else { return }
-            self.r2FormatTask = nil
-            if let appliedFPS {
-                self.r2ManualFormatMode = mode
-                self.r2BenchmarkStatusMessage = "已手动切至 \(appliedFPS) fps"
-                self.refreshPowerDiagnostics()
-            } else {
-                self.r2BenchmarkStatusMessage = "切换失败（ARSession 未运行或处于中断）"
-            }
-        }
-        #else
-        r2BenchmarkStatusMessage = "当前平台不支持 ARKit 格式切换"
-        #endif
+    func recordTouchPresence() {
+        recordPresenceEvent(.touch)
     }
 
-    func startR2SwitchBenchmark() {
-        guard !isRunningR2SwitchBenchmark else { return }
-        #if os(iOS)
-        if r2SupportedVideoFormats.isEmpty {
-            refreshR2VideoFormats()
-        }
-        guard let arkitSource = perceptionSource as? ARKitPerceptionSource else {
-            r2BenchmarkStatusMessage = "当前未使用 ARKit 感知源"
-            return
-        }
-        guard let reduced = r2SelectedReducedFormat else {
-            r2BenchmarkStatusMessage = "当前设备不支持 30 fps 人脸追踪格式"
-            lastR2BenchmarkReport = FaceTrackingSwitchBenchmarkReport.evaluate(
-                supportedFormats: r2SupportedVideoFormats,
-                samples: [],
-                requiredSwitchCount: r2TargetSwitches
-            )
-            return
-        }
-        guard isFaceTracked else {
-            r2BenchmarkStatusMessage = "请正对摄像头确认人脸已追踪后再开始"
-            return
-        }
-
-        let formatsSnapshot = r2SupportedVideoFormats
-        let targetCount = r2TargetSwitches
-
-        r2FormatTask?.cancel()
-        r2FormatTask = nil
-        r2FormatOperationGeneration &+= 1
-        let generation = r2FormatOperationGeneration
-        isRunningR2SwitchBenchmark = true
-        r2CompletedSwitches = 0
-        r2ManualFormatMode = .defaultFormat
-        r2BenchmarkStatusMessage = "预热中（等待追踪稳定）…"
-
-        r2BenchmarkTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            var isAtReduced = false
-            var abortedMessage: String?
-            defer {
-                if self.r2FormatOperationGeneration == generation {
-                    arkitSource.setR2SwitchTrackingEnabled(false)
-                    self.isRunningR2SwitchBenchmark = false
-                    self.r2ManualFormatMode = .defaultFormat
-                    self.r2BenchmarkTask = nil
-                    self.refreshPowerDiagnostics()
-                }
-            }
-
-            _ = await arkitSource.applyProbeVideoFormat(index: nil)
-            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
-            arkitSource.setR2SwitchTrackingEnabled(true)
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
-
-            var collectedSamples: [FaceTrackingSwitchSample] = []
-            collectedSamples.reserveCapacity(targetCount)
-
-            for i in 1...targetCount {
-                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
-                let toReduced = (i % 2 == 1)
-                let targetIndex: Int? = toReduced ? reduced.id : nil
-                let fromFPS = arkitSource.currentFaceTrackingFramesPerSecond
-                let startedAttending = (self.currentStateKind == .attending)
-                self.r2BenchmarkStatusMessage = "切换中 \(i)/\(targetCount)（\(toReduced ? "→ 30 fps" : "→ 默认")）…"
-
-                guard await arkitSource.applyProbeVideoFormat(
-                    index: targetIndex,
-                    beginSwitchIndex: i,
-                    fromFPS: fromFPS
-                ) != nil else {
-                    abortedMessage = "第 \(i) 次切换失败（ARSession 未运行或中断中），已中止"
-                    break
-                }
-                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
-                isAtReduced = toReduced
-                self.refreshPowerDiagnostics()
-
-                var leftAttending = false
-                for _ in 0..<15 {
-                    if Task.isCancelled || self.r2FormatOperationGeneration != generation { break }
-                    try? await Task.sleep(for: .milliseconds(100))
-                    if startedAttending && self.currentStateKind != .attending {
-                        leftAttending = true
-                    }
-                }
-                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { break }
-
-                if let sample = arkitSource.finishR2SwitchWindow(sawStateMachineLeave: leftAttending) {
-                    collectedSamples.append(sample)
-                }
-                self.r2CompletedSwitches = i
-            }
-
-            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
-
-            if isAtReduced || abortedMessage != nil {
-                _ = await arkitSource.applyProbeVideoFormat(index: nil)
-            }
-            guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
-            arkitSource.setR2SwitchTrackingEnabled(false)
-
-            let report = FaceTrackingSwitchBenchmarkReport.evaluate(
-                supportedFormats: formatsSnapshot,
-                samples: collectedSamples,
-                requiredSwitchCount: targetCount
-            )
-            self.lastR2BenchmarkReport = report
-            if let abortedMessage {
-                self.r2BenchmarkStatusMessage = abortedMessage
-            } else {
-                self.r2BenchmarkStatusMessage = report.gatePassed
-                    ? "20 次切换压测完成：通过 T024 门禁"
-                    : "20 次切换压测完成：未通过 T024 门禁"
-            }
-        }
-        #else
-        r2BenchmarkStatusMessage = "当前平台不支持 ARKit 切换压测"
-        #endif
+    private func recordPresenceEvent(_ event: PresenceEvent) {
+        let now = clock.now.timeIntervalSinceReferenceDate
+        wakeLatencyTracker.reset()
+        _ = presenceTierPolicy.record(event, at: now)
+        lastPresenceEvaluatedAt = now
+        applyPowerProfileIfNeeded()
     }
 
-    func cancelR2SwitchBenchmark() {
-        let wasRunning = isRunningR2SwitchBenchmark || r2BenchmarkTask != nil
-        r2FormatOperationGeneration &+= 1
-        let generation = r2FormatOperationGeneration
-        r2BenchmarkTask?.cancel()
-        r2BenchmarkTask = nil
-        r2FormatTask?.cancel()
-        r2FormatTask = nil
-        isRunningR2SwitchBenchmark = false
-        r2ManualFormatMode = .defaultFormat
-        guard wasRunning else { return }
-        r2BenchmarkStatusMessage = "压测已取消（完成 \(r2CompletedSwitches)/\(r2TargetSwitches)）"
-        #if os(iOS)
-        if let arkitSource = perceptionSource as? ARKitPerceptionSource {
-            arkitSource.setR2SwitchTrackingEnabled(false)
-            r2FormatTask = Task { @MainActor [weak self] in
-                guard let self, self.r2FormatOperationGeneration == generation else { return }
-                _ = await arkitSource.applyProbeVideoFormat(index: nil)
-                guard !Task.isCancelled, self.r2FormatOperationGeneration == generation else { return }
-                self.r2FormatTask = nil
-                self.refreshPowerDiagnostics()
-            }
-        }
-        #endif
-    }
-
-    func r2ReportMarkdown() -> String {
-        let report = lastR2BenchmarkReport ?? FaceTrackingSwitchBenchmarkReport.evaluate(
-            supportedFormats: r2SupportedVideoFormats,
-            samples: [],
-            requiredSwitchCount: r2TargetSwitches
+    private func currentPresenceInputs(isFaceTracked: Bool) -> PresenceInputs {
+        let engineSpeaking = isConversationRunning && conversationDiagnostics.turnPhase == .speaking
+        let engineTurnActive = isConversationRunning
+            && (conversationDiagnostics.turnPhase == .listening || conversationDiagnostics.turnPhase == .thinking)
+        return PresenceInputs(
+            isFaceTracked: isFaceTracked,
+            isAssistantSpeaking: isEventAssistantSpeaking || engineSpeaking,
+            isUserTurnActive: isEventUserTurnActive || engineTurnActive,
+            isDebugPanelPresented: isDebugPanelPresented,
+            isPhotoFlowActive: false
         )
-        return report.summaryMarkdown(
-            trackLatencyCount: latencyRecorder.count(for: "M_track"),
-            trackP50Seconds: latencyRecorder.p50(for: "M_track"),
-            trackP90Seconds: latencyRecorder.p90(for: "M_track")
+    }
+
+    private func currentPowerConditions() -> PowerConditions {
+        PowerConditions(
+            tier: presenceTierPolicy.tier,
+            thermalState: thermalState,
+            isLowPowerModeEnabled: false,
+            isPhotoFlowLocked: false,
+            configuredGestureHz: 12.0,
+            supportsReducedFaceTrackingRate: false,
+            supportsReducedRenderRate: false
+        )
+    }
+
+    private func evaluatePresenceTier(isFaceTracked: Bool? = nil, at now: TimeInterval) {
+        let tracked = isFaceTracked ?? self.isFaceTracked
+        let previousTier = presenceTierPolicy.tier
+        let inputs = currentPresenceInputs(isFaceTracked: tracked)
+        let newTier = presenceTierPolicy.update(inputs, at: now)
+        lastPresenceEvaluatedAt = now
+
+        if previousTier == .away && newTier == .present && (inputs.hasHoldSignal || !tracked) {
+            wakeLatencyTracker.reset()
+        }
+
+        applyPowerProfileIfNeeded()
+
+        if previousTier == .away && newTier == .present {
+            wakeLatencyTracker.reset()
+        }
+    }
+
+    private func applyPowerProfileIfNeeded() {
+        let profile = PowerProfileResolver.resolve(currentPowerConditions())
+        let effectiveDimmed = profile.isDisplayDimmed && isAvatarScreenVisible && isSceneActive
+        let effectiveAwayBackground = profile.usesAwayBackground && isAvatarScreenVisible && isSceneActive
+
+        if lastAppliedPowerProfile?.gestureCeilingHz != profile.gestureCeilingHz
+            || lastAppliedPowerProfile?.gestureScoutHz != profile.gestureScoutHz
+        {
+            perceptionSource?.setGestureRates(
+                ceilingHz: profile.gestureCeilingHz,
+                scoutHz: profile.gestureScoutHz
+            )
+            #if os(iOS)
+            if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+                let latestGestureHz = arkitSource.effectiveGestureRateHz
+                if effectiveGestureRateHz != latestGestureHz {
+                    effectiveGestureRateHz = latestGestureHz
+                }
+            }
+            #endif
+        }
+
+        if lastAppliedPowerProfile?.isDisplayDimmed != effectiveDimmed
+            || brightnessController.isDimmedRequested != effectiveDimmed
+        {
+            _ = brightnessController.setDimmed(effectiveDimmed)
+        }
+
+        if usesAwayBackground != effectiveAwayBackground {
+            usesAwayBackground = effectiveAwayBackground
+        }
+
+        lastAppliedPowerProfile = PowerProfile(
+            gestureCeilingHz: profile.gestureCeilingHz,
+            gestureScoutHz: profile.gestureScoutHz,
+            faceTrackingRate: profile.faceTrackingRate,
+            renderRate: profile.renderRate,
+            isDisplayDimmed: effectiveDimmed,
+            usesAwayBackground: effectiveAwayBackground
         )
     }
 
@@ -942,15 +857,31 @@ final class AvatarScene {
     func handleScreenAppear() {
         let wasVisible = isAvatarScreenVisible
         isAvatarScreenVisible = true
+        let now = clock.now.timeIntervalSinceReferenceDate
         if !wasVisible {
             firstGreetingFailureCount = 0
             lastFirstGreetingFailureAt = nil
+            presenceTierPolicy.reset(at: now)
+            lastPresenceEvaluatedAt = now
+            lastAppliedPowerProfile = nil
         }
+        if isSceneActive {
+            brightnessController.attachIfNeeded()
+        }
+        applyPowerProfileIfNeeded()
         evaluateFirstGreetingTrigger()
     }
 
     func handleScreenDisappear() {
         isAvatarScreenVisible = false
+        wakeLatencyTracker.reset()
+        if !isDebugPanelPresented {
+            brightnessController.restoreAndDetach()
+        } else {
+            brightnessController.restoreImmediately()
+        }
+        usesAwayBackground = false
+        lastAppliedPowerProfile = nil
         if !isDebugPanelPresented {
             #if DEBUG
             cancelTTSNetworkProbe()
@@ -1021,15 +952,30 @@ final class AvatarScene {
         } else {
             let currentThermal = ProcessInfo.processInfo.thermalState
             thermalState = currentThermal
-            effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: 12.0, thermalState: currentThermal)
+            let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+            effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
             detectedHandCount = 0
         }
         #else
         let currentThermal = ProcessInfo.processInfo.thermalState
         thermalState = currentThermal
-        effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: 12.0, thermalState: currentThermal)
+        let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+        effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
         detectedHandCount = 0
         #endif
+
+        if features.gesture != nil {
+            recordPresenceEvent(.gesture)
+        }
+        wakeLatencyTracker.observeFaceFrame(
+            isFaceTracked: features.isFaceTracked,
+            tier: presenceTierPolicy.tier,
+            at: features.timestamp
+        )
+        evaluatePresenceTier(
+            isFaceTracked: features.isFaceTracked,
+            at: clock.now.timeIntervalSinceReferenceDate
+        )
 
         if canMeasureTrackLatency {
             trackLatencyTracker.observeFacePosition(
@@ -1089,6 +1035,7 @@ final class AvatarScene {
         trackLatencyTracker.reset()
         reflexLatencyTracker.reset()
         feedbackLatencyTracker.reset()
+        wakeLatencyTracker.reset()
     }
 
     // MARK: - M2 语音对话生命周期与调参
@@ -1242,6 +1189,9 @@ final class AvatarScene {
         turnRecorder = nil
         isConversationRunning = false
         conversationStatusMessage = nil
+        isEventAssistantSpeaking = false
+        isEventUserTurnActive = false
+        lastObservedTurnPhase = .idle
         mergedConversationMetricTurnIDs.removeAll()
         if resetAvatarState {
             resetConversationState()
@@ -1452,6 +1402,14 @@ final class AvatarScene {
             for await snapshot in diagnostics {
                 guard let self, !Task.isCancelled else { break }
                 self.conversationDiagnostics = snapshot
+                if self.lastObservedTurnPhase != .idle && snapshot.turnPhase == .idle {
+                    self.isEventAssistantSpeaking = false
+                    self.isEventUserTurnActive = false
+                }
+                if snapshot.turnPhase != self.lastObservedTurnPhase {
+                    self.lastObservedTurnPhase = snapshot.turnPhase
+                    self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
+                }
                 self.mergeCompletedConversationMetrics(from: snapshot)
                 self.evaluateFirstGreetingTrigger()
             }
@@ -1673,6 +1631,25 @@ final class AvatarScene {
 
     private func enqueueConversationItem(_ item: ConversationQueueItem) {
         switch item {
+        case .event(.userSpeechStarted):
+            isEventUserTurnActive = true
+            recordPresenceEvent(.userSpeechStarted)
+        case .event(.assistantSpeechStarted):
+            isEventAssistantSpeaking = true
+            evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+        case .event(.assistantSpeechEnded), .event(.assistantSpeechInterrupted(_)):
+            isEventAssistantSpeaking = false
+            isEventUserTurnActive = false
+            evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+        case .reset:
+            isEventAssistantSpeaking = false
+            isEventUserTurnActive = false
+            evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+        default:
+            break
+        }
+
+        switch item {
         case .event(.userSpeechStarted), .event(.assistantSpeechEnded), .event(.assistantCueEnded):
             pendingConversationItems.removeAll { existing in
                 if case .event(.assistantAudioLevel) = existing { return true }
@@ -1827,6 +1804,9 @@ final class AvatarScene {
         conversationEventTask?.cancel()
         conversationEventTask = nil
         pendingConversationItems.removeAll()
+        isEventAssistantSpeaking = false
+        isEventUserTurnActive = false
+        lastObservedTurnPhase = .idle
         feedbackLatencyTracker.reset()
         enqueueConversationItem(.reset)
     }
@@ -2257,6 +2237,14 @@ final class AvatarScene {
         } else {
             reflexLatencyTracker.reset()
         }
+
+        if !freezeIdle,
+           isAvatarScreenVisible,
+           isSceneActive,
+           lastPresenceEvaluatedAt == nil || now - (lastPresenceEvaluatedAt ?? 0) >= 1.0
+        {
+            evaluatePresenceTier(isFaceTracked: perceptionTask != nil ? isFaceTracked : false, at: now)
+        }
     }
 
     /// 按模型包围盒放一台正面相机，留 20% 边距。
@@ -2279,6 +2267,8 @@ struct AvatarScreen: View {
     @State private var scene = AvatarScene()
     @State private var isShowingDebugPanel = false
     @State private var dismissedStaleRevision: UInt64?
+    @GestureState private var isScreenTouchActive = false
+    @State private var isShowingAwayBackground = false
 
     var body: some View {
         RealityView { (content: inout RealityViewCameraContent) in
@@ -2292,6 +2282,25 @@ struct AvatarScreen: View {
         // 浅色背景贴近 review 图的观感；深色模式保持深底，避免导航栏/状态栏对比度问题。
         .background(backgroundColor)
         .ignoresSafeArea()
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .updating($isScreenTouchActive) { _, state, _ in
+                    state = true
+                }
+        )
+        .onChange(of: isScreenTouchActive) { wasActive, isActive in
+            if !wasActive && isActive {
+                scene.recordTouchPresence()
+            }
+        }
+        .onChange(of: scene.usesAwayBackground) { _, isAway in
+            let duration = isAway
+                ? BrightnessTransitionParams.defaultDimDuration
+                : BrightnessTransitionParams.defaultRestoreDuration
+            withAnimation(.linear(duration: duration)) {
+                isShowingAwayBackground = isAway
+            }
+        }
         .task {
             if let composition {
                 scene.configure(from: composition)
@@ -2301,6 +2310,7 @@ struct AvatarScreen: View {
         }
         .onAppear {
             scene.handleScreenAppear()
+            isShowingAwayBackground = scene.usesAwayBackground
         }
         .onDisappear {
             scene.handleScreenDisappear()
@@ -2546,7 +2556,14 @@ struct AvatarScreen: View {
     private var backgroundColor: Color {
         switch scene.debugBackgroundPreview {
         case .normal:
-            return colorScheme == .dark ? Color(white: 0.10) : Color(red: 0.94, green: 0.95, blue: 0.97)
+            if isShowingAwayBackground {
+                return colorScheme == .dark
+                    ? Color(red: 0.03, green: 0.03, blue: 0.04)
+                    : Color(red: 0.10, green: 0.11, blue: 0.13)
+            }
+            return colorScheme == .dark
+                ? Color(red: 0.10, green: 0.10, blue: 0.10)
+                : Color(red: 0.94, green: 0.95, blue: 0.97)
         case .dark:
             return Color(red: 0.10, green: 0.11, blue: 0.13)
         case .nearBlack:

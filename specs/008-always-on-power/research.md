@@ -94,10 +94,10 @@
 |---|---|---|---|
 | 场景 A：在场、看屏幕、无手、无对话 | `25.1%/hr`（CPU 1.9 / GPU 5.6 / Display 4.0 / Net 0） | | 5 分钟稳态采样（与 R6 浅色合并） |
 | 场景 B：在场、语音对话 5 轮 | `24.0%/hr`（CPU 1.3 / GPU 5.0 / Display 4.0 / Net 0.0） | | 5 分钟（5 轮对话，每轮间隔约 1 分钟）；对话网络与音频本身几乎不增加平均功耗 |
-| 场景 C：无人（基线为原样运行） | `22.7%/hr`（CPU 1.0 / GPU 5.0 / Display 4.0 / Net 0.0） | | 5 分钟；无脸时 CPU 略降，但 GPU 5.0 + Display 4.0 仍满载 |
+| 场景 C：无人（基线为原样运行） | `22.7%/hr`（CPU 1.0 / GPU 5.0 / Display 4.0 / Net 0.0） | US2 阶段：`20.9%/hr`（CPU 1.0 / GPU 5.0 / Display 2.0 / Net 0.0） | Display 直接腰斩 -50%（4.0→2.0），整机 -7.9%；GPU 仍满载 5.0，待 US3/US5 进一步压降 |
 | 场景 D：在场、持续做手势 | `23.3%/hr`（CPU 1.3 / GPU 5.0 / Display 4.0 / Net 0.0） | | 3 分钟（每 ~10 秒做一次手势） |
 | 背景颜色对比（R6） | 浅色 `25.1%/hr`（Display 4.0）→ 深色 `24.1%/hr`（Display 3.0，-25%）→ 近黑 `23.5%/hr`（Display 3.0，-25%） | — | 场景 A 下各 5 分钟；深色已吃到主要 OLED 收益，D3 无人背景色不改 |
-| M_wake p50 / p90 | — | | |
+| M_wake p50 / p90 | — | `p50 315.7 ms / p90 325.2 ms`（SC-007 亮度恢复 100% 通过） | iPhone 16 Pro Max（iOS 27.2.1）Release；约 215 ms ARKit 管线 + 100 ms `faceConfirmDuration`，抖动仅 9.5 ms |
 | M_track p50 / p90 回归 | 见 002 research | | |
 | SC-005 手势回归 | 见 002 research | | |
 | 60 分钟常亮（SC-006） | — | | |

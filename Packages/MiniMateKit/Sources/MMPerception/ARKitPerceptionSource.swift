@@ -45,8 +45,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         var sessionInterruptionCount: Int = 0
         var thermalSessionInterruptionCount: Int = 0
         var faceTrackingFramesPerSecond: Int = 0
-        var probeVideoFormatIndex: Int? = nil
-        var r2SwitchTracker: FaceTrackingSwitchWindowTracker? = nil
     }
 
     private let clock: any MMCore.Clock
@@ -139,116 +137,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
     /// 当前运行配置的人脸追踪帧率（未运行为 0）。
     public var currentFaceTrackingFramesPerSecond: Int {
         state.withLock { $0.faceTrackingFramesPerSecond }
-    }
-
-    // MARK: - 008 R2 临时探测（T018）
-
-    public static func supportedFaceTrackingVideoFormats() -> [FaceTrackingVideoFormatInfo] {
-        let formats = ARFaceTrackingConfiguration.supportedVideoFormats
-        guard !formats.isEmpty else { return [] }
-        let defaultFormat = makeConfiguration().videoFormat
-        let defaultIndex = formats.firstIndex(where: { $0 == defaultFormat })
-            ?? formats.firstIndex(where: {
-                $0.framesPerSecond == defaultFormat.framesPerSecond
-                    && $0.imageResolution == defaultFormat.imageResolution
-                    && $0.captureDeviceType == defaultFormat.captureDeviceType
-                    && $0.isVideoHDRSupported == defaultFormat.isVideoHDRSupported
-            })
-
-        return formats.enumerated().map { idx, format in
-            FaceTrackingVideoFormatInfo(
-                id: idx,
-                framesPerSecond: format.framesPerSecond,
-                width: Int(format.imageResolution.width.rounded()),
-                height: Int(format.imageResolution.height.rounded()),
-                captureDeviceType: format.captureDeviceType.rawValue,
-                isVideoHDRSupported: format.isVideoHDRSupported,
-                isRecommendedForHighResolutionFrameCapturing: format.isRecommendedForHighResolutionFrameCapturing,
-                isDefault: idx == defaultIndex
-            )
-        }
-    }
-
-    /// 开启或关闭切换中断追踪器；关闭时立即清空追踪器，正常路径零额外开销。
-    public func setR2SwitchTrackingEnabled(_ enabled: Bool) {
-        state.withLock { s in
-            if enabled {
-                if s.r2SwitchTracker == nil {
-                    s.r2SwitchTracker = FaceTrackingSwitchWindowTracker()
-                }
-            } else {
-                s.r2SwitchTracker = nil
-            }
-        }
-    }
-
-    /// 在运行中的 ARSession 上应用指定视频格式（`index == nil` 表示恢复默认格式），使用 `options: []`（不带 `.resetTracking`）。
-    /// 在 `sessionQueue` 串行执行；若同时传入 `beginSwitchIndex` 与 `fromFPS`，在调用 `session.run` 前记录窗口起点。
-    /// 返回实际配置的目标 fps；若会话未运行、处于系统中断或索引越界，返回 nil（不抛异常、不静默伪造成功）。
-    public func applyProbeVideoFormat(
-        index: Int?,
-        beginSwitchIndex: Int? = nil,
-        fromFPS: Int? = nil
-    ) async -> Int? {
-        if let index {
-            let formats = ARFaceTrackingConfiguration.supportedVideoFormats
-            guard formats.indices.contains(index) else { return nil }
-        }
-        return await withCheckedContinuation { continuation in
-            sessionQueue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                if let index {
-                    let formats = ARFaceTrackingConfiguration.supportedVideoFormats
-                    guard formats.indices.contains(index) else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                }
-                let configuration = Self.makeConfiguration(videoFormatIndex: index)
-                let targetFPS = configuration.videoFormat.framesPerSecond
-                let switchUptime = ProcessInfo.processInfo.systemUptime
-
-                let boxedSession: UncheckedBox<ARSession>? = self.state.withLock { s in
-                    if index == nil {
-                        s.probeVideoFormatIndex = nil
-                    }
-                    guard s.isRunning, !s.isInterrupted, let activeSession = s.session else {
-                        return nil
-                    }
-                    let previousFPS = s.faceTrackingFramesPerSecond
-                    s.probeVideoFormatIndex = index
-                    s.faceTrackingFramesPerSecond = targetFPS
-                    if let switchIndex = beginSwitchIndex {
-                        let resolvedFromFPS = fromFPS ?? previousFPS
-                        s.r2SwitchTracker?.beginSwitch(
-                            index: switchIndex,
-                            fromFPS: resolvedFromFPS,
-                            toFPS: targetFPS,
-                            at: switchUptime
-                        )
-                    }
-                    return activeSession
-                }
-
-                guard let boxedSession else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                boxedSession.value.run(configuration, options: [])
-                continuation.resume(returning: targetFPS)
-            }
-        }
-    }
-
-    /// 结束当前 R2 切换窗口并返回样本；追踪器未启用或无活跃窗口时返回 nil。
-    public func finishR2SwitchWindow(sawStateMachineLeave: Bool) -> FaceTrackingSwitchSample? {
-        let uptime = ProcessInfo.processInfo.systemUptime
-        return state.withLock { s in
-            s.r2SwitchTracker?.finishSwitch(at: uptime, sawStateMachineLeave: sawStateMachineLeave)
-        }
     }
 
     public func setGestureRate(_ hz: Double) {
@@ -352,8 +240,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
             s.faceTrackingFramesPerSecond = configuredFPS
-            s.probeVideoFormatIndex = nil
-            s.r2SwitchTracker = nil
             for id in s.continuations.keys {
                 s.continuations[id]?.recoveredGesture = nil
             }
@@ -394,8 +280,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
             s.faceTrackingFramesPerSecond = 0
-            s.probeVideoFormatIndex = nil
-            s.r2SwitchTracker = nil
             let active = s.continuations.values.map(\.continuation)
             s.continuations.removeAll()
             return (currentSession, currentObserver, active)
@@ -473,7 +357,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastTimestamp = timestamp
             let currentGens = (run: s.runGeneration, gestureReset: s.gestureResetGeneration)
             s.isFaceCurrentlyTracked = (extractedFace != nil)
-            s.r2SwitchTracker?.observeFrame(at: uptime, isFaceTracked: s.isFaceCurrentlyTracked)
             if !s.isFaceCurrentlyTracked {
                 s.lastVisionFaceBox = nil
                 s.lastVisionFaceBoxAt = nil
@@ -666,7 +549,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         state.withLock { s in
             guard s.isRunning, s.session?.value === boxed.value else { return }
             s.isInterrupted = true
-            s.r2SwitchTracker?.observeSessionInterruption()
             s.sessionInterruptionCount += 1
             if s.thermalState == .serious || s.thermalState == .critical {
                 s.thermalSessionInterruptionCount += 1
@@ -692,11 +574,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
 
     fileprivate func handleSessionInterruptionEnded(_ session: ARSession) {
         let boxed = UncheckedBox(value: session)
-        let probeIndex: Int? = state.withLock { s in
-            guard s.isRunning, s.session?.value === boxed.value else { return nil }
-            return s.probeVideoFormatIndex
-        }
-        let configuration = Self.makeConfiguration(videoFormatIndex: probeIndex)
+        let configuration = Self.makeConfiguration()
         let configuredFPS = configuration.videoFormat.framesPerSecond
         let shouldResume = state.withLock { s -> Bool in
             guard s.isRunning, s.session?.value === boxed.value else { return false }
@@ -790,16 +668,10 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         return box.isValid ? box : nil
     }
 
-    private static func makeConfiguration(videoFormatIndex: Int? = nil) -> ARFaceTrackingConfiguration {
+    private static func makeConfiguration() -> ARFaceTrackingConfiguration {
         let config = ARFaceTrackingConfiguration()
         config.isLightEstimationEnabled = false
         config.maximumNumberOfTrackedFaces = 1
-        if let index = videoFormatIndex {
-            let formats = ARFaceTrackingConfiguration.supportedVideoFormats
-            if formats.indices.contains(index) {
-                config.videoFormat = formats[index]
-            }
-        }
         return config
     }
 

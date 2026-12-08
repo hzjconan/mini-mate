@@ -279,12 +279,32 @@ struct AvatarDebugPanel: View {
 
             Section("能耗与在场（008）") {
                 if let d = scene.powerDiagnostics {
-                    LabeledContent("屏幕亮度", value: d.screenBrightness.map { String(format: "%.2f", $0) } ?? "—")
+                    LabeledContent("档位", value: d.presenceTier == .present ? "present（在场）" : "away（无人）")
+                    LabeledContent("距进入无人档", value: formatRemainingUntilAway(d))
+                    LabeledContent("亮度（原值 / 当前值）", value: formatBrightnessPair(d))
+                    LabeledContent("手势采样率", value: formatPowerGestureRates(d))
+                    LabeledContent("人脸追踪帧率", value: d.faceTrackingFPS.map { "\($0) fps（默认 60）" } ?? "—")
                     LabeledContent("低电量模式", value: d.isLowPowerModeEnabled ? "开" : "关")
-                    LabeledContent("热状态 / 手势采样率", value: formatThermalRate(state: d.thermalState, rateHz: d.gestureRateHz))
-                    LabeledContent("人脸追踪帧率", value: d.faceTrackingFPS.map { "\($0) fps" } ?? "—")
+                    LabeledContent("热状态", value: formatThermalState(d.thermalState))
                 } else {
                     Text("采集中…").font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("无人判定时长")
+                        Spacer()
+                        Text(formatClockDuration(scene.awayTimeoutSeconds))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { scene.awayTimeoutSeconds },
+                            set: { scene.setAwayTimeoutSeconds($0) }
+                        ),
+                        in: 10.0...600.0,
+                        step: 10.0
+                    )
                 }
                 Picker("背景预览（R6 测量用）", selection: Binding(
                     get: { scene.debugBackgroundPreview },
@@ -295,9 +315,6 @@ struct AvatarDebugPanel: View {
                     Text("近黑").tag(DebugBackgroundPreview.nearBlack)
                 }
                 .pickerStyle(.segmented)
-                NavigationLink("US2 前置调研（R2 / R3）") {
-                    PowerResearchProbeView(scene: scene)
-                }
             }
 
             Section("镜像检测（SC-004，30 s）") {
@@ -494,10 +511,11 @@ struct AvatarDebugPanel: View {
                 }
             }
 
-            Section("指标（M_track / M_reflex / M_feedback）") {
+            Section("指标（M_track / M_reflex / M_feedback / M_wake）") {
                 let trackCount = scene.latencyRecorder.count(for: "M_track")
                 let reflexCount = scene.latencyRecorder.count(for: "M_reflex")
                 let feedbackCount = scene.latencyRecorder.count(for: "M_feedback")
+                let wakeCount = scene.latencyRecorder.count(for: "M_wake")
 
                 LabeledContent("M_track 样本数", value: "\(trackCount)")
                 LabeledContent("M_track p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_track")))
@@ -512,7 +530,11 @@ struct AvatarDebugPanel: View {
                 LabeledContent("M_feedback p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_feedback")))
                 LabeledContent("M_feedback p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_feedback")))
 
-                if trackCount > 0 || reflexCount > 0 || feedbackCount > 0 {
+                LabeledContent("M_wake 样本数", value: "\(wakeCount)")
+                LabeledContent("M_wake p50", value: formatMilliseconds(scene.latencyRecorder.p50(for: "M_wake")))
+                LabeledContent("M_wake p90", value: formatMilliseconds(scene.latencyRecorder.p90(for: "M_wake")))
+
+                if trackCount > 0 || reflexCount > 0 || feedbackCount > 0 || wakeCount > 0 {
                     ShareLink(item: scene.metricsCSV()) {
                         Label("导出指标 CSV", systemImage: "square.and.arrow.up")
                     }
@@ -948,18 +970,46 @@ struct AvatarDebugPanel: View {
         return String(format: "%@ (%.2f)", event.kind.rawValue, event.confidence)
     }
 
-    private func formatThermalRate(state: ProcessInfo.ThermalState, rateHz: Double) -> String {
-        let stateName: String = switch state {
+    private func formatThermalState(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
         case .nominal: "nominal"
         case .fair: "fair"
         case .serious: "serious"
         case .critical: "critical"
         @unknown default: "unknown"
         }
+    }
+
+    private func formatThermalRate(state: ProcessInfo.ThermalState, rateHz: Double) -> String {
+        let stateName = formatThermalState(state)
         if rateHz <= 0 {
             return "\(stateName) · 0 Hz (已暂停)"
         }
         return String(format: "%@ · %.0f Hz", stateName, rateHz)
+    }
+
+    private func formatRemainingUntilAway(_ d: PowerDiagnostics) -> String {
+        if let remaining = d.remainingUntilAway {
+            return formatClockDuration(remaining)
+        }
+        if d.presenceTier == .away {
+            return "已进入无人档"
+        }
+        return "冻结中（关闭后按 \(formatClockDuration(d.awayTimeoutSeconds)) 计时）"
+    }
+
+    private func formatBrightnessPair(_ d: PowerDiagnostics) -> String {
+        let orig = d.userBrightness.map { String(format: "%.2f", $0) } ?? "—"
+        let curr = d.screenBrightness.map { String(format: "%.2f", $0) } ?? "—"
+        let suffix = d.isBrightnessSuspendedByUser ? "（用户覆盖）" : ""
+        return "原值 \(orig) / 当前 \(curr)\(suffix)"
+    }
+
+    private func formatPowerGestureRates(_ d: PowerDiagnostics) -> String {
+        if d.gestureRateHz <= 0 {
+            return String(format: "上限 %.0f / 巡检 %.0f / 当前 0 Hz（已暂停）", d.gestureCeilingHz, d.gestureScoutHz)
+        }
+        return String(format: "上限 %.0f / 巡检 %.0f / 当前 %.0f Hz", d.gestureCeilingHz, d.gestureScoutHz, d.gestureRateHz)
     }
 
     private func formatGestureDiagnostics(_ d: HandGestureClassifier.DebugSnapshot) -> String {

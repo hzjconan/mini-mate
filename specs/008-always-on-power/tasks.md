@@ -67,14 +67,14 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 ### Implementation
 
-- [ ] T020 [US2] `App/MiniMate/Power/ScreenBrightnessController.swift`：持有 `BrightnessSession`，3 s 调暗 / 0.3 s 恢复的过渡（仅过渡期间步进）、亮度变化通知、`restore()`（contracts/presence-power.md A-1、A-2）
-- [ ] T021 [US2] `AvatarScene` 接入 `PresenceTierPolicy`：在 `handleIncomingFeatures` 中求值；对话事件维护 `isAssistantSpeaking` / `isUserTurnActive` 并把 `userSpeechStarted` 记为事件；手势事件记为事件；调试面板打开作为持续信号；无摄像头权限时 `tick()` 1 Hz 兜底求值（A-5）
-- [ ] T022 [US2] `AvatarScreen`：外层 `simultaneousGesture(DragGesture(minimumDistance: 0))` 记录 `.touch`；背景按 `usesAwayBackground` 与配色方案插值过渡（D3）
-- [ ] T023 [US2] `AvatarScene` 解析并下发 `PowerProfile`：结果变化时才调用 `ScreenBrightnessController` 与 `perceptionSource.setGestureRates`；`handleScreenDisappear` / `handleBackground` 先恢复亮度再清理（A-1）
-- [ ] T024 [US2] `ARKitPerceptionSource.setFaceTrackingRate`（P-8）：仅当 T018 判定 R2 通过时实施，并把 `supportsReducedFaceTrackingRate` 置为 true；否则跳过本任务并在 research 中注明
-- [ ] T025 [US2] 调试面板"能耗与在场"分区加入"无人判定时长"滑块（10–600 s，步长 10 s，默认 120 s，即时生效）
-- [ ] T026 [US2] 新指标 `M_wake`：`away` 下人脸首次被追踪 → 亮度恢复第一次写入；记入 `LatencyRecorder`，指标页显示并可导出
-- [ ] T027 [US2] 真机执行 quickstart 第三节；调参后把调暗比例、下限、过渡时长、无人背景色写回 `research.md` D3 与代码默认值；记录 SC-004、SC-007
+- [x] T020 [US2] `App/MiniMate/Power/ScreenBrightnessController.swift`：持有 `BrightnessSession`，3 s 调暗 / 0.3 s 恢复的过渡（仅过渡期间步进）、亮度变化通知、`restore()`（contracts/presence-power.md A-1、A-2）
+- [x] T021 [US2] `AvatarScene` 接入 `PresenceTierPolicy`：在 `handleIncomingFeatures` 中求值；对话事件维护 `isAssistantSpeaking` / `isUserTurnActive` 并把 `userSpeechStarted` 记为事件；手势事件记为事件；调试面板打开作为持续信号；无摄像头权限时 `tick()` 1 Hz 兜底求值（A-5）
+- [x] T022 [US2] `AvatarScreen`：外层 `simultaneousGesture(DragGesture(minimumDistance: 0))` 记录 `.touch`；背景按 `usesAwayBackground` 与配色方案插值过渡（D3）
+- [x] T023 [US2] `AvatarScene` 解析并下发 `PowerProfile`：结果变化时才调用 `ScreenBrightnessController` 与 `perceptionSource.setGestureRates`；`handleScreenDisappear` / `handleBackground` 先恢复亮度再清理（A-1）
+- [ ] T024 [US2] `ARKitPerceptionSource.setFaceTrackingRate`（P-8）：仅当 T018 判定 R2 通过时实施，并把 `supportsReducedFaceTrackingRate` 置为 true；否则跳过本任务并在 research 中注明（**已按 R2 实测未通过 500 ms 门禁跳过**，见 `research.md`）
+- [x] T025 [US2] 调试面板"能耗与在场"分区加入"无人判定时长"滑块（10–600 s，步长 10 s，默认 120 s，即时生效）
+- [x] T026 [US2] 新指标 `M_wake`：`away` 下人脸首次被追踪 → 亮度恢复第一次写入；记入 `LatencyRecorder`，指标页显示并可导出
+- [x] T027 [US2] 真机执行 quickstart 第三节；调参后把调暗比例、下限、过渡时长、无人背景色写回 `research.md` D3 与代码默认值；记录 SC-004、SC-007
 
 **Checkpoint**：SC-004、SC-007 达成
 

@@ -4,7 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[008-phase1-3]` 非阻断微调：`AvatarScreen.handleForeground()` 末尾可在 US2 接线时顺手补 `&& isSceneActive` 守卫（防挂起期间极端退后台竞态）。
+- `[008-phase4-us2]` 极轻 UI 观察：`present` 态完成一次恢复后若通过控制中心二次改亮度，调试面板短暂显示“用户覆盖”标签直至下次进 `away` 调用 `beginDimCycle()` 自愈，不影响行为。
 
 - `[004-m3-polish]` 极轻非阻断 UI 观察：`AppComposition.recoverMemory()`（`App/MiniMate/AppComposition.swift:820-827`）在 `committed == 0 && failed == 0` 时未清除历史遗留的「待下次前台重试」提示文本，属纯显示粘滞，不影响实际补齐与回忆。
 - `[004-m3-us3]` 非阻断可选后续：`AppComposition` 预置短句自动静默生成调度状态机目前位于无单测 target 的 `App` 层，后续如需继续演进可抽离轻量策略/协调器到 `MMConversation` 补齐纯逻辑单测。
@@ -57,6 +57,8 @@
 
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
+
+- `[008-phase4-us2]` 完成 008 Phase 4 US2 无人档正式实现（T020–T023、T025–T027，按 R2 门禁跳过 T024）与 1A 临时探测清理：`MMCore/Power` 新增 `BrightnessTransitionCoordinator`（包络 + 0.25 s 宽限窗过滤 R3 滞后通知）与 `WakeLatencyTracker`（`M_wake` 写 `LatencyRecorder`）；App 新增 `Power/ScreenBrightnessController`（无 `UIScreen.main`，`willResignActive` 同步恢复，`.inactive→.active` 保留在场档位）；`AvatarScreen`/`AvatarDebugPanel` 接入 `PresenceTierPolicy`/`PowerProfileResolver`、触摸唤醒、D3 3.0 s / 0.3 s 背景过渡、10–600 s 无人判定滑块与 `M_wake` 展示导出；删除 R2/R3 临时探测文件与钩子；Round 2 标准档复审零阻断，全量单测基线 **720/720（78 suites）**；真机验收（iOS 27.2.1，Release）功能与 SC-007 100% 通过，`M_wake` `p50 315.7 ms / p90 325.2 ms`（含 ~215 ms ARKit 管线 + 100 ms 防抖），场景 C 无人档 Display Impact 腰斩 `4.0→2.0`（-50%）、整机 `22.7→20.9%/hr`（-7.9%，GPU 仍 5.0）。
 
 - `[008-phase4-r2-r3]` 完成 008 Phase 4 US2 前置调研（T018 R2 + T019 R3）探测工具与真机实测收口（iPhone 16 Pro Max，iOS 27.2.1，Release）：`MMPerception` 新增 `FaceTrackingR2Probe`（9 条单测）与 `ARKitPerceptionSource` 临时 R2 切换钩子（未覆写生产 `setFaceTrackingRate`）；App 新增 `BrightnessR3Probe`（无 `UIScreen.main`、默认静默）与 `PowerResearchProbeView`；Round 2 标准档复审零阻断，全量单测基线 **719/719（77 suites）**；实测结论回写 `008/research.md`——**R2 未通过 500 ms 门禁**（`60→30` 中断 `558.8–598.4 ms`，`M_track` 30 fps 劣化至 `379.6 ms`，确定**跳过 T024** 维持 60 fps）；**R3 实测确认**亮度写入异步（~7 ms）、30 Hz 过渡滞后通知误触发覆盖、切后台/锁屏/强杀系统均不恢复，直接定型 T020 通知过滤与 `willResignActive` 恢复方案。
 
