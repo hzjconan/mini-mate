@@ -98,7 +98,7 @@ Packages/MiniMateKit/Sources/
 │   ├── PhotoCapture.swift                  # 协议 PhotoCaptureSource、MouthActivitySource 与值类型
 │   ├── FaceTrackAssociator.swift           # 跨帧人脸关联（纯逻辑）
 │   ├── InnerLipOpenness.swift              # 内唇开合比（纯逻辑）
-│   ├── ARKitPerceptionSource.swift         # state / sessionQueue / gestureQueue 由 private 改为 internal
+│   ├── ARKitPerceptionSource.swift         # Phase 3 提供取帧与口型探针所需的最小接口
 │   ├── ARKitPerceptionSource+PhotoCapture.swift   # 抓帧（含方向转换）+ 取景预览 + 照片人脸框
 │   ├── ARKitPerceptionSource+MouthActivity.swift  # Vision 关键点 + ARKit 系数 → 两路开合度
 │   └── ScriptedPhotoCaptureSource.swift / ScriptedMouthActivitySource.swift  # 测试与调试

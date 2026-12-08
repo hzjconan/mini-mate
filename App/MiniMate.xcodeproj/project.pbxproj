@@ -16,6 +16,7 @@
 		0A0A0A0A0A0A0A0A0A0A0007 /* MMAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 505050505050505050500007 /* MMAudio */; };
 		0A0A0A0A0A0A0A0A0A0A0008 /* MMConversation in Frameworks */ = {isa = PBXBuildFile; productRef = 505050505050505050500008 /* MMConversation */; };
 		0A0A0A0A0A0A0A0A0A0A0009 /* MMMemory in Frameworks */ = {isa = PBXBuildFile; productRef = 505050505050505050500009 /* MMMemory */; };
+		0A0A0A0A0A0A0A0A0A0A000A /* MMPhoto in Frameworks */ = {isa = PBXBuildFile; productRef = 50505050505050505050000A /* MMPhoto */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 				0A0A0A0A0A0A0A0A0A0A0007 /* MMAudio in Frameworks */,
 				0A0A0A0A0A0A0A0A0A0A0008 /* MMConversation in Frameworks */,
 				0A0A0A0A0A0A0A0A0A0A0009 /* MMMemory in Frameworks */,
+				0A0A0A0A0A0A0A0A0A0A000A /* MMPhoto in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -95,6 +97,7 @@
 				505050505050505050500007 /* MMAudio */,
 				505050505050505050500008 /* MMConversation */,
 				505050505050505050500009 /* MMMemory */,
+				50505050505050505050000A /* MMPhoto */,
 			);
 			productName = MiniMate;
 			productReference = 0D0D0D0D0D0D0D0D0D0D0001 /* MiniMate.app */;
@@ -289,8 +292,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = AAEKEX5Y3V;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "用于追踪面部表情与手势，让形象看向你并回应你。画面不会保存或上传。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于追踪面部表情与手势，让形象看向你并回应你。只在你让它拍照时保存照片到相册，画面不会上传。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于与你语音对话。仅在本地检测到人声时才会上传音频，可随时一键静音。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于将你让小瓜拍摄的照片添加到系统相册。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于在你未注视小瓜时离线识别「别说了」「停下」等停口令以立即停播，全程端侧处理不上传。离线对话时，小瓜也会在设备上把你的话转成文字。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -321,8 +325,9 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = AAEKEX5Y3V;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "用于追踪面部表情与手势，让形象看向你并回应你。画面不会保存或上传。";
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于追踪面部表情与手势，让形象看向你并回应你。只在你让它拍照时保存照片到相册，画面不会上传。";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "用于与你语音对话。仅在本地检测到人声时才会上传音频，可随时一键静音。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "用于将你让小瓜拍摄的照片添加到系统相册。";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "用于在你未注视小瓜时离线识别「别说了」「停下」等停口令以立即停播，全程端侧处理不上传。离线对话时，小瓜也会在设备上把你的话转成文字。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -418,6 +423,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 404040404040404040400001 /* XCLocalSwiftPackageReference "../Packages/MiniMateKit" */;
 			productName = MMMemory;
+		};
+		50505050505050505050000A /* MMPhoto */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 404040404040404040400001 /* XCLocalSwiftPackageReference "../Packages/MiniMateKit" */;
+			productName = MMPhoto;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -4,6 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- `[005 Phase 2–3]` 下一批为 Phase 2 的拍照协议与纯逻辑测试；T004 随 T017/T018 真机探针接入最小接口。首批验证中既有对话套件出现间歇失败，最终全量通过，未修改的 HEAD 单次对照未复现。
+
 - `[010-debug-panel]` 非阻断可选后续：设置页隐藏调试入口关闭时对话停止经 unstructured `Task` 触发（`SettingsView.swift` `.onDisappear`），当前由 `ConversationLifecycleCoordinator` 单槽 FIFO 兜底无实际风险，后续可提供显式同步停止 seam 与项目离页生命周期纪律完全对齐。
 - `[008-phase4-us2]` 极轻 UI 观察：`present` 态完成一次恢复后若通过控制中心二次改亮度，调试面板短暂显示“用户覆盖”标签直至下次进 `away` 调用 `beginDimCycle()` 自愈，不影响行为。
 
@@ -59,6 +61,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[005-phase0-1-setup]` T000 上游契约与 T009 共享事件已核验复用。T001–T003 收口：`MMPhoto`（依赖 `MMCore`、`MMPerception`）已由 App 链接，两种构建含仅添加相册说明和 120 ms 自制快门 CAF。第一轮独立复审零阻断，全量 730/730（80 suites），Debug/Release 模拟器产物核对通过。
 - `[010-debug-panel]` 完成调试面板信息架构重组并经用户真机验收（含追加的记忆明细折叠）：新增 `DebugCollapsibleSection`（`Section(isExpanded:)` + 显式整行 Button/chevron + `@AppStorage` 持久化 + 折叠态摘要）；`AvatarDebugPanel` 重组为实时状态/对话与事件注入/形象实验室/测试与导出/系统能力 5 组，`ConversationDebugPanel` 重组为运行状态/调参与闸门/指标与轮次/临时诊断 4 组；Debug 保留右下角直接入口、Release 不渲染，统一隐藏入口为设置页「关于 → 版本」行三击开 fullScreenCover（`.task`/`.onDisappear` 桥接感知与对话启停 + `setDebugPanelPresented` 同步）；「能力探测」自设置页迁入主调试面板系统能力组，DEBUG-only 裁剪不变；「对话保存」记忆明细与已保存轮次默认折叠；Round 2 + Round 3 独立复审零阻断，Debug/Release 模拟器编译与 `swift test`（exit 0）通过。
 - `[008-phase8-polish]` 正式完成 `008-always-on-power` 整特性收官（T039–T042，无代码改动）：17 分钟（`1037 s`，按用户确认由 60 分钟缩短）混合常亮压测全程 `nominal`（`avg 59.86 fps` / `max 495.7 MiB` / `0` 次 ARSession 中断 / 人脸追踪 `59.2%`），综合功耗 `21.6%/hr`（CPU `1.1` / GPU `4.0` / Display `3.4` / Net `0.0`）；完成 T040 一次性目标校准（在场 `-12.7%`、无人档 MiniMate 分项 `-30%`）与 SC-008 主观验收通过；回写 `research.md`、`docs/tech-selection.md` `v3.12`，`008/spec.md` 与 `specs/README.md` 切为 `Done`，全量单测基线维持 **730/730（80 suites）**。
 

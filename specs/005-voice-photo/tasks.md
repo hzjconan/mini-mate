@@ -20,16 +20,15 @@ description: "语音拍照的任务列表"
 
 ## Phase 0: 契约同步（定稿后、开工前）
 
-- [ ] T000 按 plan.md"对既有契约的修改"更新 002 `data-model.md`、`contracts/emotion-state-machine.md`（EM-1–EM-5）、`contracts/perception-source.md`（P-6）、`tasks.md`（US5 增加 `assistantCue` 的测试与实现）；003 `contracts/tag-protocol.md`、`conversation-engine.md`（C-1–C-4、RH-1–RH-5）、`audio-gating.md`（AF-1–AF-4）；004 `contracts/preset-phrases.md`（PP-4、PP-5、`photo.*`）
+- [x] T000 按 plan.md"对既有契约的修改"更新 002 `data-model.md`、`contracts/emotion-state-machine.md`（EM-1–EM-5）、`contracts/perception-source.md`（P-6）、`tasks.md`（US5 增加 `assistantCue` 的测试与实现）；003 `contracts/tag-protocol.md`、`conversation-engine.md`（C-1–C-4、RH-1–RH-5）、`audio-gating.md`（AF-1–AF-4）；004 `contracts/preset-phrases.md`（PP-4、PP-5、`photo.*`）
 
 ---
 
 ## Phase 1: Setup
 
-- [ ] T001 `Kit/Package.swift` 新增 target `MMPhoto`（依赖 `MMCore`、`MMPerception`）与 `MMPhotoTests`；App target 链接 `MMPhoto`
-- [ ] T002 [P] App 构建设置（Debug 与 Release）新增 `INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription`；修改 `INFOPLIST_KEY_NSCameraUsageDescription` 为"只在你让它拍照时保存照片到相册，画面不会上传"（FR-020）
-- [ ] T003 [P] 程序生成快门音效 `App/MiniMate/Resources/shutter.caf`（research D10）
-- [ ] T004 [P] `Kit/Sources/MMPerception/ARKitPerceptionSource.swift`：`state`、`sessionQueue`、`gestureQueue` 由 `private` 改为 `internal`（行为不变，现有测试全部通过）
+- [x] T001 `Kit/Package.swift` 新增 target `MMPhoto`（依赖 `MMCore`、`MMPerception`）与 `MMPhotoTests`；App target 链接 `MMPhoto`
+- [x] T002 [P] App 构建设置（Debug 与 Release）新增 `INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription`；在 `INFOPLIST_KEY_NSCameraUsageDescription` 中保留既有感知用途，补充"只在你让它拍照时保存照片到相册，画面不会上传"（FR-020）
+- [x] T003 [P] 程序生成快门音效 `App/MiniMate/Resources/shutter.caf`（research D10）
 
 ---
 
@@ -44,7 +43,7 @@ description: "语音拍照的任务列表"
 
 ### Implementation
 
-- [ ] T009 [P] `Kit/Sources/MMCore/AssistantCommand.swift`、`AvatarCue.swift`；`ConversationEvent` 新增 `assistantCommand`、`assistantCue`、`assistantCueEnded`
+- [x] T009 [P] `Kit/Sources/MMCore/AssistantCommand.swift`、`AvatarCue.swift`；`ConversationEvent` 新增 `assistantCommand`、`assistantCue`、`assistantCueEnded`（复用 002 US5，已核验）
 - [ ] T010 [P] `Kit/Sources/MMPerception/PhotoCapture.swift`：`PhotoCaptureSource`、`MouthActivitySource` 协议与值类型；`ScriptedPhotoCaptureSource`、`ScriptedMouthActivitySource`
 - [ ] T011 [P] `Kit/Sources/MMPerception/FaceTrackAssociator.swift`、`InnerLipOpenness.swift`
 - [ ] T012 [P] `Kit/Sources/MMPhoto/PhotoFlowTypes.swift`、`Protocols.swift`：data-model.md 中 MMPhoto 的全部类型；`AvatarSnapshotter`、`PhotoLibraryWriter`、`CountdownVoice`、`PhotoAudioFeedback`、`GestureSuspending`、`ReplyHolding`
@@ -63,6 +62,7 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第一、二节。
 
+- [ ] T004 [US1] 随 T017/T018 在 `ARKitPerceptionSource.swift` 提供取帧与口型探针需要的最小接口，沿用会话、串行队列、锁和代际守卫（首批执行单决议 1A）
 - [ ] T017 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+PhotoCapture.swift`：PC-1–PC-9，运行时探测方式 A / B，方向转换（D7），照片人脸框（PC-5），取景预览流
 - [ ] T018 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+MouthActivity.swift`：MA-1–MA-6
 - [ ] T019 [US1] `Kit/Sources/MMAvatar/AvatarFraming.swift`：把相机与构图参数从 `AvatarScreen.swift` 抽出，`AvatarScreen` 改为使用它（行为不变）
