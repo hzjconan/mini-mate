@@ -6017,3 +6017,310 @@ extension RealtimeTextEngineTests {
         await engine.stop()
     }
 }
+
+// MARK: - 008 US3 诊断节流（D8）
+
+private final class DiagnosticsRecorder: @unchecked Sendable {
+    private let storage = OSAllocatedUnfairLock(initialState: [ConversationDiagnosticsSnapshot]())
+
+    func append(_ snapshot: ConversationDiagnosticsSnapshot) {
+        storage.withLock { $0.append(snapshot) }
+    }
+
+    var snapshots: [ConversationDiagnosticsSnapshot] {
+        storage.withLock { $0 }
+    }
+
+    var count: Int {
+        storage.withLock { $0.count }
+    }
+}
+
+private func startDiagnosticsRecorder(
+    engine: RealtimeTextConversationEngine,
+    recorder: DiagnosticsRecorder
+) -> Task<Void, Never> {
+    Task {
+        for await snapshot in engine.diagnostics {
+            recorder.append(snapshot)
+        }
+    }
+}
+
+@Suite("008 US3 诊断节流（D8）")
+struct RealtimeTextEngineDiagnosticsThrottleTests {
+    @Test("连续 50 块静音音频（1.0 s）诊断流发射次数严格 ≤ 10 且 ≥ 9")
+    func continuousSilenceChunksThrottledToAtMost10Hz() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let diagRecorder = DiagnosticsRecorder()
+        let diagTask = startDiagnosticsRecorder(engine: engine, recorder: diagRecorder)
+        defer { diagTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        #expect(await spinUntil { diagRecorder.snapshots.last?.connectionState == .connected })
+
+        let baselineCount = diagRecorder.count
+        var processed = await engine.processedInputChunkCount()
+
+        // 连续 50 块 20 ms 静音（总计 1.0 s），每块同步推进假时钟 0.02 s
+        for _ in 0..<50 {
+            clock.advance(by: 0.02)
+            audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+            processed += 1
+            let target = processed
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= target })
+            for _ in 0..<5 { await Task.yield() }
+        }
+
+        let emittedDuringSilence = diagRecorder.count - baselineCount
+        #expect(emittedDuringSilence <= 10, "1.0 s 连续静音块诊断发布应 ≤ 10 次，实际 \(emittedDuringSilence)")
+        #expect(emittedDuringSilence >= 9, "1.0 s 连续静音块诊断发布应 ≥ 9 次（非静默），实际 \(emittedDuringSilence)")
+
+        await engine.stop()
+    }
+
+    @Test("连续语音上传：闸门打开瞬间零延迟发布，随后 0.6 s 持续 .forward 增量 ≤ 7")
+    func continuousSpeechOpenImmediateAndForwardThrottled() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let diagRecorder = DiagnosticsRecorder()
+        let diagTask = startDiagnosticsRecorder(engine: engine, recorder: diagRecorder)
+        defer { diagTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        #expect(await spinUntil { diagRecorder.snapshots.last?.connectionState == .connected })
+
+        var processed = await engine.processedInputChunkCount()
+
+        // 推进 0.12 s 喂 1 块静音刷新节流基线，确保随后闸门打开发生在 < 0.1 s 窗口内
+        let countBeforeSilence = diagRecorder.count
+        clock.advance(by: 0.12)
+        audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        processed += 1
+        let afterSilence = processed
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= afterSilence })
+        #expect(await spinUntil { diagRecorder.count > countBeforeSilence })
+
+        // EnergyVoiceGate 默认触发需连续 120 ms（6 块 20 ms 人声）；
+        // 在总计仅 0.02 s 的窗口内喂完前 5 块（每块推进 0.002 s）+ 第 6 块推进 0.01 s → 总推进 0.02 s < 0.1 s
+        for i in 0..<5 {
+            clock.advance(by: 0.002)
+            audioIO.emitInput(makeSineChunk(dbfs: -18, duration: 0.02, hostTime: UInt64(100 + i)))
+            processed += 1
+            let target = processed
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= target })
+        }
+
+        // 第 6 块打开闸门：此时距上次静音发布仅 0.02 s（远小于 0.1 s），必须立即收到 .open / .listening 快照
+        clock.advance(by: 0.01)
+        audioIO.emitInput(makeSineChunk(dbfs: -18, duration: 0.02, hostTime: 105))
+        processed += 1
+        let openTarget = processed
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= openTarget })
+
+        let openedImmediate = await spinUntil {
+            guard let last = diagRecorder.snapshots.last else { return false }
+            return last.gateState.isUploading && last.turnPhase == .listening
+        }
+        #expect(openedImmediate)
+
+        let countAfterOpen = diagRecorder.count
+
+        // 随后连续 30 块 20 ms 语音（0.6 s）处于 .forward 上传期，增量必须 ≤ 7
+        for i in 0..<30 {
+            clock.advance(by: 0.02)
+            audioIO.emitInput(makeSineChunk(dbfs: -18, duration: 0.02, hostTime: UInt64(200 + i)))
+            processed += 1
+            let target = processed
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= target })
+            for _ in 0..<5 { await Task.yield() }
+        }
+
+        let forwardDelta = diagRecorder.count - countAfterOpen
+        #expect(forwardDelta <= 7, "0.6 s 连续 .forward 上传诊断增量应 ≤ 7，实际 \(forwardDelta)")
+        #expect(forwardDelta >= 5, "0.6 s 连续 .forward 上传诊断增量应 ≥ 5（非静默），实际 \(forwardDelta)")
+
+        await engine.stop()
+    }
+
+    @Test("100 ms 节流窗内关键状态切变零延迟发布：闸门关闭、thinking/speaking/idle、断连、muted 与 paused")
+    func criticalStateTransitionsBypassThrottleImmediately() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .milliseconds(20), clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession(suspendsConnect: true)
+        let factory = SessionFactoryBox(sessions: [session1, session2])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, chunkDurationMilliseconds: 20, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let diagRecorder = DiagnosticsRecorder()
+        let diagTask = startDiagnosticsRecorder(engine: engine, recorder: diagRecorder)
+        defer { diagTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        #expect(await spinUntil { diagRecorder.snapshots.last?.connectionState == .connected })
+
+        var processed = await engine.processedInputChunkCount()
+
+        // 1. 开口触发 .open / .listening（0.02 s 内）
+        let beforeOpen = diagRecorder.count
+        for i in 0..<6 {
+            clock.advance(by: 0.003)
+            audioIO.emitInput(makeSineChunk(dbfs: -18, duration: 0.02, hostTime: UInt64(300 + i)))
+            processed += 1
+            let target = processed
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= target })
+        }
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeOpen).contains {
+                $0.gateState.isUploading && $0.turnPhase == .listening
+            }
+        })
+
+        // 2. 连续 40 块静音关闭闸门进入 .thinking（尾块距上次节流发布仅推进 0.02 s）
+        for _ in 0..<39 {
+            clock.advance(by: 0.001)
+            audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+            processed += 1
+            let target = processed
+            #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= target })
+        }
+        let beforeClose = diagRecorder.count
+        clock.advance(by: 0.02)
+        audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        processed += 1
+        let closeTarget = processed
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= closeTarget })
+
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeClose).contains {
+                if case .closed = $0.gateState, $0.turnPhase == .thinking { return true }
+                return false
+            }
+        })
+
+        // 3. 仅前进 0.02 s 后云端返回短文本触发 TTS → 立即发布 .speaking
+        let beforeSpeaking = diagRecorder.count
+        clock.advance(by: 0.02)
+        session1.emit(.textDelta("<emo:happy>好！"))
+        session1.emit(.responseDone)
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeSpeaking).contains { $0.turnPhase == .speaking }
+        })
+
+        // 4. 等待音频入队且 FakeAudioIO 已在假时钟注册 20 ms 睡眠 waiter，再推进 0.02 s（< 0.1 s）→ 立即发布 .idle
+        let playbackTarget = clock.nowSeconds + 0.02
+        #expect(await spinUntil {
+            audioIO.enqueuedItems.count >= 1
+                && clock.hasWaiter(near: playbackTarget, tolerance: 0.005)
+        })
+        let beforeIdle = diagRecorder.count
+        clock.advance(by: 0.02)
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeIdle).contains { $0.turnPhase == .idle }
+        })
+
+        // 5. 仅前进 0.02 s 后在真实活跃已连接会话上触发断连 → 立即发布 .reconnecting（或 .lost）
+        let beforeDrop = diagRecorder.count
+        clock.advance(by: 0.02)
+        session1.finishOutput(throwing: RealtimeError.network(underlying: "simulated drop"))
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeDrop).contains { snapshot in
+                if case .reconnecting = snapshot.connectionState { return true }
+                if case .lost = snapshot.connectionState { return true }
+                return false
+            }
+        })
+
+        // 6. 仅前进 0.02 s 后静音 → 立即发布 .muted
+        let beforeMute = diagRecorder.count
+        clock.advance(by: 0.02)
+        engine.setMuted(true)
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeMute).contains { $0.gateState == .muted }
+        })
+
+        // 7. 仅前进 0.02 s 后解除静音并切换视线暂停 → 立即发布 .closed 与 .paused
+        let beforeUnmute = diagRecorder.count
+        clock.advance(by: 0.02)
+        engine.setMuted(false)
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforeUnmute).contains {
+                if case .closed = $0.gateState { return true }
+                return false
+            }
+        })
+
+        let beforePause = diagRecorder.count
+        clock.advance(by: 0.02)
+        engine.setGazeDecision(.paused)
+        #expect(await spinUntil {
+            diagRecorder.snapshots.dropFirst(beforePause).contains { $0.gateState == .paused }
+        })
+
+        await engine.stop()
+    }
+
+    @Test("兼容回归：节流抑制窗口内 currentDiagnostics() 直读最新值，stop() 后重启立即发布")
+    func currentDiagnosticsUnthrottledAndRestartResetsThrottle() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session1, session2])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let diagRecorder = DiagnosticsRecorder()
+        let diagTask = startDiagnosticsRecorder(engine: engine, recorder: diagRecorder)
+        defer { diagTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        #expect(await spinUntil { diagRecorder.snapshots.last?.connectionState == .connected })
+
+        var processed = await engine.processedInputChunkCount()
+
+        // 推进 0.12 s 喂 1 块静音刷新节流时间戳
+        let countBeforeSilence = diagRecorder.count
+        clock.advance(by: 0.12)
+        audioIO.emitInput(makeSilenceChunk(duration: 0.02))
+        processed += 1
+        let afterFirst = processed
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= afterFirst })
+        #expect(await spinUntil { diagRecorder.count > countBeforeSilence })
+
+        let silentLevel = await engine.currentDiagnostics().latestInputLevelDB
+        let countBeforeSuppressed = diagRecorder.count
+
+        // 仅推进 0.02 s（处于 0.1 s 抑制窗内）喂 1 块高能量语音（不足 6 块不开闸，关键状态不变）
+        clock.advance(by: 0.02)
+        audioIO.emitInput(makeSineChunk(dbfs: -15, duration: 0.02, hostTime: 500))
+        processed += 1
+        let afterSpeechChunk = processed
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= afterSpeechChunk })
+        for _ in 0..<10 { await Task.yield() }
+
+        // 流发布被节流抑制，但 currentDiagnostics() 立即返回最新电平
+        #expect(diagRecorder.count == countBeforeSuppressed)
+        let liveSnapshot = await engine.currentDiagnostics()
+        #expect(liveSnapshot.latestInputLevelDB > silentLevel + 20)
+
+        // stop() 后不推进时钟立即重启：必须重置节流器并立即发布新连接快照
+        await engine.stop()
+        let countAfterStop = diagRecorder.count
+        try await startStandardEngine(engine: engine)
+        let restartedEmitted = await spinUntil {
+            diagRecorder.count > countAfterStop && diagRecorder.snapshots.last?.connectionState == .connected
+        }
+        #expect(restartedEmitted)
+
+        await engine.stop()
+    }
+}

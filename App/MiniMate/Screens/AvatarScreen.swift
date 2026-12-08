@@ -39,6 +39,7 @@ struct PowerDiagnostics: Equatable {
 @Observable
 final class AvatarScene {
     private static let maxRecordedFrames = 10_800
+    private static let poseFallbackInterval: TimeInterval = 0.025
 
     /// 调试面板写入；非零项覆盖状态机对应权重。
     var debugWeights: [String: Float] = [:]
@@ -196,6 +197,7 @@ final class AvatarScene {
     @ObservationIgnored private var isStartingPerception = false
     @ObservationIgnored private var perceptionGeneration: UInt64 = 0
     @ObservationIgnored private var poseTask: Task<Void, Never>?
+    @ObservationIgnored private var lastPoseEvaluatedAt: TimeInterval?
     @ObservationIgnored private var cooldownSyncTask: Task<Void, Never>?
     @ObservationIgnored private var latestPose = AvatarPose()
     @ObservationIgnored private var pendingStateMachineAction: ActionCommand?
@@ -424,15 +426,7 @@ final class AvatarScene {
                 let pose = await self.stateMachine.pose(at: evalTime)
                 let state = await self.stateMachine.state
                 guard !Task.isCancelled, self.perceptionGeneration == generation else { break }
-                self.latestPose = pose
-                self.currentStateKind = state.kind
-                self.currentBaseEmotion = state.baseEmotion
-                self.currentHeldCue = state.heldCue
-                self.latestHeadRotation = pose.headRotation
-                self.latestEyeTarget = pose.eyeTarget
-                if let cmd = pose.action {
-                    self.pendingStateMachineAction = cmd
-                }
+                self.applyEvaluatedPose(pose, state: state, at: evalTime)
                 self.observePostPerception(features: features, state: state, pose: pose)
             }
         }
@@ -453,6 +447,7 @@ final class AvatarScene {
         perceptionSource?.stop()
         poseTask?.cancel()
         poseTask = nil
+        lastPoseEvaluatedAt = nil
         mouthSimulationTask?.cancel()
         mouthSimulationTask = nil
         isSimulatingSpeechMouth = false
@@ -505,6 +500,7 @@ final class AvatarScene {
         }
         poseTask?.cancel()
         poseTask = nil
+        lastPoseEvaluatedAt = nil
         mouthSimulationTask?.cancel()
         mouthSimulationTask = nil
         isSimulatingSpeechMouth = false
@@ -589,9 +585,90 @@ final class AvatarScene {
             }
         }
         if presented {
+            syncDebugOnlyDiagnosticsSnapshot()
             startPowerDiagnosticsPolling()
         } else {
             stopPowerDiagnosticsPolling()
+        }
+    }
+
+    private func syncDebugOnlyDiagnosticsSnapshot() {
+        if latestHeadRotation != latestPose.headRotation {
+            latestHeadRotation = latestPose.headRotation
+        }
+        if latestEyeTarget != latestPose.eyeTarget {
+            latestEyeTarget = latestPose.eyeTarget
+        }
+        #if os(iOS)
+        if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+            let handCount = arkitSource.lastDetectedHandCount
+            if detectedHandCount != handCount {
+                detectedHandCount = handCount
+            }
+            let gestureDiag = arkitSource.lastGestureDiagnostics
+            if lastGestureDiagnostics != gestureDiag {
+                lastGestureDiagnostics = gestureDiag
+            }
+            let latestThermal = arkitSource.currentThermalState
+            if thermalState != latestThermal {
+                thermalState = latestThermal
+            }
+            let latestGestureHz = arkitSource.effectiveGestureRateHz
+            if effectiveGestureRateHz != latestGestureHz {
+                effectiveGestureRateHz = latestGestureHz
+            }
+        } else {
+            let currentThermal = ProcessInfo.processInfo.thermalState
+            if thermalState != currentThermal {
+                thermalState = currentThermal
+            }
+            let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+            let latestGestureHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
+            if effectiveGestureRateHz != latestGestureHz {
+                effectiveGestureRateHz = latestGestureHz
+            }
+            if detectedHandCount != 0 {
+                detectedHandCount = 0
+            }
+        }
+        #else
+        let currentThermal = ProcessInfo.processInfo.thermalState
+        if thermalState != currentThermal {
+            thermalState = currentThermal
+        }
+        let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+        let latestGestureHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
+        if effectiveGestureRateHz != latestGestureHz {
+            effectiveGestureRateHz = latestGestureHz
+        }
+        if detectedHandCount != 0 {
+            detectedHandCount = 0
+        }
+        #endif
+    }
+
+    private func applyEvaluatedPose(_ pose: AvatarPose, state: AvatarState, at evalTime: TimeInterval) {
+        lastPoseEvaluatedAt = evalTime
+        latestPose = pose
+        if currentStateKind != state.kind {
+            currentStateKind = state.kind
+        }
+        if currentBaseEmotion != state.baseEmotion {
+            currentBaseEmotion = state.baseEmotion
+        }
+        if currentHeldCue != state.heldCue {
+            currentHeldCue = state.heldCue
+        }
+        if isDebugPanelPresented {
+            if latestHeadRotation != pose.headRotation {
+                latestHeadRotation = pose.headRotation
+            }
+            if latestEyeTarget != pose.eyeTarget {
+                latestEyeTarget = pose.eyeTarget
+            }
+        }
+        if let cmd = pose.action {
+            pendingStateMachineAction = cmd
         }
     }
 
@@ -601,6 +678,10 @@ final class AvatarScene {
         let faceTrackingFPS: Int?
         #if os(iOS)
         if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+            let latestGestureHz = arkitSource.effectiveGestureRateHz
+            if effectiveGestureRateHz != latestGestureHz {
+                effectiveGestureRateHz = latestGestureHz
+            }
             let fps = arkitSource.currentFaceTrackingFramesPerSecond
             faceTrackingFPS = fps > 0 ? fps : nil
         } else {
@@ -729,7 +810,9 @@ final class AvatarScene {
                 scoutHz: profile.gestureScoutHz
             )
             #if os(iOS)
-            if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+            if isDebugPanelPresented || isRunningStabilityTest,
+               let arkitSource = perceptionSource as? ARKitPerceptionSource
+            {
                 let latestGestureHz = arkitSource.effectiveGestureRateHz
                 if effectiveGestureRateHz != latestGestureHz {
                     effectiveGestureRateHz = latestGestureHz
@@ -811,20 +894,28 @@ final class AvatarScene {
             if thermalState != latestThermal {
                 thermalState = latestThermal
             }
-            let latestGestureHz = arkitSource.effectiveGestureRateHz
-            if effectiveGestureRateHz != latestGestureHz {
-                effectiveGestureRateHz = latestGestureHz
+            if isDebugPanelPresented || isRunningStabilityTest {
+                let latestGestureHz = arkitSource.effectiveGestureRateHz
+                if effectiveGestureRateHz != latestGestureHz {
+                    effectiveGestureRateHz = latestGestureHz
+                }
+                if isDebugPanelPresented,
+                   powerDiagnostics != nil,
+                   powerDiagnostics?.gestureRateHz != latestGestureHz
+                {
+                    powerDiagnostics?.gestureRateHz = latestGestureHz
+                }
             }
-            if arkitSource.isSessionInterrupted, isFaceTracked {
+            if isFaceTracked, arkitSource.isSessionInterrupted {
                 isFaceTracked = false
             }
-            let totalCount = arkitSource.sessionInterruptionCount
-            let thermalCount = arkitSource.thermalSessionInterruptionCount
-            if totalCount > lastObservedSessionInterruptions {
-                let totalDelta = totalCount - lastObservedSessionInterruptions
-                let thermalDelta = max(0, min(totalDelta, thermalCount - lastObservedThermalSessionInterruptions))
-                let nonThermalDelta = totalDelta - thermalDelta
-                if isRunningStabilityTest {
+            if isRunningStabilityTest {
+                let totalCount = arkitSource.sessionInterruptionCount
+                let thermalCount = arkitSource.thermalSessionInterruptionCount
+                if totalCount > lastObservedSessionInterruptions {
+                    let totalDelta = totalCount - lastObservedSessionInterruptions
+                    let thermalDelta = max(0, min(totalDelta, thermalCount - lastObservedThermalSessionInterruptions))
+                    let nonThermalDelta = totalDelta - thermalDelta
                     let currentThermal = StabilityThermalLevel(thermalState)
                     let thermalLevelForInterrupt = max(currentThermal, .serious)
                     for _ in 0..<thermalDelta {
@@ -833,12 +924,12 @@ final class AvatarScene {
                     for _ in 0..<nonThermalDelta {
                         stabilityRecorder.recordSessionInterruption(at: timestamp, thermalLevel: .nominal)
                     }
+                    lastObservedSessionInterruptions = totalCount
+                    lastObservedThermalSessionInterruptions = thermalCount
+                } else if totalCount < lastObservedSessionInterruptions {
+                    lastObservedSessionInterruptions = totalCount
+                    lastObservedThermalSessionInterruptions = thermalCount
                 }
-                lastObservedSessionInterruptions = totalCount
-                lastObservedThermalSessionInterruptions = thermalCount
-            } else if totalCount < lastObservedSessionInterruptions {
-                lastObservedSessionInterruptions = totalCount
-                lastObservedThermalSessionInterruptions = thermalCount
             }
         }
         #endif
@@ -913,10 +1004,20 @@ final class AvatarScene {
     }
 
     private func handleIncomingFeatures(_ features: PerceptionFeatures) {
-        isFaceTracked = features.isFaceTracked
-        isLookingAtScreen = features.isLookingAtScreen
-        latestFacePosition = features.facePosition
-        latestFaceSignals = features.signals
+        if isFaceTracked != features.isFaceTracked {
+            isFaceTracked = features.isFaceTracked
+        }
+        if isLookingAtScreen != features.isLookingAtScreen {
+            isLookingAtScreen = features.isLookingAtScreen
+        }
+        if isDebugPanelPresented {
+            if latestFacePosition != features.facePosition {
+                latestFacePosition = features.facePosition
+            }
+            if latestFaceSignals != features.signals {
+                latestFaceSignals = features.signals
+            }
+        }
 
         let looking = features.isFaceTracked && features.isLookingAtScreen
         if looking != lastForwardedLookingAtScreen {
@@ -946,22 +1047,48 @@ final class AvatarScene {
         }
         #if os(iOS)
         if let arkitSource = perceptionSource as? ARKitPerceptionSource {
-            detectedHandCount = arkitSource.lastDetectedHandCount
-            lastGestureDiagnostics = arkitSource.lastGestureDiagnostics
+            if isDebugPanelPresented {
+                let handCount = arkitSource.lastDetectedHandCount
+                if detectedHandCount != handCount {
+                    detectedHandCount = handCount
+                }
+                let gestureDiag = arkitSource.lastGestureDiagnostics
+                if lastGestureDiagnostics != gestureDiag {
+                    lastGestureDiagnostics = gestureDiag
+                }
+            }
             syncARKitStabilityState(at: features.timestamp)
         } else {
             let currentThermal = ProcessInfo.processInfo.thermalState
-            thermalState = currentThermal
-            let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
-            effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
-            detectedHandCount = 0
+            if thermalState != currentThermal {
+                thermalState = currentThermal
+            }
+            if isDebugPanelPresented || isRunningStabilityTest {
+                let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+                let latestGestureHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
+                if effectiveGestureRateHz != latestGestureHz {
+                    effectiveGestureRateHz = latestGestureHz
+                }
+            }
+            if isDebugPanelPresented, detectedHandCount != 0 {
+                detectedHandCount = 0
+            }
         }
         #else
         let currentThermal = ProcessInfo.processInfo.thermalState
-        thermalState = currentThermal
-        let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
-        effectiveGestureRateHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
-        detectedHandCount = 0
+        if thermalState != currentThermal {
+            thermalState = currentThermal
+        }
+        if isDebugPanelPresented || isRunningStabilityTest {
+            let configuredHz = lastAppliedPowerProfile?.gestureCeilingHz ?? 12.0
+            let latestGestureHz = ThermalGesturePolicy.effectiveRate(configuredHz: configuredHz, thermalState: currentThermal)
+            if effectiveGestureRateHz != latestGestureHz {
+                effectiveGestureRateHz = latestGestureHz
+            }
+        }
+        if isDebugPanelPresented, detectedHandCount != 0 {
+            detectedHandCount = 0
+        }
         #endif
 
         if features.gesture != nil {
@@ -980,7 +1107,7 @@ final class AvatarScene {
         if canMeasureTrackLatency {
             trackLatencyTracker.observeFacePosition(
                 features.facePosition,
-                currentHeadRotation: latestHeadRotation,
+                currentHeadRotation: latestPose.headRotation,
                 at: features.timestamp
             )
         } else {
@@ -1702,7 +1829,10 @@ final class AvatarScene {
             if liveAudioLevel != 0 { liveAudioLevel = 0 }
         case .assistantAudioLevel(let level):
             if showConversationOverlay {
-                liveAudioLevel = level.isFinite ? min(max(level, 0), 1) : 0
+                let clamped: Float = level.isFinite ? min(max(level, 0), 1) : 0
+                if liveAudioLevel != clamped {
+                    liveAudioLevel = clamped
+                }
             }
         default:
             break
@@ -1716,15 +1846,7 @@ final class AvatarScene {
         let state = await stateMachine.state
         guard !Task.isCancelled, conversationQueueGeneration == generation else { return }
 
-        latestPose = pose
-        currentStateKind = state.kind
-        currentBaseEmotion = state.baseEmotion
-        currentHeldCue = state.heldCue
-        latestHeadRotation = pose.headRotation
-        latestEyeTarget = pose.eyeTarget
-        if let cmd = pose.action {
-            pendingStateMachineAction = cmd
-        }
+        applyEvaluatedPose(pose, state: state, at: evalTime)
 
         if isDebugPanelPresented,
            let sample = feedbackLatencyTracker.observeAppliedState(
@@ -1749,12 +1871,7 @@ final class AvatarScene {
         let pose = await stateMachine.pose(at: now)
         let state = await stateMachine.state
         guard !Task.isCancelled, conversationQueueGeneration == generation else { return }
-        latestPose = pose
-        currentStateKind = state.kind
-        currentBaseEmotion = state.baseEmotion
-        currentHeldCue = state.heldCue
-        latestHeadRotation = pose.headRotation
-        latestEyeTarget = pose.eyeTarget
+        applyEvaluatedPose(pose, state: state, at: now)
         pendingStateMachineAction = nil
     }
 
@@ -2122,8 +2239,14 @@ final class AvatarScene {
         let freezeIdle = false
         #endif
 
-        // 单飞行异步刷新状态机姿态，不在 60 Hz 回调里堆积并发 Task
-        if !freezeIdle, poseTask == nil {
+        // 感知运行期间由 perceptionTask 实时求值并刷新 lastPoseEvaluatedAt；
+        // tick() 仅在无感知或超过 1.5 帧（0.025 s）未求值时发起单飞行兜底求值（D7）。
+        let needsFallbackPoseEval: Bool = {
+            if perceptionTask == nil { return true }
+            guard let last = lastPoseEvaluatedAt, now >= last else { return true }
+            return (now - last) > Self.poseFallbackInterval
+        }()
+        if !freezeIdle, poseTask == nil, needsFallbackPoseEval {
             poseTask = Task { [weak self] in
                 guard let self else { return }
                 let pose = await self.stateMachine.pose(at: now)
@@ -2132,15 +2255,7 @@ final class AvatarScene {
                     self.poseTask = nil
                     return
                 }
-                self.latestPose = pose
-                self.currentStateKind = state.kind
-                self.currentBaseEmotion = state.baseEmotion
-                self.currentHeldCue = state.heldCue
-                self.latestHeadRotation = pose.headRotation
-                self.latestEyeTarget = pose.eyeTarget
-                if let cmd = pose.action {
-                    self.pendingStateMachineAction = cmd
-                }
+                self.applyEvaluatedPose(pose, state: state, at: now)
                 self.poseTask = nil
             }
         }
@@ -2194,7 +2309,10 @@ final class AvatarScene {
             earDroop: earDroop
         )
         renderer.apply(pose)
-        playingAction = renderer.playingAction
+        let currentPlayingAction = renderer.playingAction
+        if playingAction != currentPlayingAction {
+            playingAction = currentPlayingAction
+        }
 
         if isRunningStabilityTest, !isDebugPanelPresented {
             syncARKitStabilityState(at: now)

@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import os
 import MMCore
@@ -787,6 +788,83 @@ struct AudioEngineStartOrchestrator: Sendable {
     }
 }
 
+/// 跨平台 Float32 [-1, 1] → Int16 PCM 批量转换（基于 Apple Accelerate/vDSP，零中间堆分配）。
+/// 越界夹紧至 `[-32767, +32767]`，`vDSP_vfixr16` 采用 IEEE 754 偶舍入，且 `NaN` 安全归 `0`。
+enum AudioSampleConverter {
+    static func floatToInt16(_ source: UnsafeBufferPointer<Float>) -> [Int16] {
+        let count = source.count
+        guard count > 0, let base = source.baseAddress else { return [] }
+        return [Int16](unsafeUninitializedCapacity: count) { dest, initializedCount in
+            withUnsafeTemporaryAllocation(of: Float.self, capacity: count) { scratch in
+                guard let scratchBase = scratch.baseAddress,
+                      let destBase = dest.baseAddress
+                else {
+                    initializedCount = 0
+                    return
+                }
+                var low: Float = -1.0
+                var high: Float = 1.0
+                var scale: Float = 32767.0
+                let n = vDSP_Length(count)
+                vDSP_vclip(base, 1, &low, &high, scratchBase, 1, n)
+                vDSP_vsmul(scratchBase, 1, &scale, scratchBase, 1, n)
+                vDSP_vfixr16(scratchBase, 1, destBase, 1, n)
+                initializedCount = count
+            }
+        }
+    }
+
+    static func floatToInt16(_ samples: [Float]) -> [Int16] {
+        samples.withUnsafeBufferPointer(floatToInt16)
+    }
+}
+
+/// 按播放启停 40 Hz 输出电平采样定时器的纯逻辑策略。
+enum OutputLevelTimerPolicy {
+    struct TickDecision: Sendable, Equatable {
+        let levelToEmit: Float?
+        let shouldStopTimer: Bool
+    }
+
+    /// 是否需要运行 40 Hz 输出电平采样定时器。
+    static func shouldRunTimer(isStarted: Bool, isPlaying: Bool, isInterruptedPaused: Bool) -> Bool {
+        isStarted && isPlaying && !isInterruptedPaused
+    }
+
+    /// 定时器周期回调或空闲停表复核：仍需保持运行时返回 `true`（含尚未发完最后一次 0 电平收尾的窗口）。
+    static func shouldKeepTimerAlive(
+        isStarted: Bool,
+        isPlaying: Bool,
+        isInterruptedPaused: Bool,
+        didEmitActiveOutputLevel: Bool
+    ) -> Bool {
+        guard isStarted else { return false }
+        return (isPlaying && !isInterruptedPaused) || didEmitActiveOutputLevel
+    }
+
+    /// 单次 40 Hz 定时器采样决策（同步更新 smoother 与 active 标志）。
+    static func evaluateTick(
+        isStarted: Bool,
+        isPlaying: Bool,
+        isInterruptedPaused: Bool,
+        rawLevel: () -> Float,
+        smoother: inout OutputLevelSmoother,
+        didEmitActiveOutputLevel: inout Bool
+    ) -> TickDecision {
+        if shouldRunTimer(isStarted: isStarted, isPlaying: isPlaying, isInterruptedPaused: isInterruptedPaused) {
+            let smoothed = smoother.process(rawLevel())
+            didEmitActiveOutputLevel = true
+            return TickDecision(levelToEmit: smoothed, shouldStopTimer: false)
+        }
+        if didEmitActiveOutputLevel {
+            smoother.reset()
+            didEmitActiveOutputLevel = false
+            return TickDecision(levelToEmit: 0, shouldStopTimer: true)
+        }
+        return TickDecision(levelToEmit: nil, shouldStopTimer: true)
+    }
+}
+
 #if os(iOS)
 import AVFoundation
 
@@ -1003,14 +1081,13 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                                 throw AudioIOError.engineStartFailed("Incomplete audio engine graph")
                             }
 
-                            // 提交活跃图并启动定时器与通知观察
+                            // 提交活跃图并启动通知观察（输出电平定时器按播放按需启停）
                             self.graph = EngineGraph(
                                 engine: engine,
                                 interruptiblePlayerNode: interruptibleNode,
                                 nonInterruptiblePlayerNode: nonInterruptibleNode,
                                 playbackMixerNode: mixerNode
                             )
-                            self.startOutputLevelTimerLocked()
                             self.sessionController.startObserving()
                             self.startEventForwardingLocked()
                             self.startObservingConfigurationChangesLocked(for: engine)
@@ -1115,6 +1192,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     player.play()
                 }
             }
+            ensureOutputLevelTimerRunningLocked()
         }
     }
 
@@ -1124,15 +1202,27 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             _ = try? ObjCExceptionBridge.catching {
                 graph?.interruptiblePlayerNode.stop()
             }
-            let emitZero = playbackState.withLock { s -> Bool in
+            let (emitZero, keepAlive) = playbackState.withLock { s -> (Bool, Bool) in
                 s.tracker.flushInterruptible()
                 resumeFinishedWaitersLocked(&s, result: .stopped)
+                let emitZero: Bool
                 if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
                     s.outputLevelSmoother.reset()
                     s.didEmitActiveOutputLevel = false
-                    return true
+                    emitZero = true
+                } else {
+                    emitZero = false
                 }
-                return false
+                let keepAlive = OutputLevelTimerPolicy.shouldKeepTimerAlive(
+                    isStarted: s.isStarted,
+                    isPlaying: s.tracker.isPlaying,
+                    isInterruptedPaused: s.isInterruptedPaused,
+                    didEmitActiveOutputLevel: s.didEmitActiveOutputLevel
+                )
+                return (emitZero, keepAlive)
+            }
+            if !keepAlive {
+                stopOutputLevelTimerLocked()
             }
             if let g = graph,
                playbackState.withLock({ $0.tracker.hasItems(in: .interruptible) })
@@ -1167,19 +1257,32 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 }
             }
 
-            return playbackState.withLock { s -> Bool in
+            let (emitZero, keepAlive) = playbackState.withLock { s -> (Bool, Bool) in
                 s.tracker.clearLanes(
                     interruptible: lanes.interruptible,
                     nonInterruptible: lanes.nonInterruptible
                 )
                 resumeFinishedWaitersLocked(&s, result: .stopped)
+                let emitZero: Bool
                 if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
                     s.outputLevelSmoother.reset()
                     s.didEmitActiveOutputLevel = false
-                    return true
+                    emitZero = true
+                } else {
+                    emitZero = false
                 }
-                return false
+                let keepAlive = OutputLevelTimerPolicy.shouldKeepTimerAlive(
+                    isStarted: s.isStarted,
+                    isPlaying: s.tracker.isPlaying,
+                    isInterruptedPaused: s.isInterruptedPaused,
+                    didEmitActiveOutputLevel: s.didEmitActiveOutputLevel
+                )
+                return (emitZero, keepAlive)
             }
+            if !keepAlive {
+                stopOutputLevelTimerLocked()
+            }
+            return emitZero
         }
         if shouldEmitZero {
             scheduleZeroOutputLevelEmission()
@@ -1343,20 +1446,14 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 let sampleRate = Int(buffer.format.sampleRate.rounded())
                 guard sampleRate > 0, buffer.frameLength > 0 else { return }
                 let count = Int(buffer.frameLength)
-                var samples = [Int16]()
-                samples.reserveCapacity(count)
+                let samples: [Int16]
 
                 if let floatChannels = buffer.floatChannelData {
-                    let channel = floatChannels[0]
-                    for index in 0..<count {
-                        let value = max(-1.0, min(1.0, channel[index]))
-                        samples.append(Int16((value * 32767.0).rounded()))
-                    }
+                    samples = AudioSampleConverter.floatToInt16(
+                        UnsafeBufferPointer(start: floatChannels[0], count: count)
+                    )
                 } else if let intChannels = buffer.int16ChannelData {
-                    let channel = intChannels[0]
-                    for index in 0..<count {
-                        samples.append(channel[index])
-                    }
+                    samples = Array(UnsafeBufferPointer(start: intChannels[0], count: count))
                 } else {
                     return
                 }
@@ -1368,6 +1465,19 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                 ))
             }
         }
+    }
+
+    private func ensureOutputLevelTimerRunningLocked() {
+        guard outputLevelTimer == nil else { return }
+        let shouldRun = playbackState.withLock {
+            OutputLevelTimerPolicy.shouldRunTimer(
+                isStarted: $0.isStarted,
+                isPlaying: $0.tracker.isPlaying,
+                isInterruptedPaused: $0.isInterruptedPaused
+            )
+        }
+        guard shouldRun else { return }
+        startOutputLevelTimerLocked()
     }
 
     private func startOutputLevelTimerLocked() {
@@ -1387,24 +1497,40 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         outputLevelTimer = nil
     }
 
+    /// 仅从串行 `outputLevelQueue` 调用；严格遵守 `lifecycleLock -> playbackState` 锁序并二次核验空闲后再停表。
+    private func stopOutputLevelTimerIfIdle() {
+        lifecycleLock.withLock {
+            let keepAlive = playbackState.withLock {
+                OutputLevelTimerPolicy.shouldKeepTimerAlive(
+                    isStarted: $0.isStarted,
+                    isPlaying: $0.tracker.isPlaying,
+                    isInterruptedPaused: $0.isInterruptedPaused,
+                    didEmitActiveOutputLevel: $0.didEmitActiveOutputLevel
+                )
+            }
+            if !keepAlive {
+                stopOutputLevelTimerLocked()
+            }
+        }
+    }
+
     private func sampleAndEmitOutputLevel() {
         let now = ProcessInfo.processInfo.systemUptime
-        let levelToEmit: Float? = playbackState.withLock { s in
-            if s.isStarted && s.tracker.isPlaying && !s.isInterruptedPaused {
-                let raw = s.tracker.rawOutputLevel(at: now)
-                let smoothed = s.outputLevelSmoother.process(raw)
-                s.didEmitActiveOutputLevel = true
-                return smoothed
-            }
-            if s.didEmitActiveOutputLevel {
-                s.outputLevelSmoother.reset()
-                s.didEmitActiveOutputLevel = false
-                return 0
-            }
-            return nil
+        let decision = playbackState.withLock { s in
+            OutputLevelTimerPolicy.evaluateTick(
+                isStarted: s.isStarted,
+                isPlaying: s.tracker.isPlaying,
+                isInterruptedPaused: s.isInterruptedPaused,
+                rawLevel: { s.tracker.rawOutputLevel(at: now) },
+                smoother: &s.outputLevelSmoother,
+                didEmitActiveOutputLevel: &s.didEmitActiveOutputLevel
+            )
         }
-        if let levelToEmit {
+        if let levelToEmit = decision.levelToEmit {
             outputLevelContinuation.yield(levelToEmit)
+        }
+        if decision.shouldStopTimer {
+            stopOutputLevelTimerIfIdle()
         }
     }
 
@@ -1412,7 +1538,11 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         outputLevelQueue.async { [weak self] in
             guard let self else { return }
             let shouldYieldZero = self.playbackState.withLock { s -> Bool in
-                !(s.isStarted && s.tracker.isPlaying && !s.isInterruptedPaused)
+                !OutputLevelTimerPolicy.shouldRunTimer(
+                    isStarted: s.isStarted,
+                    isPlaying: s.tracker.isPlaying,
+                    isInterruptedPaused: s.isInterruptedPaused
+                )
             }
             if shouldYieldZero {
                 self.outputLevelContinuation.yield(0)
@@ -1420,20 +1550,42 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
         }
     }
 
+    private func scheduleZeroAndStopTimerIfIdle(emitZero: Bool) {
+        outputLevelQueue.async { [weak self] in
+            guard let self else { return }
+            if emitZero {
+                let shouldYieldZero = self.playbackState.withLock { s -> Bool in
+                    !OutputLevelTimerPolicy.shouldRunTimer(
+                        isStarted: s.isStarted,
+                        isPlaying: s.tracker.isPlaying,
+                        isInterruptedPaused: s.isInterruptedPaused
+                    )
+                }
+                if shouldYieldZero {
+                    self.outputLevelContinuation.yield(0)
+                }
+            }
+            self.stopOutputLevelTimerIfIdle()
+        }
+    }
+
     private func playbackBufferDidComplete(in lane: PlaybackLane, generation: UInt64) {
         let now = ProcessInfo.processInfo.systemUptime
-        let shouldEmitZero = playbackState.withLock { s -> Bool in
-            guard s.tracker.completeBuffer(in: lane, generation: generation, at: now) else { return false }
+        let (shouldEmitZero, shouldStopTimer) = playbackState.withLock { s -> (Bool, Bool) in
+            guard s.tracker.completeBuffer(in: lane, generation: generation, at: now) else {
+                return (false, false)
+            }
             resumeFinishedWaitersLocked(&s, result: .completed)
-            if !s.tracker.isPlaying, s.didEmitActiveOutputLevel {
+            let stopTimer = !s.tracker.isPlaying
+            if stopTimer, s.didEmitActiveOutputLevel {
                 s.outputLevelSmoother.reset()
                 s.didEmitActiveOutputLevel = false
-                return true
+                return (true, true)
             }
-            return false
+            return (false, stopTimer)
         }
-        if shouldEmitZero {
-            scheduleZeroOutputLevelEmission()
+        if shouldEmitZero || shouldStopTimer {
+            scheduleZeroAndStopTimerIfIdle(emitZero: shouldEmitZero)
         }
     }
 
@@ -1471,16 +1623,29 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                             g.engine.pause()
                         }
                         let now = ProcessInfo.processInfo.systemUptime
-                        return self.playbackState.withLock { s -> Bool in
+                        let (emitZero, keepAlive) = self.playbackState.withLock { s -> (Bool, Bool) in
                             s.isInterruptedPaused = true
                             s.tracker.pause(at: now)
+                            let emitZero: Bool
                             if s.didEmitActiveOutputLevel {
                                 s.outputLevelSmoother.reset()
                                 s.didEmitActiveOutputLevel = false
-                                return true
+                                emitZero = true
+                            } else {
+                                emitZero = false
                             }
-                            return false
+                            let keepAlive = OutputLevelTimerPolicy.shouldKeepTimerAlive(
+                                isStarted: s.isStarted,
+                                isPlaying: s.tracker.isPlaying,
+                                isInterruptedPaused: s.isInterruptedPaused,
+                                didEmitActiveOutputLevel: s.didEmitActiveOutputLevel
+                            )
+                            return (emitZero, keepAlive)
                         }
+                        if !keepAlive {
+                            self.stopOutputLevelTimerLocked()
+                        }
+                        return emitZero
                     }
                     if shouldEmitZero {
                         self.scheduleZeroOutputLevelEmission()
@@ -1562,6 +1727,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                             }
                         }
                     }
+                    ensureOutputLevelTimerRunningLocked()
                 } catch {
                     // 路由切换瞬间格式可能暂不可用或发生瞬态异常；下一次 route/configuration 通知会再次恢复。
                 }

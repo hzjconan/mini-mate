@@ -528,6 +528,15 @@ private actor EngineActor {
     private var lastMatchedWakeWord: String?
     private var latestEstimatedRemainingPlaybackDuration: TimeInterval?
     private var latestIsResponseTextStreaming = false
+    private struct DiagnosticsKeyState: Equatable {
+        let connectionState: ConnectionState
+        let gateState: GateState
+        let turnPhase: TurnPhase
+        let offlineStatus: OfflineConversationStatus
+    }
+
+    private var diagnosticsThrottle = EmissionThrottle(minimumInterval: 0.1)
+    private var lastEmittedDiagnosticsKeyState: DiagnosticsKeyState?
     private var suppressVoiceGateUntil: TimeInterval?
 
     init(
@@ -599,6 +608,8 @@ private actor EngineActor {
         isInterruptedBySystem = false
         onlineTurnSequence = 0
         lastFillerTurnSequence = nil
+        diagnosticsThrottle.reset()
+        lastEmittedDiagnosticsKeyState = nil
         updateGateState(resolvedClosedGateState())
         await preparePresetsOnStart()
 
@@ -609,7 +620,7 @@ private actor EngineActor {
         } else {
             connectionState = .lost
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
 
         do {
             try await audioIO.start()
@@ -631,7 +642,7 @@ private actor EngineActor {
                     startSessionEventsLoop()
                     startStopPhraseSupport()
                 }
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             }
 
@@ -649,7 +660,7 @@ private actor EngineActor {
                     startOutputLevelLoop()
                     startSessionEventsLoop()
                     startStopPhraseSupport()
-                    emitCurrentDiagnostics()
+                    emitCurrentDiagnostics(force: true)
                     await resumeSessionIfNeeded()
                 }
                 return
@@ -666,7 +677,7 @@ private actor EngineActor {
             startOutputLevelLoop()
             startSessionEventsLoop()
             startStopPhraseSupport()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
         } catch {
             guard self.startAttemptID == startAttemptID else { throw error }
             isStarted = false
@@ -677,7 +688,7 @@ private actor EngineActor {
             }
             await audioIO.stop()
             emit(.connectionStateChanged(.lost))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             throw error
         }
     }
@@ -753,7 +764,9 @@ private actor EngineActor {
         deactivatePlayback(emitZeroIfNeeded: false)
         connectionState = .lost
         updateGateState(resolvedClosedGateState())
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
+        diagnosticsThrottle.reset()
+        lastEmittedDiagnosticsKeyState = nil
         if let id = recordingSessionID {
             onRecordingEvent?(.sessionEnded(id, clock.now))
         }
@@ -790,7 +803,7 @@ private actor EngineActor {
             updateGateState(resolvedClosedGateState())
             await stopStopPhraseWindow()
             guard gazeDecision == .paused else {
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             }
             await closeSessionForPausedOrMuted()
@@ -802,7 +815,7 @@ private actor EngineActor {
             }
             await resumeSessionIfNeeded()
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func setUserLookingAtScreen(_ isLooking: Bool?) async {
@@ -823,7 +836,7 @@ private actor EngineActor {
         {
             await stopStopPhraseWindow()
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func setMuted(_ muted: Bool) async {
@@ -849,7 +862,7 @@ private actor EngineActor {
             updateGateState(resolvedClosedGateState())
             await stopStopPhraseWindow()
             guard isMuted else {
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             }
             await closeSessionForPausedOrMuted()
@@ -857,13 +870,13 @@ private actor EngineActor {
             mutedWakeBuffer.clear()
             await stopStopPhraseWindow()
             guard !isMuted else {
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             }
             updateGateState(resolvedClosedGateState())
             await resumeSessionIfNeeded()
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func interrupt() async {
@@ -943,7 +956,7 @@ private actor EngineActor {
         greetingContextTracker.begin(script: script)
         remoteGreetingContextNoteState = nil
         greetingContextSyncStatus = .pending
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
 
         guard let currentSession = session else {
             greetingContextTracker.discardActiveNote()
@@ -960,11 +973,11 @@ private actor EngineActor {
         } else {
             greetingContextSyncStatus = .synced
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
 
         if generationAtStart != sessionGeneration {
             discardActiveGreetingContextNoteAndScheduleClear()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return .rejected(.notConnected)
         }
         // instructions update 是长 await；期间可能进入 1a/1b 打断 teardown。
@@ -972,7 +985,7 @@ private actor EngineActor {
         await waitForInputDiscard()
         if let rejection = greetingRejectionReason(ignoringInFlight: true) {
             discardActiveGreetingContextNoteAndScheduleClear()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return .rejected(rejection)
         }
 
@@ -992,7 +1005,7 @@ private actor EngineActor {
 
         guard firstAudioStarted else {
             discardActiveGreetingContextNoteAndScheduleClear()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return .rejected(.synthesisUnavailable)
         }
 
@@ -1004,7 +1017,7 @@ private actor EngineActor {
         lastGreetingTrigger = trigger
         lastGreetingQuestionID = script.questionID
         lastGreetingFirstAudioLatencyMs = latencyMs
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         return .started(questionID: script.questionID)
     }
 
@@ -1015,7 +1028,7 @@ private actor EngineActor {
         case .rejected:
             lastGreetingInterceptionStatus = .rejectedAfterClear
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func updateInstructionsWithGreetingDeadline(
@@ -1112,7 +1125,7 @@ private actor EngineActor {
         mutateMetrics(turnID: turnID) { metrics in
             metrics.thinkingShownAt = timestamp
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func updateVoiceGateKind(_ kind: VoiceGateKind) async {
@@ -1127,7 +1140,7 @@ private actor EngineActor {
             await detector.start()
         }
         updateGateState(resolvedClosedGateState())
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func updateVoiceGateParams(_ params: VoiceGateParams) async {
@@ -1148,7 +1161,7 @@ private actor EngineActor {
                 updateGateState(resolvedClosedGateState())
             }
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func updateBargeInParams(_ params: BargeInParams) async {
@@ -1170,13 +1183,13 @@ private actor EngineActor {
                 break
             }
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func updatePlaybackGain(_ gain: Float) async {
         config.playbackGain = min(1.0, max(0.0, gain))
         await audioIO.setPlaybackGain(config.playbackGain)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {
@@ -1184,12 +1197,12 @@ private actor EngineActor {
             ? min(1.0, max(0.0, seconds))
             : OutputLevelSmoother.defaultHoldDuration
         await audioIO.setOutputLevelHoldDuration(config.outputLevelHoldDuration)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func updateFillerPolicy(_ policy: FillerPolicy) {
         config.fillerPolicy = policy
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func canStartDebugPreset() -> Bool {
@@ -1225,7 +1238,7 @@ private actor EngineActor {
         // 跨越 3 个 await 后必须重验全部空闲/运行态守卫，防止重入叠加播放或覆盖活跃正式轮次。
         guard hasReady, canStartDebugPreset() else {
             if isStarted && !isStopping {
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
             }
             return nil
         }
@@ -1233,7 +1246,7 @@ private actor EngineActor {
         let debugTurnID = UUID()
         activeDebugPresetTurnID = debugTurnID
         playbackActive = true
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
 
         let playback = await player.play(
             category: category,
@@ -1248,7 +1261,7 @@ private actor EngineActor {
         }
         if isStarted && !isStopping {
             await refreshPresetDiagnostics()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
         }
         return playback
     }
@@ -1294,7 +1307,7 @@ private actor EngineActor {
     private func recordPresetPlayLatency(_ latency: TimeInterval) {
         guard latency.isFinite, latency >= 0 else { return }
         latencyRecorder.record(latency, metric: TurnMetrics.presetPlayMetricKey)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func resetDiagnostics() {
@@ -1302,7 +1315,7 @@ private actor EngineActor {
         uploadedAudioBytes = 0
         lastErrorMessage = nil
         latestInputLevelDB = -120.0
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func reconnectNow() async {
@@ -1622,7 +1635,7 @@ private actor EngineActor {
         case .close:
             updateGateState(resolvedClosedGateState())
             if await interceptVoiceCommandOnGateCloseIfNeeded() {
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             }
             guard sessionGeneration == inputGeneration else { return }
@@ -1936,7 +1949,7 @@ private actor EngineActor {
         guard let recognizer = stopPhraseRecognizer else { return }
         cachedStopPhraseStatus = await recognizer.status
         lastStopPhraseTranscript = await recognizer.lastTranscript
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     @discardableResult
@@ -2225,7 +2238,7 @@ private actor EngineActor {
                 guard sessionGeneration == sourceGeneration else { return }
                 await sendIfAllowed(chunk)
             }
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
         voiceGate.forceOpen()
@@ -2251,7 +2264,7 @@ private actor EngineActor {
 
         // --- 异步收尾 ---
         await stopStopPhraseWindow()
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     /// 建连成功后严格 FIFO 排空并补发唤醒期缓存音频，严守 PV-1（所有 send 均在 .open 下执行）。
@@ -2622,7 +2635,7 @@ private actor EngineActor {
                 emit(.assistantSpeechEnded)
                 emit(.assistantSpeechInterrupted(.userBargeIn))
             }
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
 
@@ -2651,7 +2664,7 @@ private actor EngineActor {
         if turnCoordinator.phase == .listening, turnCoordinator.activeTurnID == result.turnID {
             await startPostBargeIn1aStopPhraseWindow(forTurnID: result.turnID, preRoll: preRoll)
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     /// 写 1a/1b 停播时间；greeting 伪轮没有 TurnMetrics 对象，仅补 SC-008 所需的 M_bargein 样本。
@@ -2745,7 +2758,7 @@ private actor EngineActor {
             emit(.assistantSpeechEnded)
             emit(.assistantSpeechInterrupted(.stopPhrase))
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func currentThreshold() -> GateThreshold {
@@ -2784,7 +2797,7 @@ private actor EngineActor {
         } catch {
             guard sessionGeneration == uploadGeneration else { return }
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
         }
     }
 
@@ -2817,7 +2830,7 @@ private actor EngineActor {
         } catch {
             guard sessionGeneration == commitGeneration else { return }
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             if isConnectionCompromised(error) {
                 handleOutputStreamFailure(error: error, generation: commitGeneration)
             }
@@ -3123,7 +3136,7 @@ private actor EngineActor {
 
         case .error(let realtimeError):
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(realtimeError)
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             handleOutputStreamFailure(error: realtimeError, generation: generation)
         }
     }
@@ -3194,6 +3207,7 @@ private actor EngineActor {
         if let old = supersededTurn, !endCueIfNeeded(turnID: old.id), old.hadSpeech {
             emit(.assistantSpeechEnded)
         }
+        emitCurrentDiagnostics(force: true)
     }
 
     private func handleServerSpeechEnded() {
@@ -3208,6 +3222,7 @@ private actor EngineActor {
         if turnCoordinator.markUserSpeechEnded(for: turnID) {
             emit(.userSpeechEnded)
             scheduleFillerIfEligible(turnID: turnID, userStoppedAt: now)
+            emitCurrentDiagnostics(force: true)
         }
     }
 
@@ -3540,6 +3555,7 @@ private actor EngineActor {
         }
         if turnCoordinator.markAssistantSpeechStarted(for: turnID) {
             emit(.assistantSpeechStarted)
+            emitCurrentDiagnostics(force: true)
         }
 
         let playback = await player.play(
@@ -3787,6 +3803,7 @@ private actor EngineActor {
 
         if turnCoordinator.markAssistantSpeechStarted(for: turnID), runtime?.cue == nil {
             emit(.assistantSpeechStarted)
+            emitCurrentDiagnostics(force: true)
         }
         mutateMetrics(turnID: turnID) { metrics in
             if metrics.firstAudioPlayedAt == nil {
@@ -4049,7 +4066,7 @@ private actor EngineActor {
             record.skippedSentenceCount += 1
             debugRecords[turnID] = record
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func finishTurnPlayback(turnID: UUID) async {
@@ -4099,7 +4116,7 @@ private actor EngineActor {
         // 自然播完时播放协程已在收尾；清空句柄，避免已完结 runtime 被误计为活跃播放任务。
         runtimes[turnID]?.playbackTask = nil
         archiveTurnIfNeeded(turnID)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         if runtime?.localTurn != true, refreshMemoryContext != nil, completedRecordingTurns - lastRollingAttemptTurns >= 20,
            turnCoordinator.activeTurnID == nil, isStarted, !isStopping, !isMuted,
            gazeDecision != .paused, !isInterruptedBySystem, !isReconnecting {
@@ -4118,7 +4135,7 @@ private actor EngineActor {
 
     private func recordGreetingContextClearFailure(_ error: any Error) {
         lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func isTurnActiveForPrefetch(_ turnID: UUID) -> Bool {
@@ -4195,7 +4212,7 @@ private actor EngineActor {
             deactivatePlayback(emitZeroIfNeeded: false)
             latestEstimatedRemainingPlaybackDuration = nil
             latestIsResponseTextStreaming = false
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
 
@@ -4212,7 +4229,7 @@ private actor EngineActor {
         latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded, turnID: turnID)
         archiveTurnIfNeeded(turnID)
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     private func finishInputDiscard() {
@@ -4251,7 +4268,7 @@ private actor EngineActor {
             connectionState = .lost
             if let error { lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error) }
             emit(.connectionStateChanged(.lost))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
         scheduleReconnectLoop(reasonError: error, closeExistingSession: true)
@@ -4387,7 +4404,7 @@ private actor EngineActor {
                 connectionState = .connecting
             }
             emit(.connectionStateChanged(connectionState))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
 
             if let delay = attempt.delay {
                 do {
@@ -4420,12 +4437,12 @@ private actor EngineActor {
                 startOutputLoop(session: newSession, generation: connectedGen)
                 if offline != nil { startStopPhraseSupport() }
                 await flushPendingWakeTurnIfNeeded(expectedGeneration: connectedGen)
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 return
             } catch {
                 guard reconnectGeneration == myReconnectGen else { return }
                 lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
                 if isNonRetryable(error) {
                     retryable = false
                     break
@@ -4448,7 +4465,7 @@ private actor EngineActor {
         guard offline != nil else {
             connectionState = .lost
             emit(.connectionStateChanged(.lost))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
         reconnectTask = nil
@@ -4652,7 +4669,7 @@ private actor EngineActor {
                 updateGateState(resolvedClosedGateState())
             }
         }
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     // MARK: - Metrics / records / snapshots
@@ -4741,7 +4758,19 @@ private actor EngineActor {
         emitEvent(event)
     }
 
-    private func emitCurrentDiagnostics() {
+    private func emitCurrentDiagnostics(force: Bool = false) {
+        let keyState = DiagnosticsKeyState(
+            connectionState: connectionState,
+            gateState: gateState,
+            turnPhase: turnCoordinator.phase,
+            offlineStatus: offlineStatus
+        )
+        let stateChanged = (lastEmittedDiagnosticsKeyState != keyState)
+        let now = clock.now.timeIntervalSince1970
+        guard diagnosticsThrottle.shouldEmit(at: now, force: force || stateChanged) else {
+            return
+        }
+        lastEmittedDiagnosticsKeyState = keyState
         emitDiagnostics(makeDiagnosticsSnapshot())
     }
 
@@ -4846,11 +4875,13 @@ private extension EngineActor {
         lastFillerTurnSequence = nil
         offlineStatus = .inactive
         lastRecoveryMilliseconds = nil
+        diagnosticsThrottle.reset()
+        lastEmittedDiagnosticsKeyState = nil
         updateGateState(resolvedClosedGateState())
         await preparePresetsOnStart()
         connectionState = canReactToSwitch ? .connecting : .lost
         emit(.connectionStateChanged(connectionState))
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         pathTask = Task { [weak self] in
             for await path in dependencies.paths() {
                 guard !Task.isCancelled else { break }
@@ -4928,7 +4959,7 @@ private extension EngineActor {
                   switcher.state == .probing, canReactToSwitch else { return }
             connectionState = .connecting
             emit(.connectionStateChanged(.connecting))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             probeTask = Task { [weak self] in
                 await self?.probeOnline(lifecycle: lifecycle, request: request, onset: onset)
             }
@@ -4939,7 +4970,7 @@ private extension EngineActor {
             await old.dial?.close()
             if adaptiveLifecycle == lifecycle, isOfflineTransport, switcher.state != .probing {
                 setLostConnection()
-                emitCurrentDiagnostics()
+                emitCurrentDiagnostics(force: true)
             }
         }
     }
@@ -4975,7 +5006,7 @@ private extension EngineActor {
         offlineStatus = .perceptionOnly
         startStopPhraseSupport(allowPermissionRequest: false)
         setLostConnection()
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         let entry = UUID()
         offlineEntry = entry
         checkOfflineCapability(entry: entry)
@@ -5000,7 +5031,7 @@ private extension EngineActor {
         guard entry == offlineEntry, isOfflineTransport, let offline else { return }
         offlineCapabilityTask = nil
         offlineStatus = canTranscribe ? .voice : .perceptionOnly
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         guard canReactToSwitch else { return }
         let phrase = canTranscribe ? await offline.phraseAsync("offlineNotice") : .perceptionOnlyNotice
         await playSwitchCue(phrase, cue: AvatarCue(emotion: .concerned, action: .lookAround, hold: true))
@@ -5009,7 +5040,7 @@ private extension EngineActor {
     func scheduleProbeRetry(lifecycle: UUID) {
         retryTask?.cancel()
         setLostConnection()
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         retryTask = Task { [weak self, clock] in
             do { try await clock.sleep(for: .seconds(30)) } catch { return }
             guard !Task.isCancelled else { return }
@@ -5092,7 +5123,7 @@ private extension EngineActor {
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
             setLostConnection()
             await receiveSwitch(.probeFailed(retryable: !isNonRetryable(error)))
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
         }
     }
 
@@ -5109,7 +5140,7 @@ private extension EngineActor {
         if let adaptiveStartedAt { startRecordingSession(at: adaptiveStartedAt) }
         startOutputLoop(session: connected, generation: sessionGeneration)
         startStopPhraseSupport()
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
     }
 
     func setLostConnection() {
@@ -5144,7 +5175,7 @@ private extension EngineActor {
         guard adaptiveLifecycle == lifecycle else { return }
         adaptiveHoldDepth -= 1
         setLostConnection()
-        emitCurrentDiagnostics()
+        emitCurrentDiagnostics(force: true)
         await resumeSessionIfNeeded()
     }
 
@@ -5294,7 +5325,7 @@ private extension EngineActor {
         let transcript = transcript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !transcript.isEmpty else {
             await runtime.queue.finish()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
         let command: String
@@ -5306,7 +5337,7 @@ private extension EngineActor {
         }
         guard !command.isEmpty else {
             await runtime.queue.finish()
-            emitCurrentDiagnostics()
+            emitCurrentDiagnostics(force: true)
             return
         }
         emit(.userTranscript(transcript, isFinal: true))

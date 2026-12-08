@@ -30,7 +30,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         var lastTimestamp: TimeInterval?
         var isInterrupted: Bool = false
         var isRunning: Bool = false
-        var gestureRateHz: Double = 12.0
+        var adaptiveGestureRate = AdaptiveGestureRate()
         var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
         var thermalObserver: UncheckedBox<NSObjectProtocol>?
         var runGeneration: UInt64 = 0
@@ -52,6 +52,9 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
     private let sessionQueue = DispatchQueue(label: "ai.minimate.perception.arkit", qos: .userInteractive)
     private let gestureQueue = DispatchQueue(label: "ai.minimate.perception.gesture", qos: .userInitiated)
     private let state: OSAllocatedUnfairLock<MutableState>
+    // 仅在串行 gestureQueue 上读写，禁止跨队列访问
+    private var reusableHandPoseRequest: VNDetectHumanHandPoseRequest?
+    private var reusableFaceRectanglesRequest: VNDetectFaceRectanglesRequest?
 
     public init(
         clock: any MMCore.Clock = SystemClock(),
@@ -94,13 +97,34 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
 
     /// 当前已夹紧的外部配置手势帧率上限（0...15 Hz，默认 12）。
     public var gestureRateHz: Double {
-        state.withLock { $0.gestureRateHz }
+        state.withLock { $0.adaptiveGestureRate.ceilingHz }
     }
 
-    /// 当前结合热状态后实际生效的手势检测频率（0...15 Hz）。
+    /// 当前结合自适应巡检/提频与热状态后实际生效的手势检测频率（0...15 Hz）。
     public var effectiveGestureRateHz: Double {
-        state.withLock {
-            ThermalGesturePolicy.effectiveRate(configuredHz: $0.gestureRateHz, thermalState: $0.thermalState)
+        let now = clock.now.timeIntervalSinceReferenceDate
+        return state.withLock { s in
+            let evalTime = max(s.lastTimestamp ?? now, now)
+            return Self.effectiveGestureRateLocked(s, at: evalTime)
+        }
+    }
+
+    private static func effectiveGestureRateLocked(_ s: MutableState, at timestamp: TimeInterval) -> Double {
+        let adaptiveHz = s.adaptiveGestureRate.effectiveRate(at: timestamp)
+        return ThermalGesturePolicy.effectiveRate(configuredHz: adaptiveHz, thermalState: s.thermalState)
+    }
+
+    private static func resetGesturePipelineLocked(_ s: inout MutableState) {
+        s.gestureResetGeneration &+= 1
+        s.adaptiveGestureRate.reset()
+        s.gestureClassifier.reset()
+        s.lastDetectedHandCount = 0
+        s.lastVisionFaceBox = nil
+        s.lastVisionFaceBoxAt = nil
+        s.isFaceCurrentlyTracked = false
+        s.pendingGesture = nil
+        for id in s.continuations.keys {
+            s.continuations[id]?.recoveredGesture = nil
         }
     }
 
@@ -139,23 +163,20 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         state.withLock { $0.faceTrackingFramesPerSecond }
     }
 
-    public func setGestureRate(_ hz: Double) {
-        let clamped = hz.isFinite ? min(max(hz, 0), 15) : 0
+    public func setGestureRates(ceilingHz: Double, scoutHz: Double) {
         state.withLock { s in
-            s.gestureRateHz = clamped
-            if ThermalGesturePolicy.effectiveRate(configuredHz: s.gestureRateHz, thermalState: s.thermalState) == 0 {
-                s.gestureResetGeneration &+= 1
-                s.gestureClassifier.reset()
-                s.lastDetectedHandCount = 0
-                s.lastVisionFaceBox = nil
-                s.lastVisionFaceBoxAt = nil
-                s.isFaceCurrentlyTracked = false
-                s.pendingGesture = nil
-                for id in s.continuations.keys {
-                    s.continuations[id]?.recoveredGesture = nil
-                }
+            s.adaptiveGestureRate.setRates(ceilingHz: ceilingHz, scoutHz: scoutHz)
+            if ThermalGesturePolicy.effectiveRate(
+                configuredHz: s.adaptiveGestureRate.ceilingHz,
+                thermalState: s.thermalState
+            ) == 0 {
+                Self.resetGesturePipelineLocked(&s)
             }
         }
+    }
+
+    public func setGestureRate(_ hz: Double) {
+        setGestureRates(ceilingHz: hz, scoutHz: hz)
     }
 
     public func start() async throws {
@@ -195,17 +216,11 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             let newState = ProcessInfo.processInfo.thermalState
             self.state.withLock { s in
                 s.thermalState = newState
-                if ThermalGesturePolicy.effectiveRate(configuredHz: s.gestureRateHz, thermalState: newState) == 0 {
-                    s.gestureResetGeneration &+= 1
-                    s.gestureClassifier.reset()
-                    s.lastDetectedHandCount = 0
-                    s.lastVisionFaceBox = nil
-                    s.lastVisionFaceBoxAt = nil
-                    s.isFaceCurrentlyTracked = false
-                    s.pendingGesture = nil
-                    for id in s.continuations.keys {
-                        s.continuations[id]?.recoveredGesture = nil
-                    }
+                if ThermalGesturePolicy.effectiveRate(
+                    configuredHz: s.adaptiveGestureRate.ceilingHz,
+                    thermalState: newState
+                ) == 0 {
+                    Self.resetGesturePipelineLocked(&s)
                 }
             }
         }
@@ -226,6 +241,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.positionFilter.reset()
             s.lookingDetector.reset()
             s.signalDeriver.reset()
+            s.adaptiveGestureRate.reset()
             s.gestureClassifier.reset()
             s.lastTimestamp = nil
             s.isInterrupted = false
@@ -266,6 +282,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.positionFilter.reset()
             s.lookingDetector.reset()
             s.signalDeriver.reset()
+            s.adaptiveGestureRate.reset()
             s.gestureClassifier.reset()
             s.lastTimestamp = nil
             s.isInterrupted = false
@@ -367,10 +384,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.pendingGesture = nil
 
             // 2. 判定是否按有效频率调度单飞行 Vision 手部检测
-            let effectiveRate = ThermalGesturePolicy.effectiveRate(
-                configuredHz: s.gestureRateHz,
-                thermalState: s.thermalState
-            )
+            let effectiveRate = Self.effectiveGestureRateLocked(s, at: timestamp)
             var dispatchInfo: (TimeInterval, UInt64, UInt64)? = nil
             if effectiveRate > 0, !s.isVisionInFlight {
                 let minInterval = 1.0 / effectiveRate
@@ -442,21 +456,44 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                 }
 
                 let visionResult: (hands: [HandPoseFrame], faceBox: NormalizedFaceBox?)? = autoreleasepool {
-                    let handRequest = VNDetectHumanHandPoseRequest()
-                    handRequest.maximumHandCount = 2
-                    let faceRequest = VNDetectFaceRectanglesRequest()
+                    let handRequest: VNDetectHumanHandPoseRequest
+                    if let cached = self.reusableHandPoseRequest {
+                        handRequest = cached
+                    } else {
+                        let created = VNDetectHumanHandPoseRequest()
+                        created.maximumHandCount = 2
+                        self.reusableHandPoseRequest = created
+                        handRequest = created
+                    }
                     let handler = VNImageRequestHandler(
                         cvPixelBuffer: boxedPixelBuffer.value,
                         orientation: orientation,
                         options: [:]
                     )
                     do {
-                        try handler.perform([handRequest, faceRequest])
+                        try handler.perform([handRequest])
                     } catch {
                         return nil
                     }
                     let hands = Self.extractHandFrames(from: handRequest.results ?? [])
-                    let faceBox = Self.extractPrimaryFaceBox(from: faceRequest.results ?? [])
+                    let faceBox: NormalizedFaceBox?
+                    if !hands.isEmpty {
+                        let faceRequest: VNDetectFaceRectanglesRequest
+                        if let cached = self.reusableFaceRectanglesRequest {
+                            faceRequest = cached
+                        } else {
+                            let created = VNDetectFaceRectanglesRequest()
+                            self.reusableFaceRectanglesRequest = created
+                            faceRequest = created
+                        }
+                        if (try? handler.perform([faceRequest])) != nil {
+                            faceBox = Self.extractPrimaryFaceBox(from: faceRequest.results ?? [])
+                        } else {
+                            faceBox = nil
+                        }
+                    } else {
+                        faceBox = nil
+                    }
                     return (hands, faceBox)
                 }
                 guard let visionResult else { return }
@@ -466,11 +503,15 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                           !s.isInterrupted,
                           s.runGeneration == dispatch.generation,
                           s.gestureResetGeneration == dispatch.gestureResetGeneration,
-                          ThermalGesturePolicy.effectiveRate(configuredHz: s.gestureRateHz, thermalState: s.thermalState) > 0
+                          ThermalGesturePolicy.effectiveRate(
+                              configuredHz: s.adaptiveGestureRate.ceilingHz,
+                              thermalState: s.thermalState
+                          ) > 0
                     else {
                         return
                     }
                     s.lastDetectedHandCount = visionResult.hands.count
+                    s.adaptiveGestureRate.observeHands(count: visionResult.hands.count, at: dispatch.timestamp)
                     let resolvedFaceBox: NormalizedFaceBox?
                     if !s.isFaceCurrentlyTracked {
                         s.lastVisionFaceBox = nil
@@ -530,7 +571,10 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                           !s.isInterrupted,
                           s.runGeneration == gens.run,
                           s.gestureResetGeneration == gens.gestureReset,
-                          ThermalGesturePolicy.effectiveRate(configuredHz: s.gestureRateHz, thermalState: s.thermalState) > 0
+                          ThermalGesturePolicy.effectiveRate(
+                              configuredHz: s.adaptiveGestureRate.ceilingHz,
+                              thermalState: s.thermalState
+                          ) > 0
                     else {
                         return
                     }
@@ -558,6 +602,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.positionFilter.reset()
             s.lookingDetector.reset()
             s.signalDeriver.reset()
+            s.adaptiveGestureRate.reset()
             s.gestureClassifier.reset()
             s.isVisionInFlight = false
             s.lastVisionDispatchedAt = nil
@@ -584,6 +629,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.positionFilter.reset()
             s.lookingDetector.reset()
             s.signalDeriver.reset()
+            s.adaptiveGestureRate.reset()
             s.gestureClassifier.reset()
             s.isVisionInFlight = false
             s.lastVisionDispatchedAt = nil

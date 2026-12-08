@@ -86,12 +86,12 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 **Independent Test**：quickstart 第四节；纯逻辑 `swift test`。
 
-- [ ] T028 [P] [US3] `ARKitPerceptionSource`：接入 `AdaptiveGestureRate`（P-4）；人脸框请求只在有手时执行、Vision 请求对象复用（P-7）
-- [ ] T029 [P] [US3] `AvatarScene` 姿态求值合并（D7）：记录 `lastPoseEvaluatedAt`，`tick()` 仅在超过一帧未求值时发起
-- [ ] T030 [P] [US3] `AvatarScene` Observable 去重：`handleIncomingFeatures`、`tick`、`syncARKitStabilityState` 改为不相等才写；仅调试使用的诊断只在面板打开时读取
-- [ ] T031 [US3] `Kit/Tests/MMConversationTests/`：诊断节流测试——连续音频块下诊断发布 ≤ 10 Hz，闸门 / 连接 / 轮次变化立即发布（假时钟，先写）；随后在 `RealtimeTextConversationEngine` 接入 `EmissionThrottle`（D8）
-- [ ] T032 [US3] `Kit/Tests/MMAudioTests/`：Float → Int16 批量转换与现有逐样本转换结果一致（含越界夹紧、舍入，先写）；随后 `AudioIO.swift` 输入 tap 改用 vDSP，输出电平定时器按播放启停并保持 0 电平收尾
-- [ ] T033 [US3] 真机执行 quickstart 第四节：R4 手势回归、M_track、M_feedback、M_answer、Time Profiler 检查；结果写入 `research.md`（SC-005）
+- [x] T028 [P] [US3] `ARKitPerceptionSource`：接入 `AdaptiveGestureRate`（P-4）；人脸框请求只在有手时执行、Vision 请求对象复用（P-7）
+- [x] T029 [P] [US3] `AvatarScene` 姿态求值合并（D7）：记录 `lastPoseEvaluatedAt`，`tick()` 仅在超过一帧未求值时发起
+- [x] T030 [P] [US3] `AvatarScene` Observable 去重：`handleIncomingFeatures`、`tick`、`syncARKitStabilityState` 改为不相等才写；仅调试使用的诊断只在面板打开时读取
+- [x] T031 [US3] `Kit/Tests/MMConversationTests/`：诊断节流测试——连续音频块下诊断发布 ≤ 10 Hz，闸门 / 连接 / 轮次变化立即发布（假时钟，先写）；随后在 `RealtimeTextConversationEngine` 接入 `EmissionThrottle`（D8）
+- [x] T032 [US3] `Kit/Tests/MMAudioTests/`：Float → Int16 批量转换与现有逐样本转换结果一致（含越界夹紧、舍入，先写）；随后 `AudioIO.swift` 输入 tap 改用 vDSP，输出电平定时器按播放启停并保持 0 电平收尾
+- [x] T033 [US3] 真机执行 quickstart 第四节：R4 手势回归、M_track、M_feedback、M_answer、Time Profiler 检查；结果写入 `research.md`（SC-005）
 
 **Checkpoint**：SC-005 达成
 
