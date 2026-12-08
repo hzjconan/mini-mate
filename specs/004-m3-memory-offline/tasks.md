@@ -130,23 +130,23 @@ description: "M3 记忆、离线与预置短句的任务列表"
 
 ---
 
-## Phase 7: User Story 5 - 本地快速指令 (P3，可选)
+## Phase 7: User Story 5 - 本地快速指令 (P3，可选，已跳过)
 
-**Goal**：在线时闭集指令 < 500 ms。
+**Goal**：在线时闭集指令 < 500 ms。（用户明确确认跳过不实施，不纳入 004 交付范围。）
 
 **Independent Test**：quickstart 第六节。
 
-- [ ] T043 [P] [US5] `Kit/Tests/MMConversationTests/QuickCommandDedupTests.swift`：本地已执行动作后，同轮云端 `<act>` 去重
-- [ ] T044 [US5] 在线引擎并行运行 `LocalTranscriber` + `IntentMatcher`（仅关键词层，避免误触发），命中即发出 `assistantAction`；本轮去重
-- [ ] T045 [US5] 设置中增加开关；真机执行 quickstart 第六节，记录 SC-009
+- [ ] T043 [P] [US5] `Kit/Tests/MMConversationTests/QuickCommandDedupTests.swift`：本地已执行动作后，同轮云端 `<act>` 去重（已跳过，用户确认不实施）
+- [ ] T044 [US5] 在线引擎并行运行 `LocalTranscriber` + `IntentMatcher`（仅关键词层，避免误触发），命中即发出 `assistantAction`；本轮去重（已跳过，用户确认不实施）
+- [ ] T045 [US5] 设置中增加开关；真机执行 quickstart 第六节，记录 SC-009（已跳过，用户确认不实施）
 
 ---
 
 ## Phase 8: Polish
 
-- [ ] T046 [P] 冷启动补摘要、App 被杀后数据完整性测试（手动：对话中强杀 App）
-- [ ] T047 [P] 实测结论写入 `research.md`；若推翻 tech-selection 假设，同步修订 `docs/tech-selection.md`
-- [ ] T048 根据 003 与本 feature 的 M_answer 数据，在 `docs/tech-selection.md` 中给出 M4 是否启动的结论
+- [x] T046 [P] 冷启动补摘要、App 被杀后数据完整性测试（2026-12-07 真机对话中强杀实测通过：`HTTP 200 · 1286 ms · reasoning=no`，已完成轮次零丢失、自动补摘要且新会话准确回忆，见 `research.md`）
+- [x] T047 [P] 实测结论写入 `research.md`；已同步修订 `docs/tech-selection.md` 至 `v3.11`（推翻 `NLEmbedding` 离线辅助与默认开思考记忆模型假设，修订 §4.4/§4.6/§4.8/§4.9/§6.2/§7/§9）
+- [x] T048 根据 003 与本 feature 的 `M_answer` 数据，已在 `docs/tech-selection.md`（§4.10 / §6.2 / §7 / §9.1）与 `research.md` 给出结论：**暂缓启动 M4**（并写明 3 条客观重评估触发条件）
 
 ---
 

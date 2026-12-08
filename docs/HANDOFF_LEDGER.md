@@ -4,6 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- `[004-m3-polish]` 极轻非阻断 UI 观察：`AppComposition.recoverMemory()`（`App/MiniMate/AppComposition.swift:820-827`）在 `committed == 0 && failed == 0` 时未清除历史遗留的「待下次前台重试」提示文本，属纯显示粘滞，不影响实际补齐与回忆。
 - `[004-m3-us3]` 非阻断可选后续：`AppComposition` 预置短句自动静默生成调度状态机目前位于无单测 target 的 `App` 层，后续如需继续演进可抽离轻量策略/协调器到 `MMConversation` 补齐纯逻辑单测。
 - `[009-greeting]` 009 US1–US3 已按用户真机验收收口；`issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
 - `[009-greeting-us3]` 非阻断观察：极端会话停止/重启时旧 DEBUG 点播结果理论上可能短暂保留，后续可在 detach/start 时主动失效；`StopPhraseMatch.detectedAt` 仍是识别回调 wall-clock 时间，后续若再遇 1b 边界问题可改为显式 window generation/token。
@@ -54,6 +55,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[004-m3-phase8-polish]` 正式完成 `004-m3-memory-offline`（M3）里程碑收口（T046–T048，US5 跳过，无代码改动）：T046 真机对话中强杀与冷启动补摘要实测通过（`13→15 / 18→22 / 7→9 / 12→14`，`HTTP 200 · 1286 ms · reasoning=no`，新会话准确回忆）；T047 补齐 `004/research.md` 并修订 `docs/tech-selection.md` 至 `v3.11`（推翻 `NLEmbedding` 离线辅助与默认开思考记忆模型假设，修订 §4.4/§4.6/§4.8/§4.9/§6.2/§7/§9）；T048 基于 003/004 `M_answer` 实测（`1532.5–1589.2 ms`，800 ms 本地静音拖尾占 >50%，国行无 FM）明确**暂缓启动 M4** 并写明 3 条重评估触发条件；`spec.md` / `specs/README.md` 切 `Done`，全量单测基线维持 **672/672（70 suites）**。
 - `[004-m3-us3]` 完成预置短句与垫场（T033–T040，含方案 A 自动静默生成）并获用户真机功能验收收口：`AudioIO` 扩展 `waitForTurnPlaybackResult(_:) -> PlaybackResult`；`MMConversation` 扩充 `preset-phrases.json` 至 43 条，新增 `PresetCatalog`/`PresetCacheStore`（单活 `active/` + `.staging-<UUID>/` 原子替换与 O(1) 内存快路径）、`PresetSynthesizer`、`PresetPlayer`（兼容 005 `interruptible`/`emitsEmotion`/`stop(turnID:)`）与 `FillerPolicy`（默认 `1200 ms`/间隔 3 轮，起点 `userStoppedAt`）；在线引擎接入垫场 + 并发首句 TTS 预取（F-3 `< 150 ms`），离线引擎共享 `PresetCacheStore` 覆盖断网/恢复/离线动作同音色复用（失效回退 `SystemTTSProvider`）；App 新增 `PresetPhrasesView`（独立 `AVAudioPlayer` 试听）、`AvatarScreen` `.stale` 横幅、调试面板 US3 区及冷启动/激活 TTS 变更自动静默生成（带 `ActivePresetSynthesisSnapshot`、`pendingAutoPresetSynthesis` 与单次防重试守卫）；主流程与自动生成增量各经 2 轮独立复审零阻断，全量单测基线 **672/672（70 suites）**。
 - `[009-greeting-us3]` 完成 US3 角色呈现/打断/上下文验证与全部 SC-006–SC-010 真机验收：新增 greeting note active 诊断、DEBUG-only 定向题入口、standard greeting 的 greeting-only `M_bargein` 采样与 DEBUG 点播拒绝原因展示；1b/greeting teardown 经 input-discard waiter 线性化，TTS-5 明确为 `cancelAll` 返回后不得再产出；`.firstSetup` 语音保护播放、`.userRequest/.debugPreview` 普通打断、note 重连窗口、上传 0 B、M_answer/M_feedback 与长期记忆排除均由用户真机确认。Round 4 独立复审零阻断，全量单测基线 **654/654（68 suites）**，MMConversation iOS 与 App simulator 构建通过。
 - `[009-greeting-us2]` 完成用户主动要求介绍 US2 并按真机验收收口：`MMAudio` 新增 `SelfIntroCommandMatcher`（保守整句 token-strip、1A kernel/wrapper、`contextualStrings` 识别偏置、本地无转写持久化）；`RealtimeTextConversationEngine` 在 gate close 云端 commit 前按 mute→stop→selfIntro 优先级拦截，清输入后分离调度 `.userRequest` greeting，诊断新增无文本 `GreetingInterceptionStatus`；Round 2 独立复审零阻断，全量单测基线 **644/644（68 suites）**，MMAudio/MMConversation iOS 与 App simulator 构建通过；用户拍板 `你到底是做什么的` 暂不纳入正例。

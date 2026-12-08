@@ -1,6 +1,6 @@
 # 002-m1-presence US3（T030–T037）“用自己的方式回应表情”实现级执行单
 
-- **状态**：已拍板定稿（待实施）
+- **状态**：已验收收口（002 M1 已完成）
 - **Git 基线**：`main` @ `133f1dd`（工作区干净；上游 M0 全部完成、M1 US1 + Phase 1.4 形象精修 + US2 T020–T029 均已合入 `main`）
 - **关键基线**：Swift `6.4`（`swift-tools-version: 6.2`，Swift 6 严格并发）、Xcode `27.0`（`27A266a`）、iOS `26+` / macOS `26+`、Swift Testing（当前全量单测 `76/76` 全绿）、零第三方运行时依赖；素材 `App/MiniMate/Resources/Avatar/minimate.usdz` + `minimate.actions.json`（52/52 ARKit 形态键、8/8 动作、Phase 1.4 精修已验收）
 - **拍板决议摘要**：用户于 2026-11-25 指示按本执行单施工，所有待决项均采用推荐方案：**1A**（仅 T030–T037 代码与测试闭环，不含 T038 人工真机验收）、**2A**（冷却期短时柔和底色增强）、**3A**（排除 `eyeLook*` 后以 `maxAbsCorrelation < 0.3` 判定 SC-004）
