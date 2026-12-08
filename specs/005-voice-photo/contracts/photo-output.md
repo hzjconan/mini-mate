@@ -57,7 +57,7 @@ public struct PhotoCompositor: Sendable {
 |---|---|
 | PO-1 | 使用 CoreImage（共享 `CIContext`）；macOS 与 iOS 行为一致 |
 | PO-2 | 只负责合成与编码；输入照片已是最终方向（photo-capture.md PC-4） |
-| PO-3 | 合成保持原照片尺寸与色彩空间；形象按透明通道叠加（source-over）到 `layout.rect` |
+| PO-3 | 合成保持原照片尺寸，形象按透明通道叠加（source-over）到 `layout.rect`。RGB 和单色照片保留原色彩空间；Core Image 不支持作为输出的空间（如索引色和 CMYK）按源空间解读后输出 sRGB，缺失输入空间时也输出 sRGB。 |
 | PO-4 | `encode` 优先 HEIC（`uti = .heic`）；失败时回退 JPEG（`uti = .jpeg`） |
 
 ## PhotoLibraryWriter

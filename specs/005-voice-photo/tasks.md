@@ -36,21 +36,21 @@ description: "语音拍照的任务列表"
 
 ### Tests（先写）
 
-- [ ] T005 [P] `Kit/Tests/MMPhotoTests/CornerPlacementTests.swift`：photo-output.md CP-1–CP-6（含竖屏 3:4 / 9:16、多人）
-- [ ] T006 [P] `Kit/Tests/MMPhotoTests/PhotoCompositorTests.swift`：合成区域像素、HEIC 可解码、回退 JPEG 且 `uti` 正确
-- [ ] T007 [P] `Kit/Tests/MMPhotoTests/SpeakingMotionDetectorTests.swift`：两路独立参数；反复开合 → 说话；持续张嘴 / 闭嘴 → 不说话；样本不足（含 Vision 8 Hz 下 0.5 s 窗口的边界）；任一通道任一张脸为真即为真；`trackID` 丢失与重现
-- [ ] T008 [P] `Kit/Tests/MMPerceptionTests/FaceTrackAssociatorTests.swift`、`InnerLipOpennessTests.swift`：photo-capture.md 测试要求
+- [x] T005 [P] `Kit/Tests/MMPhotoTests/CornerPlacementTests.swift`：photo-output.md CP-1–CP-6（含竖屏 3:4 / 9:16、多人）
+- [x] T006 [P] `Kit/Tests/MMPhotoTests/PhotoCompositorTests.swift`：合成区域像素、HEIC 可解码、回退 JPEG 且 `uti` 正确
+- [x] T007 [P] `Kit/Tests/MMPhotoTests/SpeakingMotionDetectorTests.swift`：两路独立参数；反复开合 → 说话；持续张嘴 / 闭嘴 → 不说话；样本不足（含 Vision 8 Hz 下 0.5 s 窗口的边界）；任一通道任一张脸为真即为真；`trackID` 丢失与重现
+- [x] T008 [P] `Kit/Tests/MMPerceptionTests/FaceTrackAssociatorTests.swift`、`InnerLipOpennessTests.swift`：photo-capture.md 测试要求
 
 ### Implementation
 
 - [x] T009 [P] `Kit/Sources/MMCore/AssistantCommand.swift`、`AvatarCue.swift`；`ConversationEvent` 新增 `assistantCommand`、`assistantCue`、`assistantCueEnded`（复用 002 US5，已核验）
-- [ ] T010 [P] `Kit/Sources/MMPerception/PhotoCapture.swift`：`PhotoCaptureSource`、`MouthActivitySource` 协议与值类型；`ScriptedPhotoCaptureSource`、`ScriptedMouthActivitySource`
-- [ ] T011 [P] `Kit/Sources/MMPerception/FaceTrackAssociator.swift`、`InnerLipOpenness.swift`
-- [ ] T012 [P] `Kit/Sources/MMPhoto/PhotoFlowTypes.swift`、`Protocols.swift`：data-model.md 中 MMPhoto 的全部类型；`AvatarSnapshotter`、`PhotoLibraryWriter`、`CountdownVoice`、`PhotoAudioFeedback`、`GestureSuspending`、`ReplyHolding`
-- [ ] T013 [P] `Kit/Sources/MMPhoto/CornerPlacement.swift`
-- [ ] T014 [P] `Kit/Sources/MMPhoto/PhotoCompositor.swift`（只做合成与编码）
-- [ ] T015 [P] `Kit/Sources/MMPhoto/SpeakingMotionDetector.swift`
-- [ ] T016 [P] `Kit/Sources/MMPhoto/Fakes/`、`SilentCountdownVoice.swift`（按标称时长等待）
+- [x] T010 [P] `Kit/Sources/MMPerception/PhotoCapture.swift`：`PhotoCaptureSource`、`MouthActivitySource` 协议与值类型；`ScriptedPhotoCaptureSource`、`ScriptedMouthActivitySource`
+- [x] T011 [P] `Kit/Sources/MMPerception/FaceTrackAssociator.swift`、`InnerLipOpenness.swift`
+- [x] T012 [P] `Kit/Sources/MMPhoto/PhotoFlowTypes.swift`、`Protocols.swift`：data-model.md 中 MMPhoto 的全部类型；`AvatarSnapshotter`、`PhotoLibraryWriter`、`CountdownVoice`、`PhotoAudioFeedback`、`GestureSuspending`、`ReplyHolding`
+- [x] T013 [P] `Kit/Sources/MMPhoto/CornerPlacement.swift`
+- [x] T014 [P] `Kit/Sources/MMPhoto/PhotoCompositor.swift`（只做合成与编码）
+- [x] T015 [P] `Kit/Sources/MMPhoto/SpeakingMotionDetector.swift`
+- [x] T016 [P] `Kit/Sources/MMPhoto/Fakes/`、`SilentCountdownVoice.swift`（按标称时长等待）
 
 **Checkpoint**：`swift test --filter "MMPhotoTests|MMPerceptionTests"` 通过
 

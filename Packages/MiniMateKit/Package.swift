@@ -58,6 +58,6 @@ let package = Package(
             resources: [.copy("Fixtures")]
         ),
         .testTarget(name: "MMMemoryTests", dependencies: ["MMMemory", "MMCore", "MMConversation"]),
-        .testTarget(name: "MMPhotoTests", dependencies: ["MMPhoto"]),
+        .testTarget(name: "MMPhotoTests", dependencies: ["MMPhoto", "MMCore", "MMPerception"]),
     ]
 )
