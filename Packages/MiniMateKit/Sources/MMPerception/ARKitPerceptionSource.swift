@@ -44,6 +44,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         var isFaceCurrentlyTracked: Bool = false
         var sessionInterruptionCount: Int = 0
         var thermalSessionInterruptionCount: Int = 0
+        var faceTrackingFramesPerSecond: Int = 0
     }
 
     private let clock: any MMCore.Clock
@@ -133,6 +134,11 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         state.withLock { $0.isInterrupted }
     }
 
+    /// 当前运行配置的人脸追踪帧率（未运行为 0）。
+    public var currentFaceTrackingFramesPerSecond: Int {
+        state.withLock { $0.faceTrackingFramesPerSecond }
+    }
+
     public func setGestureRate(_ hz: Double) {
         let clamped = hz.isFinite ? min(max(hz, 0), 15) : 0
         state.withLock { s in
@@ -205,6 +211,8 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         }
         let boxedObserver = UncheckedBox(value: newObserverToken)
         let currentThermal = ProcessInfo.processInfo.thermalState
+        let configuration = Self.makeConfiguration()
+        let configuredFPS = configuration.videoFormat.framesPerSecond
 
         let (oldSession, oldObserver) = state.withLock { s -> (UncheckedBox<ARSession>?, UncheckedBox<NSObjectProtocol>?) in
             let prevSession = s.session
@@ -231,6 +239,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.isFaceCurrentlyTracked = false
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
+            s.faceTrackingFramesPerSecond = configuredFPS
             for id in s.continuations.keys {
                 s.continuations[id]?.recoveredGesture = nil
             }
@@ -242,7 +251,6 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         oldSession?.value.delegate = nil
         oldSession?.value.pause()
 
-        let configuration = Self.makeConfiguration()
         session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
     }
 
@@ -271,6 +279,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.isFaceCurrentlyTracked = false
             s.sessionInterruptionCount = 0
             s.thermalSessionInterruptionCount = 0
+            s.faceTrackingFramesPerSecond = 0
             let active = s.continuations.values.map(\.continuation)
             s.continuations.removeAll()
             return (currentSession, currentObserver, active)
@@ -565,6 +574,8 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
 
     fileprivate func handleSessionInterruptionEnded(_ session: ARSession) {
         let boxed = UncheckedBox(value: session)
+        let configuration = Self.makeConfiguration()
+        let configuredFPS = configuration.videoFormat.framesPerSecond
         let shouldResume = state.withLock { s -> Bool in
             guard s.isRunning, s.session?.value === boxed.value else { return false }
             s.isInterrupted = false
@@ -581,13 +592,14 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
             s.lastVisionFaceBox = nil
             s.lastVisionFaceBoxAt = nil
             s.isFaceCurrentlyTracked = false
+            s.faceTrackingFramesPerSecond = configuredFPS
             for id in s.continuations.keys {
                 s.continuations[id]?.recoveredGesture = nil
             }
             return true
         }
         if shouldResume {
-            session.run(Self.makeConfiguration(), options: [.resetTracking, .removeExistingAnchors])
+            session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
         }
     }
 

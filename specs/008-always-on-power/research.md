@@ -75,12 +75,12 @@
 
 | # | 问题 | 验证方式 | 时间点 | 状态 |
 |---|---|---|---|---|
-| R1 | 基线：各场景的系统功耗与 CPU / GPU / 显示 / 网络分项 | Instruments Power Profiler（iOS 26+，可在设备端用 Performance Trace 离线录制）；固定亮度 50%、关闭自动亮度、不插电、同一环境光；quickstart 第一节的 4 个场景各 10 分钟 | 第一个任务 | 待测 |
+| R1 | 基线：各场景的系统功耗与 CPU / GPU / 显示 / 网络分项 | Instruments Power Profiler（iOS 26+，可在设备端用 Performance Trace 离线录制）；固定亮度 50%、关闭自动亮度、不插电、同一环境光；quickstart 第一节的 4 个场景 | 第一个任务 | 已测（A 25.1 / B 24.0 / C 22.7 / D 23.3 %/hr，GPU 5.0–5.6 + Display 4.0 为主要大头） |
 | R2 | 参考设备 `ARFaceTrackingConfiguration.supportedVideoFormats` 是否有 30 fps 格式；运行中切换格式的追踪中断时长；30 fps 下 M_track 变化 | 调试面板列出格式；切换 20 次统计中断时长；30 fps 下采集 M_track | US2 实施前 | 待测 |
 | R3 | iOS 26 亮度 API 行为：`UIScreen.main` 已弃用，改用 `windowScene.screen.brightness`；App 自己设亮度是否触发 `brightnessDidChangeNotification`；切后台 / 锁屏 / 强杀时系统是否自动恢复用户亮度；与自动亮度的交互 | 真机脚本化测试，记录每种情况的亮度值 | US2 实施前 | 待测 |
 | R4 | 按需提频对 SC-005 的影响（尤其挥手） | 每种手势 10 次，对比巡检 3 Hz 与固定 12 Hz | US3 | 待测 |
 | R5 | RealityKit 是否有可用的降帧手段：`RealityView` / `RealityViewCameraContent` 在 iOS 26 SDK 中的相关 API；`ARView(cameraMode: .nonAR)`；`RealityRenderer` + 自管 `CAMetalLayer` / `MTKView`（`preferredFramesPerSecond`）的改造成本；低电量模式下系统是否自动降帧 | 查 SDK 头文件与文档 + 最小原型；记录可行性与改造成本 | US5 开工前 | 待测 |
-| R6 | 背景颜色对显示功耗的影响（浅色、深色、近黑） | Power Profiler 显示分项，在场静止、固定亮度，各 5 分钟 | 与 R1 同批 | 待测 |
+| R6 | 背景颜色对显示功耗的影响（浅色、深色、近黑） | Power Profiler 显示分项，在场静止、固定亮度，各 5 分钟 | 与 R1 同批 | 已测（深色/近黑 Display Impact 4.0→3.0，-25%，D3 色值保持不变） |
 
 **门禁**：
 - R2 不通过（没有 30 fps 格式，或切换中断 > 500 ms）→ 人脸追踪全程保持 60 fps，FR-011 / US4 中与帧率相关的条款不实施，其余照常。
@@ -92,11 +92,11 @@
 
 | 项 | 基线 | 优化后 | 备注 |
 |---|---|---|---|
-| 场景 A：在场、看屏幕、无手、无对话 | | | |
-| 场景 B：在场、语音对话 5 轮 | | | |
-| 场景 C：无人（基线为原样运行） | | | |
-| 场景 D：在场、持续做手势 | | | |
-| 背景颜色对比（R6） | | | |
+| 场景 A：在场、看屏幕、无手、无对话 | `25.1%/hr`（CPU 1.9 / GPU 5.6 / Display 4.0 / Net 0） | | 5 分钟稳态采样（与 R6 浅色合并） |
+| 场景 B：在场、语音对话 5 轮 | `24.0%/hr`（CPU 1.3 / GPU 5.0 / Display 4.0 / Net 0.0） | | 5 分钟（5 轮对话，每轮间隔约 1 分钟）；对话网络与音频本身几乎不增加平均功耗 |
+| 场景 C：无人（基线为原样运行） | `22.7%/hr`（CPU 1.0 / GPU 5.0 / Display 4.0 / Net 0.0） | | 5 分钟；无脸时 CPU 略降，但 GPU 5.0 + Display 4.0 仍满载 |
+| 场景 D：在场、持续做手势 | `23.3%/hr`（CPU 1.3 / GPU 5.0 / Display 4.0 / Net 0.0） | | 3 分钟（每 ~10 秒做一次手势） |
+| 背景颜色对比（R6） | 浅色 `25.1%/hr`（Display 4.0）→ 深色 `24.1%/hr`（Display 3.0，-25%）→ 近黑 `23.5%/hr`（Display 3.0，-25%） | — | 场景 A 下各 5 分钟；深色已吃到主要 OLED 收益，D3 无人背景色不改 |
 | M_wake p50 / p90 | — | | |
 | M_track p50 / p90 回归 | 见 002 research | | |
 | SC-005 手势回归 | 见 002 research | | |

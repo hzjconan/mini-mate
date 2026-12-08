@@ -277,6 +277,26 @@ struct AvatarDebugPanel: View {
                 .disabled(scene.lastGestureEvent == nil && scene.gestureEventCounts.isEmpty)
             }
 
+            Section("能耗与在场（008）") {
+                if let d = scene.powerDiagnostics {
+                    LabeledContent("屏幕亮度", value: d.screenBrightness.map { String(format: "%.2f", $0) } ?? "—")
+                    LabeledContent("低电量模式", value: d.isLowPowerModeEnabled ? "开" : "关")
+                    LabeledContent("热状态 / 手势采样率", value: formatThermalRate(state: d.thermalState, rateHz: d.gestureRateHz))
+                    LabeledContent("人脸追踪帧率", value: d.faceTrackingFPS.map { "\($0) fps" } ?? "—")
+                } else {
+                    Text("采集中…").font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("背景预览（R6 测量用）", selection: Binding(
+                    get: { scene.debugBackgroundPreview },
+                    set: { scene.debugBackgroundPreview = $0 }
+                )) {
+                    Text("正常").tag(DebugBackgroundPreview.normal)
+                    Text("深色").tag(DebugBackgroundPreview.dark)
+                    Text("近黑").tag(DebugBackgroundPreview.nearBlack)
+                }
+                .pickerStyle(.segmented)
+            }
+
             Section("镜像检测（SC-004，30 s）") {
                 HStack {
                     Button(scene.isRunningMirrorCheck ? "停止检测" : "开始 30 s 检测") {
@@ -345,9 +365,19 @@ struct AvatarDebugPanel: View {
                 }
             }
 
-            Section("稳定性压测（SC-006，10 分钟）") {
+            Section("稳定性压测（SC-006）") {
+                Picker("压测时长", selection: Binding(
+                    get: { scene.stabilityTargetDuration },
+                    set: { scene.setStabilityTargetDuration($0) }
+                )) {
+                    Text("10 分钟").tag(600.0)
+                    Text("60 分钟").tag(3600.0)
+                }
+                .pickerStyle(.segmented)
+                .disabled(scene.isRunningStabilityTest)
+
                 HStack {
-                    Button(scene.isRunningStabilityTest ? "停止压测" : "开始 10 分钟压测") {
+                    Button(scene.isRunningStabilityTest ? "停止压测" : "开始 \(Int(scene.stabilityTargetDuration / 60)) 分钟压测") {
                         if scene.isRunningStabilityTest {
                             scene.stopStabilityTest()
                         } else {
@@ -365,7 +395,7 @@ struct AvatarDebugPanel: View {
                 }
 
                 if scene.isRunningStabilityTest {
-                    Text("返回主界面正常交互 10 分钟（屏幕自动保持常亮），满 10 分钟自动停止并生成报告。")
+                    Text("返回主界面正常交互 \(Int(scene.stabilityTargetDuration / 60)) 分钟（屏幕自动保持常亮），满时长后自动停止并生成报告。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

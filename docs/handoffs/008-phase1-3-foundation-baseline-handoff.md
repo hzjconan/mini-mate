@@ -1,9 +1,9 @@
 # 008 Phase 1–3（T001–T017）：文档契约同步 + 纯逻辑底座 + 能耗观测与基线 执行单
 
-- **状态**：已拍板定稿（待实施）
-- **Git 基线**：`main` @ `e9b7ce1`（工作区另有未提交的 `specs/README.md` 修改与未跟踪的 `specs/008-always-on-power/`，即本 feature 的 SDD 文档，本单视其为输入）
-- **关键基线**：Swift 6 / Swift Testing；iOS 26+；参考设备 iPhone 16 Pro Max；全量单测基线以 `docs/HANDOFF_LEDGER.md` 最近记录为准（530/530，58 suites）
-- **拍板决议摘要**：2026-12-06 用户全选推荐项 1A 2A 3A——`.fair` 15 → 8 推迟到 US4 执行单（tasks.md 同步调整）；基线在本单完成并复审后的 Release 构建上一次测完 A–D 与 R6；本单加入 60 分钟压测选项
+- **状态**：已验收收口
+- **Git 基线**：`main` @ `83570bb`（`specs/008-always-on-power/` 已在仓库中，本单视其为输入）
+- **关键基线**：Swift 6 / Swift Testing；iOS 26+；参考设备 iPhone 16 Pro Max；全量单测基线以 `docs/HANDOFF_LEDGER.md` 最近记录为准（672/672，70 suites）
+- **拍板决议摘要**：2026-12-06 用户全选推荐项 1A 2A 3A——`.fair` 15 → 8 推迟到 US4 执行单（tasks.md 同步调整）；基线在本单完成并复审后的 Release 构建上一次测完 A–D 与 R6；本单加入 60 分钟压测选项。2026-12-07 同步最新基线 `83570bb`：`tech-selection.md` 改为升至 `v3.12` 并同步 §1 第 3 条；补齐观测 Task 前台恢复与幂等保护、ARKit 锁内记录帧率防竞态、`tasks.md` T015 口径对齐。
 
 > **红线声明**
 > - 继承 `AGENTS.md`：Swift 6 严格并发；纯逻辑先写测试；不引入第三方依赖；API Key 只存 Keychain / 环境变量；开发与调试期间不得读取用户配置的其他模型厂商信息（本单不涉及任何厂商代码与配置，严禁顺带打开 `MMConversation/Realtime`、`TTS`、`Registry` 目录）。
@@ -57,15 +57,15 @@
 | `ARKitPerceptionSource.MutableState` | `ARKitPerceptionSource.swift:22-47` | 新增一个只读字段 |
 | `SceneLifecycle`（MMCore 纯逻辑风格参考） | `Packages/MiniMateKit/Sources/MMCore/SceneLifecycle.swift` | 值类型 + `mutating`，`Sendable` |
 | `StabilitySessionRecorder(targetDuration:)` | `Packages/MiniMateKit/Sources/MMCore/Metrics/StabilitySessionRecorder.swift:264-269` | 已支持任意时长（≥ 1 s），无需修改 |
-| `AvatarScene.stabilityTargetDuration` | `App/MiniMate/Screens/AvatarScreen.swift:106`（`let 600.0`）；使用处 `:505`、`:1707`、`:1974-1978` | 改为可选 10 / 60 分钟 |
-| `AvatarScene.setDebugPanelPresented` | `AvatarScreen.swift:489-499` | 观测采集的启停挂点 |
-| 形象页背景 | `AvatarScreen.swift:1767-1769` | 加调试预览覆盖 |
+| `AvatarScene.stabilityTargetDuration` | `App/MiniMate/Screens/AvatarScreen.swift:109`（`let 600.0`）；使用处 `:516`、`:1892`、`:2209-2213` | 改为可选 10 / 60 分钟 |
+| `AvatarScene.setDebugPanelPresented` / 前后台 | `AvatarScreen.swift:500-510`；`stopPerception` `:395`；`handleBackground` `:434`；`handleForeground` `:486-498` | 观测采集的启停与前台恢复挂点 |
+| 形象页背景 | `AvatarScreen.swift:1953-1955` | 加调试预览覆盖 |
 | 调试面板"手势与热状态"分区 | `App/MiniMate/Screens/Debug/AvatarDebugPanel.swift:247-278` | 新分区插在其后 |
 | 调试面板"稳定性压测"分区 | `AvatarDebugPanel.swift:348-430` | 文案与按钮中的"10 分钟"要随时长变化 |
-| `formatThermalRate` / `formatClockDuration` | `AvatarDebugPanel.swift:906`、`:916` | 复用 |
+| `formatClockDuration` / `formatThermalRate` | `AvatarDebugPanel.swift:908`、`:918` | 复用 |
 | 002 契约 | `specs/002-m1-presence/contracts/perception-source.md:7-38`；`specs/002-m1-presence/plan.md:125` | T002 修改 |
 | 005 契约 | `specs/005-voice-photo/contracts/photo-capture.md:24`（PC-1） | T002 修改 |
-| 技术选型 | `docs/tech-selection.md:1`、`:5`、`:37`、`:45`、附录 B `:536` 之后 | T001 修改 |
+| 技术选型 | `docs/tech-selection.md:1`、`:5`、`:21`、`:37`、`:45`、附录 B `:571` 之后 | T001 修改 |
 
 #### 3.2 环境与第三方依赖实测陷阱
 
@@ -82,11 +82,11 @@
 
 | 文件路径 | 操作 | 精确职责 |
 | :--- | :--- | :--- |
-| `docs/tech-selection.md` | 修改 | T001：版本升至 v3.11，改写 §2.1 第 37 行、§2.2"热"行、文档状态行，附录 B 增 v3.11 行（§5.7） |
+| `docs/tech-selection.md` | 修改 | T001：版本升至 v3.12，改写 §1 第 3 条、§2.1 第 37 行、§2.2"热"行、文档状态行，附录 B 增 v3.12 行（§5.7） |
 | `specs/002-m1-presence/contracts/perception-source.md` | 修改 | T002：接口增补、P-4 改写、新增 P-7–P-9（§5.8） |
 | `specs/002-m1-presence/plan.md` | 修改 | T002：第 125 行热降频描述（§5.8） |
 | `specs/005-voice-photo/contracts/photo-capture.md` | 修改 | T002：PC-1 改写（§5.8） |
-| `specs/008-always-on-power/tasks.md` | 修改 | 决策 1A：T011 / T012 去掉 `.fair` 相关描述，T034 增加 `.fair` 15 → 8 及测试更新（§5.8） |
+| `specs/008-always-on-power/tasks.md` | 修改 | 决策 1A：T011 / T012 去掉 `.fair` 相关描述，T034 增加 `.fair` 15 → 8 及测试更新；T015 标清本单与 US2 展示字段口径（§5.8） |
 | `specs/008-always-on-power/data-model.md` | 修改 | 把 `AdaptiveGestureRate` 的 `ceilingHz` / `scoutHz` 改为 `public private(set)` + `setRates`，与 §5.5 一致 |
 | `Packages/MiniMateKit/Sources/MMCore/Power/PresenceTier.swift` | 新增 | §5.1 |
 | `Packages/MiniMateKit/Sources/MMCore/Power/PowerProfile.swift` | 新增 | §5.2 |
@@ -367,11 +367,12 @@ public extension PerceptionSource {
 
 #### 5.7 `docs/tech-selection.md`（T001）
 
-- 第 1 行：`（v3.10）` → `（v3.11）`。
-- 第 5 行文档状态：开头 `v3.10。` 改为 `v3.11。`，在"已确定对话架构……备选；"之后插入 `v3.11 使用场景改为常驻陪伴、屏幕常亮，新增 008 能耗优化（见 specs/008-always-on-power）；`，其余原文保留。
+- 第 1 行：`（v3.11）` → `（v3.12）`。
+- 第 5 行文档状态：开头 `v3.11。` 改为 `v3.12。`，在"已确定对话架构……备选；"之后插入 `v3.12 使用场景改为常驻陪伴、屏幕常亮，新增 008 能耗优化（见 specs/008-always-on-power）；`，其余原文（含 `v3.11 回写 M3...`）保留。
+- 第 21 行（§1 第 3 条）：把`每次短聊几分钟`改为`常驻陪伴、屏幕常亮`，其余原文保留。
 - 第 37 行替换为：`- 典型使用：支架外放、常驻陪伴，屏幕常亮（2026-12-06 起；原为"单次几分钟"）。成本仍不做专门设计；发热与耗电由 008 处理：无人时调暗屏幕、变深背景、感知降档，有人时去掉重复计算，并按热状态与低电量模式分级降档。`
-- 第 45 行"热"行第三列末尾追加：`；008 起长时间常驻运行，热状态与低电量模式共同参与能耗档案解析（`PowerProfileResolver`）`。
-- 附录 B 末尾新增：`| v3.11 | 使用场景由"单次几分钟"改为"常驻陪伴、屏幕常亮"（2026-12-06 用户确认）；§2.1 / §2.2 补充 008 能耗优化的前提，实测数据待 008 完成后回写 |`。
+- 第 45 行"热"行第三列末尾追加：`；008 起长时间常驻运行，热状态与低电量模式共同参与能耗档案解析（\`PowerProfileResolver\`）`。
+- 附录 B 末尾（`v3.11` 行之后）新增：`| v3.12 | 使用场景由"单次几分钟"改为"常驻陪伴、屏幕常亮"（2026-12-06 用户确认）；§1 / §2.1 / §2.2 补充 008 能耗优化的前提，实测数据待 008 完成后回写 |`。
 
 #### 5.8 契约与任务文档同步（T002 + 决策 1A）
 
@@ -384,13 +385,14 @@ public extension PerceptionSource {
 - `specs/008-always-on-power/tasks.md`：
   - T011 改为：`…AdaptiveGestureRateTests.swift：巡检 / 提频 / 2 s 保持后回落 / ceiling 为 0（先写）`（删去 `.fair` 部分）。
   - T012 改为：`Kit/Sources/MMPerception/AdaptiveGestureRate.swift`（删去 `.fair` 部分）。
+  - T015 补充说明：`（本单先展示亮度当前值、低电量模式、热状态 / 手势采样率、人脸追踪帧率与背景预览；档位、剩余秒数、亮度原值、手势上限/巡检待 US2 接入策略后补齐）`。
   - T034 末尾追加：`；\`ThermalGesturePolicy\` 与 \`PowerProfileResolver\` 内置热状态表同步把 \`.fair\` 改为 8，并更新 \`HandGestureClassifierTests\` 中 \`.fair\` 的期望`。
 - `specs/008-always-on-power/data-model.md`：`AdaptiveGestureRate` 代码块中 `public var ceilingHz` / `public var scoutHz` 改为 `public private(set) var`，并加 `public mutating func setRates(ceilingHz: Double, scoutHz: Double)`；`ThermalGesturePolicy（修改）` 小节标题后加一句"（US4 执行单落地）"。
 
 #### 5.9 `ARKitPerceptionSource` 只读帧率
 
 - `MutableState` 新增 `var faceTrackingFramesPerSecond: Int = 0`。
-- `start()` 第 245 行之后：`let fps = configuration.videoFormat.framesPerSecond` 并在 `state.withLock` 中写入；`handleSessionInterruptionEnded` 的重跑（第 590 行）同样写入；`stop()` 中置 0。
+- `start()`：把 `let configuration = Self.makeConfiguration()` 提前到 `state.withLock` 之前，在同一个 `state.withLock` 内写入 `s.faceTrackingFramesPerSecond = configuration.videoFormat.framesPerSecond`（避免出锁后再写与并发 `stop()` 竞态）；`handleSessionInterruptionEnded` 同理，在 `shouldResume == true` 的同一个 `state.withLock` 中准备 `configuration`（或直接写入 `configuration.videoFormat.framesPerSecond`）并在出锁后 `session.run(configuration, ...)`；`stop()` 中置 0。
 - 公开：`public var currentFaceTrackingFramesPerSecond: Int { state.withLock { $0.faceTrackingFramesPerSecond } }`（附中文注释"当前运行配置的人脸追踪帧率（未运行为 0）"）。
 - 不改 `makeConfiguration()`。
 
@@ -420,11 +422,14 @@ struct PowerDiagnostics: Equatable {
 - `@ObservationIgnored private var powerDiagnosticsTask: Task<Void, Never>?`。
 - `private(set) var stabilityTargetDuration: TimeInterval = 600.0`（由 `let` 改为可写的 `private(set) var`），以及 `func setStabilityTargetDuration(_ seconds: TimeInterval)`：`isRunningStabilityTest` 时忽略；只接受 `600` 或 `3600`，其他值忽略。
 - `private func refreshPowerDiagnostics()`：在 MainActor 上读取亮度（§3.2 写法）、`ProcessInfo.processInfo.isLowPowerModeEnabled`、`ProcessInfo.processInfo.thermalState`、`effectiveGestureRateHz`、`(perceptionSource as? ARKitPerceptionSource)?.currentFaceTrackingFramesPerSecond`（0 视为 `nil`；非 iOS 编译分支直接 `nil`），组装后**仅在不相等时**赋给 `powerDiagnostics`。
-- `setDebugPanelPresented(_:)` 末尾追加：`presented == true` → 取消旧 Task，立即 `refreshPowerDiagnostics()`，再启动 `powerDiagnosticsTask = Task { [weak self] in while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); guard let self, !Task.isCancelled else { break }; self.refreshPowerDiagnostics() } }`；`presented == false` → 取消并置 `nil`。
-- `stopPerception()` 与 `handleBackground()` 开头各追加：取消 `powerDiagnosticsTask` 并置 `nil`。
+- `private func startPowerDiagnosticsPolling()`：若 `powerDiagnosticsTask != nil`，仅调用一次 `refreshPowerDiagnostics()` 即返回（幂等，避免按钮点击与 `.onChange(of: isShowingDebugPanel)` 连续调用重复建 Task）；否则立即 `refreshPowerDiagnostics()`，再启动 `powerDiagnosticsTask = Task { [weak self] in while !Task.isCancelled { try? await Task.sleep(for: .seconds(1)); guard let self, !Task.isCancelled else { break }; self.refreshPowerDiagnostics() } }`。
+- `private func stopPowerDiagnosticsPolling()`：取消 `powerDiagnosticsTask` 并置 `nil`。
+- `setDebugPanelPresented(_:)` 末尾追加：`presented == true` → `startPowerDiagnosticsPolling()`；`presented == false` → `stopPowerDiagnosticsPolling()`。
+- `stopPerception()` 与 `handleBackground()` 开头各追加：`stopPowerDiagnosticsPolling()`。
+- `handleForeground()` 末尾（恢复前台后）追加：`if isDebugPanelPresented { startPowerDiagnosticsPolling() }`（防止调试面板开着时切后台再回前台后观测静止）。
 - 压测文案与判定：`startStabilityTest()` 继续用 `stabilityTargetDuration`（已是），无需其他改动。
 
-`AvatarScreen.body` 背景（第 1767–1769 行）改为调用私有计算属性 `backgroundColor`：
+`AvatarScreen.body` 背景（第 1953–1955 行）改为调用私有计算属性 `backgroundColor`：
 
 ```swift
 private var backgroundColor: Color {
@@ -575,8 +580,20 @@ git diff --stat
   3. 需要改写既有测试的预期断言；
   4. 需要放宽安全、只读或隔离红线；
   5. 实测发现新的第三方库或环境阻断问题；
-  6. （本单特有）任何改动会让调试面板关闭时的运行行为与 `e9b7ce1` 不同。
+  6. （本单特有）任何改动会让调试面板关闭时的运行行为与 `83570bb` 不同。
 
 ---
 
 ## 复审闭环记录（实施后由 task-review-loop 追加）
+
+- **结论**：Round 1 标准档复审一致通过（阻断项 = 0），零修改指纹核验一致。
+- **执行通道**：
+  - 实施：隔离单节点 `implementer`（Gemini 4 Neon Medium，继承主会话）完成 Step 1–Step 8。
+  - 复审：隔离单节点只读 `reviewer`（Gemini 4 Neon High，标准档）。
+- **每轮问题与处置**：
+  - Round 1：阻断项 0；非阻断建议 1 条（`AvatarScreen.swift` `handleForeground()` 末尾可补 `&& isSceneActive` 守卫极端退后台竞态），记录留待 US2 接线时顺手补齐。
+- **最终门禁实测（基于最终代码，实施员与审查员双验证）**：
+  - 目标单测：`38/38`（`6 suites`，`MMCoreTests` 29 + `MMPerceptionTests` 9）。
+  - 全量单测：`710/710`（`76 suites`，基线 672 + 新增 38）。
+  - 编译：`MMPerception` iOS（`generic/platform=iOS`）与 `MiniMate` App（`generic/platform=iOS Simulator`）均 `BUILD SUCCEEDED`。
+- **待办**：Step 9 真机基线（R1 A–D）与背景色对比（R6）待用户在 Release 构建上实测后回写 `specs/008-always-on-power/research.md`。

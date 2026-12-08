@@ -14,6 +14,19 @@ import MMMemory
 import MMPerception
 import MMSecurity
 
+enum DebugBackgroundPreview: String, CaseIterable, Identifiable {
+    case normal, dark, nearBlack
+    var id: String { rawValue }
+}
+
+struct PowerDiagnostics: Equatable {
+    var screenBrightness: Double?        // nil = 读不到
+    var isLowPowerModeEnabled: Bool
+    var thermalState: ProcessInfo.ThermalState
+    var gestureRateHz: Double            // 沿用 effectiveGestureRateHz
+    var faceTrackingFPS: Int?            // nil = 非 ARKit 源或未运行
+}
+
 /// 形象场景：持有渲染器、正面相机、感知源与情绪状态机，按帧把姿态合成后交给渲染器。
 @MainActor
 @Observable
@@ -103,14 +116,19 @@ final class AvatarScene {
     private(set) var mirrorCheckSampleCount: Int = 0
     private(set) var lastMirrorReport: MirrorCorrelationReport?
 
-    // SC-006 10 分钟稳定性压测只读观测
+    // SC-006 稳定性压测只读观测
     private(set) var isRunningStabilityTest: Bool = false
     private(set) var stabilityElapsed: TimeInterval = 0
-    let stabilityTargetDuration: TimeInterval = 600.0
+    private(set) var stabilityTargetDuration: TimeInterval = 600.0
     private(set) var stabilitySampleCount: Int = 0
     private(set) var currentFps: Double = 0
     private(set) var currentMemoryMB: Double = 0
     private(set) var lastStabilityReport: StabilityReport?
+
+    // 008 能耗与在场观测（仅调试面板打开时采集）
+    var debugBackgroundPreview: DebugBackgroundPreview = .normal
+    private(set) var powerDiagnostics: PowerDiagnostics?
+    @ObservationIgnored private var powerDiagnosticsTask: Task<Void, Never>?
 
     // US4 手势与热状态只读观测（3A）
     private(set) var lastGestureEvent: GestureEvent?
@@ -393,6 +411,7 @@ final class AvatarScene {
     }
 
     func stopPerception() {
+        stopPowerDiagnosticsPolling()
         setIdleTimerDisabled(false)
         if isRunningStabilityTest {
             stopStabilityTest()
@@ -432,6 +451,7 @@ final class AvatarScene {
     }
 
     func handleBackground() async {
+        stopPowerDiagnosticsPolling()
         let backgroundGeneration = sceneLifecycle.enterBackground()
         setIdleTimerDisabled(false)
         #if DEBUG
@@ -495,6 +515,9 @@ final class AvatarScene {
         }
         await startConversation()
         evaluateFirstGreetingTrigger()
+        if isDebugPanelPresented {
+            startPowerDiagnosticsPolling()
+        }
     }
 
     func setDebugPanelPresented(_ presented: Bool) {
@@ -507,9 +530,75 @@ final class AvatarScene {
                 stabilityRecorder.resume(at: now)
             }
         }
+        if presented {
+            startPowerDiagnosticsPolling()
+        } else {
+            stopPowerDiagnosticsPolling()
+        }
     }
 
-    // MARK: - SC-006 稳定性压测（10 分钟）
+    private func refreshPowerDiagnostics() {
+        let screenBrightness: Double?
+        let faceTrackingFPS: Int?
+        #if os(iOS)
+        if let brightness = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first?.screen.brightness
+        {
+            screenBrightness = Double(brightness)
+        } else {
+            screenBrightness = nil
+        }
+        if let arkitSource = perceptionSource as? ARKitPerceptionSource {
+            let fps = arkitSource.currentFaceTrackingFramesPerSecond
+            faceTrackingFPS = fps > 0 ? fps : nil
+        } else {
+            faceTrackingFPS = nil
+        }
+        #else
+        screenBrightness = nil
+        faceTrackingFPS = nil
+        #endif
+
+        let snapshot = PowerDiagnostics(
+            screenBrightness: screenBrightness,
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            thermalState: ProcessInfo.processInfo.thermalState,
+            gestureRateHz: effectiveGestureRateHz,
+            faceTrackingFPS: faceTrackingFPS
+        )
+        if powerDiagnostics != snapshot {
+            powerDiagnostics = snapshot
+        }
+    }
+
+    private func startPowerDiagnosticsPolling() {
+        if powerDiagnosticsTask != nil {
+            refreshPowerDiagnostics()
+            return
+        }
+        refreshPowerDiagnostics()
+        powerDiagnosticsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { break }
+                self.refreshPowerDiagnostics()
+            }
+        }
+    }
+
+    private func stopPowerDiagnosticsPolling() {
+        powerDiagnosticsTask?.cancel()
+        powerDiagnosticsTask = nil
+    }
+
+    // MARK: - SC-006 稳定性压测（10 / 60 分钟）
+
+    func setStabilityTargetDuration(_ seconds: TimeInterval) {
+        guard !isRunningStabilityTest else { return }
+        guard seconds == 600 || seconds == 3600 else { return }
+        stabilityTargetDuration = seconds
+    }
 
     func startStabilityTest() {
         let now = clock.now.timeIntervalSinceReferenceDate
@@ -1950,9 +2039,7 @@ struct AvatarScreen: View {
             content.add(scene.camera)
         }
         // 浅色背景贴近 review 图的观感；深色模式保持深底，避免导航栏/状态栏对比度问题。
-        .background(colorScheme == .dark
-            ? Color(white: 0.10)
-            : Color(red: 0.94, green: 0.95, blue: 0.97))
+        .background(backgroundColor)
         .ignoresSafeArea()
         .task {
             if let composition {
@@ -2202,6 +2289,17 @@ struct AvatarScreen: View {
             return scene.conversationDiagnostics.gateState.isUploading ? .green : .blue
         case .lost:
             return .red
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch scene.debugBackgroundPreview {
+        case .normal:
+            return colorScheme == .dark ? Color(white: 0.10) : Color(red: 0.94, green: 0.95, blue: 0.97)
+        case .dark:
+            return Color(red: 0.10, green: 0.11, blue: 0.13)
+        case .nearBlack:
+            return Color(red: 0.03, green: 0.03, blue: 0.04)
         }
     }
 

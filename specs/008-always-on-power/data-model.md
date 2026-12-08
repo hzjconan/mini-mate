@@ -152,8 +152,9 @@ public struct AdaptiveGestureRateParams: Sendable, Equatable {
 }
 
 public struct AdaptiveGestureRate: Sendable, Equatable {
-    public var ceilingHz: Double     // 来自 PowerProfile，再与热状态取 min
-    public var scoutHz: Double
+    public private(set) var ceilingHz: Double     // 来自 PowerProfile，再与热状态取 min
+    public private(set) var scoutHz: Double
+    public mutating func setRates(ceilingHz: Double, scoutHz: Double)
     public mutating func observeHands(count: Int, at time: TimeInterval)
     public func effectiveRate(at time: TimeInterval) -> Double
     public mutating func reset()
@@ -164,6 +165,8 @@ public struct AdaptiveGestureRate: Sendable, Equatable {
 - `ceilingHz == 0` 时恒为 0（关闭），且 `reset()` 清理分类器状态（沿用现有热降频清理逻辑）。
 
 ### ThermalGesturePolicy（修改）
+
+（US4 执行单落地）
 
 | 热状态 | 现值 | 新值 |
 |---|---|---|

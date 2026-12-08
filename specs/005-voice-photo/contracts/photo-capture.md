@@ -21,7 +21,7 @@ public enum PhotoCaptureError: Error { case sessionNotRunning, captureFailed, ti
 
 | 编号 | 约定 |
 |---|---|
-| PC-1 | 与感知共用同一个 `ARSession`；MUST NOT 创建 `AVCaptureSession`，MUST NOT 暂停或重新配置正在运行的 session（R2 若决定换视频格式，只在 `start()` 时生效） |
+| PC-1 | 与感知共用同一个 `ARSession`；MUST NOT 创建 `AVCaptureSession`，MUST NOT 暂停或重新配置正在运行的 session（008 能耗档案可在拍照流程之外的运行期间切换人脸追踪视频格式，见 008 contracts/perception-power.md P-8；拍照流程期间 App 锁定在场档、不切换，见 P-9） |
 | PC-2 | 方式 A：`captureHighResolutionFrame`；方式 B：取调用之后到达的第一个 `ARFrame`，深拷贝 `capturedImage` 后立即释放该帧 |
 | PC-3 | 超过 1 s 未返回 → `timeout`；方式 A 失败时自动用方式 B 重试一次，并在 `CapturedPhoto.method` 中如实标注 |
 | PC-4 | 方向转换（竖屏、不镜像，research D7）在本实现内完成；预览帧为镜像 |

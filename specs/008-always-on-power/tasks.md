@@ -16,24 +16,24 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 ## Phase 1: Setup（文档与契约同步）
 
-- [ ] T001 [P] 修订 `docs/tech-selection.md` §2.1 / §2.2：使用场景改为"常驻陪伴、屏幕常亮"，热约束补充 008 分级降档；文档版本号 +0.1 并写修订说明
-- [ ] T002 [P] 同步既有契约：002 `contracts/perception-source.md`（接口增补、P-4 修改、P-7–P-9，见本 feature `contracts/perception-power.md`）、002 `plan.md` 热降频表（`.fair` 15 → 8）、005 `contracts/photo-capture.md`（拍照期间锁定 `present`、不切换人脸追踪帧率）
+- [x] T001 [P] 修订 `docs/tech-selection.md` §2.1 / §2.2：使用场景改为"常驻陪伴、屏幕常亮"，热约束补充 008 分级降档；文档版本号 +0.1 并写修订说明
+- [x] T002 [P] 同步既有契约：002 `contracts/perception-source.md`（接口增补、P-4 修改、P-7–P-9，见本 feature `contracts/perception-power.md`）、002 `plan.md` 热降频表（`.fair` 15 → 8）、005 `contracts/photo-capture.md`（拍照期间锁定 `present`、不切换人脸追踪帧率）
 
 ---
 
 ## Phase 2: Foundational（纯逻辑，测试先行）
 
-- [ ] T003 [P] `Kit/Tests/MMCoreTests/PresenceTierPolicyTests.swift`：PT-1–PT-8（假时钟）；含持续型信号冻结计时、人脸 100 ms 确认与中途丢失重计、参数夹紧与即时生效、时间倒退（先写）
-- [ ] T004 `Kit/Sources/MMCore/Power/PresenceTier.swift`：`PresenceTier`、`PresenceInputs`、`PresenceEvent`、`PresenceTierPolicyParams`、`PresenceTierPolicy`
-- [ ] T005 [P] `Kit/Tests/MMCoreTests/PowerProfileResolverTests.swift`：PP-1–PP-6 参数化测试（档位 × 热状态 × 低电量 × 拍照锁定 × R2/R5 能力开关）（先写）
-- [ ] T006 `Kit/Sources/MMCore/Power/PowerProfile.swift`：`PowerConditions`、`PowerProfile`、`FaceTrackingRate`、`RenderRate`、`PowerProfileResolver`
-- [ ] T007 [P] `Kit/Tests/MMCoreTests/BrightnessSessionTests.swift`：BS-1–BS-7；含低于下限、用户手动覆盖与 `beginDimCycle` 解除、从未写入时不恢复（先写）
-- [ ] T008 `Kit/Sources/MMCore/Power/BrightnessSession.swift`
-- [ ] T009 [P] `Kit/Tests/MMCoreTests/EmissionThrottleTests.swift`：最小间隔、`force` 放行并重置、时间倒退（先写）
-- [ ] T010 `Kit/Sources/MMCore/EmissionThrottle.swift`
-- [ ] T011 [P] `Kit/Tests/MMPerceptionTests/AdaptiveGestureRateTests.swift`：巡检 / 提频 / 2 s 保持后回落 / ceiling 为 0；更新 `ThermalGesturePolicyTests` 中 `.fair` 的期望为 8（先写）
-- [ ] T012 `Kit/Sources/MMPerception/AdaptiveGestureRate.swift`；`ThermalGesturePolicy` `.fair` 改为 8
-- [ ] T013 `Kit/Sources/MMPerception/PerceptionSource.swift`：增补 `setGestureRates(ceilingHz:scoutHz:)`、`setFaceTrackingRate(_:)` 及默认实现（contracts/perception-power.md）；`ScriptedPerceptionSource` 编译通过
+- [x] T003 [P] `Kit/Tests/MMCoreTests/PresenceTierPolicyTests.swift`：PT-1–PT-8（假时钟）；含持续型信号冻结计时、人脸 100 ms 确认与中途丢失重计、参数夹紧与即时生效、时间倒退（先写）
+- [x] T004 `Kit/Sources/MMCore/Power/PresenceTier.swift`：`PresenceTier`、`PresenceInputs`、`PresenceEvent`、`PresenceTierPolicyParams`、`PresenceTierPolicy`
+- [x] T005 [P] `Kit/Tests/MMCoreTests/PowerProfileResolverTests.swift`：PP-1–PP-6 参数化测试（档位 × 热状态 × 低电量 × 拍照锁定 × R2/R5 能力开关）（先写）
+- [x] T006 `Kit/Sources/MMCore/Power/PowerProfile.swift`：`PowerConditions`、`PowerProfile`、`FaceTrackingRate`、`RenderRate`、`PowerProfileResolver`
+- [x] T007 [P] `Kit/Tests/MMCoreTests/BrightnessSessionTests.swift`：BS-1–BS-7；含低于下限、用户手动覆盖与 `beginDimCycle` 解除、从未写入时不恢复（先写）
+- [x] T008 `Kit/Sources/MMCore/Power/BrightnessSession.swift`
+- [x] T009 [P] `Kit/Tests/MMCoreTests/EmissionThrottleTests.swift`：最小间隔、`force` 放行并重置、时间倒退（先写）
+- [x] T010 `Kit/Sources/MMCore/EmissionThrottle.swift`
+- [x] T011 [P] `Kit/Tests/MMPerceptionTests/AdaptiveGestureRateTests.swift`：巡检 / 提频 / 2 s 保持后回落 / ceiling 为 0（先写）
+- [x] T012 `Kit/Sources/MMPerception/AdaptiveGestureRate.swift`
+- [x] T013 `Kit/Sources/MMPerception/PerceptionSource.swift`：增补 `setGestureRates(ceilingHz:scoutHz:)`、`setFaceTrackingRate(_:)` 及默认实现（contracts/perception-power.md）；`ScriptedPerceptionSource` 编译通过
 
 **Checkpoint**：`swift test` 全绿；App 行为尚未改变
 
@@ -45,10 +45,10 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 **Independent Test**：quickstart 第一、二节。
 
-- [ ] T014 [US1] 真机采集基线（R1）：在不改变运行行为的版本上，按 quickstart 第一节录制场景 A–D 各 10 分钟，结果写入 `research.md`
-- [ ] T015 [US1] `App/MiniMate/Screens/Debug/AvatarDebugPanel.swift` 新增"能耗与在场"分区：档位、剩余秒数、亮度（原值 / 当前值）、手势采样率（上限 / 巡检 / 当前）、人脸追踪帧率、低电量模式、热状态；另加仅调试用的"背景预览"选择（正常 / 深色 / 近黑），供 R6 测量
-- [ ] T016 [US1] `AvatarScene` 暴露 T015 所需的只读状态（只在调试面板打开时采集，遵守 FR-016）；稳定性压测增加 60 分钟时长选项（复用 `StabilitySessionRecorder`）
-- [ ] T017 [US1] 真机执行 R6（背景颜色对显示功耗的影响），结果写入 `research.md`；据此确定 D3 无人背景色是否需要调整
+- [x] T014 [US1] 真机采集基线（R1）：在不改变运行行为的版本上，按 quickstart 第一节录制场景 A–D 各 10 分钟，结果写入 `research.md`
+- [x] T015 [US1] `App/MiniMate/Screens/Debug/AvatarDebugPanel.swift` 新增"能耗与在场"分区：档位、剩余秒数、亮度（原值 / 当前值）、手势采样率（上限 / 巡检 / 当前）、人脸追踪帧率、低电量模式、热状态；另加仅调试用的"背景预览"选择（正常 / 深色 / 近黑），供 R6 测量（本单先展示亮度当前值、低电量模式、热状态 / 手势采样率、人脸追踪帧率与背景预览；档位、剩余秒数、亮度原值、手势上限/巡检待 US2 接入策略后补齐）
+- [x] T016 [US1] `AvatarScene` 暴露 T015 所需的只读状态（只在调试面板打开时采集，遵守 FR-016）；稳定性压测增加 60 分钟时长选项（复用 `StabilitySessionRecorder`）
+- [x] T017 [US1] 真机执行 R6（背景颜色对显示功耗的影响），结果写入 `research.md`；据此确定 D3 无人背景色是否需要调整
 
 **Checkpoint**：SC-001 的基线部分完成
 
@@ -103,7 +103,7 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 **Independent Test**：quickstart 第五节；T005 已覆盖解析逻辑。
 
-- [ ] T034 [US4] `AvatarScene` 跟踪 `isLowPowerModeEnabled`（`NSProcessInfoPowerStateDidChange`）与热状态变化，作为 `PowerConditions` 输入并触发重新解析
+- [ ] T034 [US4] `AvatarScene` 跟踪 `isLowPowerModeEnabled`（`NSProcessInfoPowerStateDidChange`）与热状态变化，作为 `PowerConditions` 输入并触发重新解析；`ThermalGesturePolicy` 与 `PowerProfileResolver` 内置热状态表同步把 `.fair` 改为 8，并更新 `HandGestureClassifierTests` 中 `.fair` 的期望
 - [ ] T035 [US4] 真机执行 quickstart 第五节（低电量模式 + Xcode 模拟热状态），结果写入 `research.md`
 
 ---

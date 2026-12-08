@@ -4,6 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- `[008-phase1-3]` 非阻断微调：`AvatarScreen.handleForeground()` 末尾可在 US2 接线时顺手补 `&& isSceneActive` 守卫（防挂起期间极端退后台竞态）。
+
 - `[004-m3-polish]` 极轻非阻断 UI 观察：`AppComposition.recoverMemory()`（`App/MiniMate/AppComposition.swift:820-827`）在 `committed == 0 && failed == 0` 时未清除历史遗留的「待下次前台重试」提示文本，属纯显示粘滞，不影响实际补齐与回忆。
 - `[004-m3-us3]` 非阻断可选后续：`AppComposition` 预置短句自动静默生成调度状态机目前位于无单测 target 的 `App` 层，后续如需继续演进可抽离轻量策略/协调器到 `MMConversation` 补齐纯逻辑单测。
 - `[009-greeting]` 009 US1–US3 已按用户真机验收收口；`issues/model-valued-closing-tags.md` 已落地 Prompt 约束 + `TagParser` 静默剥离双轨修复，待真机多轮观察 `TagParser.warnings` 频次变化后关闭。
@@ -54,6 +56,8 @@
 
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
+
+- `[008-phase1-3]` 完成 008 Phase 1–3（T001–T017）文档契约同步、纯逻辑底座、观测面板与真机基线收口：`docs/tech-selection.md` 升至 `v3.12` 并同步 002/005 契约与 008 `tasks.md`/`data-model.md`；`MMCore` 新增 `Power/`（`PresenceTierPolicy`、`PowerProfileResolver`、`BrightnessSession`）与 `EmissionThrottle`；`MMPerception` 新增 `AdaptiveGestureRate`、`PerceptionSource` 增补 `setGestureRates`/`setFaceTrackingRate` 默认实现、`ARKitPerceptionSource` 暴露只读 `currentFaceTrackingFramesPerSecond`；`AvatarScreen`/`AvatarDebugPanel` 新增仅面板开启时采样的「能耗与在场（008）」分区、R6 背景预览与 10/60 分钟压测选择（关闭面板零运行行为变化）；Round 1 标准档复审零阻断，全量单测基线 **710/710（76 suites）**；真机 Release Power Profiler 实测回写 `008/research.md`（R1：A `25.1` / B `24.0` / C `22.7` / D `23.3 %/hr`，GPU `5.0–5.6` + Display `4.0` 为主要大头；R6：浅色→深色 Display Impact `4.0→3.0` `-25%`，近黑持平 `3.0`，D3 色值维持不变）。
 
 - `[004-m3-phase8-polish]` 正式完成 `004-m3-memory-offline`（M3）里程碑收口（T046–T048，US5 跳过，无代码改动）：T046 真机对话中强杀与冷启动补摘要实测通过（`13→15 / 18→22 / 7→9 / 12→14`，`HTTP 200 · 1286 ms · reasoning=no`，新会话准确回忆）；T047 补齐 `004/research.md` 并修订 `docs/tech-selection.md` 至 `v3.11`（推翻 `NLEmbedding` 离线辅助与默认开思考记忆模型假设，修订 §4.4/§4.6/§4.8/§4.9/§6.2/§7/§9）；T048 基于 003/004 `M_answer` 实测（`1532.5–1589.2 ms`，800 ms 本地静音拖尾占 >50%，国行无 FM）明确**暂缓启动 M4** 并写明 3 条重评估触发条件；`spec.md` / `specs/README.md` 切 `Done`，全量单测基线维持 **672/672（70 suites）**。
 - `[004-m3-us3]` 完成预置短句与垫场（T033–T040，含方案 A 自动静默生成）并获用户真机功能验收收口：`AudioIO` 扩展 `waitForTurnPlaybackResult(_:) -> PlaybackResult`；`MMConversation` 扩充 `preset-phrases.json` 至 43 条，新增 `PresetCatalog`/`PresetCacheStore`（单活 `active/` + `.staging-<UUID>/` 原子替换与 O(1) 内存快路径）、`PresetSynthesizer`、`PresetPlayer`（兼容 005 `interruptible`/`emitsEmotion`/`stop(turnID:)`）与 `FillerPolicy`（默认 `1200 ms`/间隔 3 轮，起点 `userStoppedAt`）；在线引擎接入垫场 + 并发首句 TTS 预取（F-3 `< 150 ms`），离线引擎共享 `PresetCacheStore` 覆盖断网/恢复/离线动作同音色复用（失效回退 `SystemTTSProvider`）；App 新增 `PresetPhrasesView`（独立 `AVAudioPlayer` 试听）、`AvatarScreen` `.stale` 横幅、调试面板 US3 区及冷启动/激活 TTS 变更自动静默生成（带 `ActivePresetSynthesisSnapshot`、`pendingAutoPresetSynthesis` 与单次防重试守卫）；主流程与自动生成增量各经 2 轮独立复审零阻断，全量单测基线 **672/672（70 suites）**。

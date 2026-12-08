@@ -122,7 +122,7 @@ CADisplayLink / RealityKit update (60 Hz) ─▶ stateMachine.pose(at: now) ─�
 - **视线跟随**：用 `ARFaceAnchor.transform` 得到用户脸在相机坐标系中的位置，映射为形象头部骨骼旋转（限幅 ±25°）+ 自身 `eyeLook*` 系数；带 OneEuro 平滑。这是唯一直接使用用户数据的通道，且使用的是位置而非表情系数。
 - **表情预设混合**：`AvatarPose.expression` = 预设权重 × 强度，叠加待机层（眨眼会覆盖 `eyeBlink*`），叠加口型层（M2 使用 `jawOpen`、`mouthFunnel` 等）。
 - **手势**：挥手 = 手腕 x 坐标在 1.5 s 内过零 ≥ 3 次且手掌张开；比心 = 双手拇指尖与食指尖分别相近且两手靠近；点赞 = 拇指伸直向上、其余四指弯曲。阈值集中在 `ReactionRules`。
-- **热降频**：监听 `ProcessInfo.thermalState`，`.serious` 时手势降到 5 fps，`.critical` 时暂停手势。
+- **热降频**：监听 `ProcessInfo.thermalState`，`.serious` 时手势降到 5 fps，`.critical` 时暂停手势；008 US4 落地后 `.fair` 时上限 8 fps，并与在场档位、低电量模式共同解析（见 specs/008-always-on-power）。
 
 ## Complexity Tracking
 
