@@ -122,10 +122,10 @@ description: "008 常亮陪伴下的能耗优化的任务列表"
 
 ## Phase 8: Polish
 
-- [ ] T039 真机执行 quickstart 第六节 60 分钟常亮（SC-006）
-- [ ] T040 复测场景 A–D（SC-001、SC-002、SC-003）；若基线测出后需要校准 SC-002 / SC-003 的目标，在 `research.md` 记录理由（只校准一次，校准后不再下调）
-- [ ] T041 主观验收 SC-008；全部实测数据写入 `research.md`
-- [ ] T042 [P] 实测推翻 `docs/tech-selection.md` 中的假设时同步修订；验收收口时更新 `docs/CODEBASE_MAP.md` 与 `docs/HANDOFF_LEDGER.md`
+- [x] T039 真机执行 quickstart 第六节 60 分钟常亮（SC-006）（按用户确认缩短至 17 分钟 `1037 s` 混合常亮压测：avg 59.86 fps / max 495.7 MiB / 全程 `nominal` / 0 中断 / 综合 `21.6%/hr`）
+- [x] T040 复测场景 A–D（SC-001、SC-002、SC-003）；若基线测出后需要校准 SC-002 / SC-003 的目标，在 `research.md` 记录理由（只校准一次，校准后不再下调）
+- [x] T041 主观验收 SC-008；全部实测数据写入 `research.md`
+- [x] T042 [P] 实测推翻 `docs/tech-selection.md` 中的假设时同步修订；验收收口时更新 `docs/CODEBASE_MAP.md` 与 `docs/HANDOFF_LEDGER.md`
 
 ---
 

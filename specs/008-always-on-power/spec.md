@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-06
 
-**Status**: Draft
+**Status**: Done
 
 **Depends On**: 002（感知、状态机、渲染）、003（音频与对话引擎）；与 005 有共享约束（见 Edge Cases）
 
