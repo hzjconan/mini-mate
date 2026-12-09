@@ -122,6 +122,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     private let eventsContinuation: AsyncStream<ConversationEvent>.Continuation
     private let diagnosticsContinuation: AsyncStream<ConversationDiagnosticsSnapshot>.Continuation
     private let actor: EngineActor
+    private let replyHoldTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
     public convenience init(
         audioIO: any AudioIO,
@@ -214,11 +215,26 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     }
 
     public func holdReplies() {
-        Task { await actor.holdReplies() }
+        enqueueReplyHoldOperation { actor in
+            await actor.holdReplies()
+        }
     }
 
     public func releaseReplies(discardingTurnsStartedBefore t: TimeInterval) {
-        Task { await actor.releaseReplies(discardingTurnsStartedBefore: t) }
+        enqueueReplyHoldOperation { actor in
+            await actor.releaseReplies(discardingTurnsStartedBefore: t)
+        }
+    }
+
+    private func enqueueReplyHoldOperation(_ operation: @escaping @Sendable (EngineActor) async -> Void) {
+        let actor = self.actor
+        replyHoldTaskLock.withLock { previous in
+            let prior = previous
+            previous = Task {
+                _ = await prior?.value
+                await operation(actor)
+            }
+        }
     }
 
     public func stop() async {
@@ -360,11 +376,20 @@ private actor EngineActor {
         var fillerTask: Task<Void, Never>?
         var hasPlayedFiller = false
         var isPlayingFiller = false
+        var userSpeechStartedAt: TimeInterval = 0
+        var suppressedByHold = false
 
         init(turnID: UUID) {
             self.splitter = SentenceSplitter(turnID: turnID)
             self.queue = PlaybackQueue()
         }
+    }
+
+    private struct HeldTurn: Sendable {
+        let turnID: UUID
+        let userSpeechStartedAt: TimeInterval
+        var sentences: [Sentence]
+        var trailingActions: [ActionTag]
     }
 
     private let audioIO: any AudioIO
@@ -457,6 +482,7 @@ private actor EngineActor {
     private var gazeDecision: GazeGateDecision = .normal
     private var isMuted = false
     private var repliesHeld = false
+    private var heldTurns: [HeldTurn] = []
 
     private var turnCoordinator = TurnCoordinator()
     private var runtimes: [UUID: TurnRuntime] = [:]
@@ -723,6 +749,8 @@ private actor EngineActor {
         bargeInDetector.reset()
         bargeInPreRoll.clear()
         clearPendingWakeTurnState()
+        repliesHeld = false
+        heldTurns.removeAll()
         reconnectGeneration &+= 1
         isReconnecting = false
         suppressVoiceGateUntil = nil
@@ -884,13 +912,85 @@ private actor EngineActor {
     }
 
     func holdReplies() {
-        // 005 RH-1–RH-5 的安全空操作桩；Phase 4 不改变播放行为。
         repliesHeld = true
     }
 
-    func releaseReplies(discardingTurnsStartedBefore t: TimeInterval) {
-        // 005 RH-1–RH-5 的安全空操作桩；Phase 4 不改变播放行为。
+    func releaseReplies(discardingTurnsStartedBefore t: TimeInterval) async {
+        guard repliesHeld else { return }
         repliesHeld = false
+        let pending = heldTurns
+        heldTurns.removeAll()
+        let qualifying = pending.filter { $0.userSpeechStartedAt >= t && !$0.sentences.isEmpty }
+        guard !qualifying.isEmpty else { return }
+        guard isStarted,
+              !isStopping,
+              !isMuted,
+              gazeDecision != .paused,
+              !isInterruptedBySystem
+        else { return }
+
+        if let activeID = turnCoordinator.activeTurnID {
+            // 若当前活跃轮仍在流式输出，将本轮暂缓的前半句直接回填到当前队列，与后续流式句子无缝衔接。
+            if let activeHeld = qualifying.first(where: { $0.turnID == activeID }),
+               let activeRuntime = runtimes[activeID],
+               !activeRuntime.isResponseDone
+            {
+                for sentence in activeHeld.sentences {
+                    guard turnCoordinator.isActive(activeID), runtimes[activeID] != nil else { return }
+                    await enqueueSentence(sentence, turnID: activeID)
+                }
+                if !activeHeld.trailingActions.isEmpty,
+                   turnCoordinator.isActive(activeID),
+                   runtimes[activeID] != nil
+                {
+                    runtimes[activeID]?.trailingActions.append(contentsOf: activeHeld.trailingActions)
+                }
+                return
+            }
+            // 若当前活跃轮已 responseDone 且整轮被暂缓未播音（playbackTask 尚未收尾），先同步收尾再重放。
+            guard runtimes[activeID]?.isResponseDone == true,
+                  runtimes[activeID]?.suppressedByHold == true,
+                  runtimes[activeID]?.hasPlayedAudio != true
+            else { return }
+            await finishTurnPlayback(turnID: activeID)
+            guard isStarted,
+                  !isStopping,
+                  !isMuted,
+                  gazeDecision != .paused,
+                  !isInterruptedBySystem,
+                  turnCoordinator.activeTurnID == nil
+            else { return }
+        }
+
+        let now = clock.now.timeIntervalSince1970
+        let started = turnCoordinator.beginUserSpeech()
+        let replayTurnID = started.turnID
+        _ = turnCoordinator.markUserSpeechEnded(for: replayTurnID)
+        createTurnArtifacts(turnID: replayTurnID, startedAt: now)
+
+        var combinedTrailingActions: [ActionTag] = []
+        var nextIndex = 0
+        for held in qualifying {
+            for sentence in held.sentences {
+                guard turnCoordinator.isActive(replayTurnID), runtimes[replayTurnID] != nil else { return }
+                let reindexed = Sentence(
+                    turnID: replayTurnID,
+                    index: nextIndex,
+                    text: sentence.text,
+                    emotion: sentence.emotion,
+                    actions: sentence.actions
+                )
+                nextIndex += 1
+                await enqueueSentence(reindexed, turnID: replayTurnID)
+            }
+            combinedTrailingActions.append(contentsOf: held.trailingActions)
+        }
+        guard turnCoordinator.isActive(replayTurnID), runtimes[replayTurnID] != nil else { return }
+        runtimes[replayTurnID]?.trailingActions = combinedTrailingActions
+        await runtimes[replayTurnID]?.queue.finish()
+        if turnCoordinator.isActive(replayTurnID), runtimes[replayTurnID] != nil {
+            runtimes[replayTurnID]?.isResponseDone = true
+        }
     }
 
     // MARK: - 009 fixed greeting
@@ -1548,8 +1648,9 @@ private actor EngineActor {
             await stopStopPhraseWindow()
         }
 
-        guard sessionGeneration == inputGeneration, canAcceptTurnInput else { return }
-        let threshold = currentThreshold()
+        let externalAudioPlaying = await audioIO.isPlaying
+        guard sessionGeneration == inputGeneration, canAcceptTurnInput, !playbackActive else { return }
+        let threshold: GateThreshold = externalAudioPlaying ? .playback : currentThreshold()
         let decision = voiceGate.process(chunk, threshold: threshold)
         switch decision {
         case .stayClosed:
@@ -3275,8 +3376,27 @@ private actor EngineActor {
         }
     }
 
+    private func bufferHeldSentence(_ sentence: Sentence, turnID: UUID) {
+        if let idx = heldTurns.firstIndex(where: { $0.turnID == turnID }) {
+            heldTurns[idx].sentences.append(sentence)
+        } else {
+            let startedAt = runtimes[turnID]?.userSpeechStartedAt ?? clock.now.timeIntervalSince1970
+            heldTurns.append(HeldTurn(
+                turnID: turnID,
+                userSpeechStartedAt: startedAt,
+                sentences: [sentence],
+                trailingActions: []
+            ))
+        }
+    }
+
     private func enqueueSentence(_ sentence: Sentence, turnID: UUID) async {
         guard turnCoordinator.isActive(turnID), let queue = runtimes[turnID]?.queue else { return }
+        if repliesHeld {
+            runtimes[turnID]?.suppressedByHold = true
+            bufferHeldSentence(sentence, turnID: turnID)
+            return
+        }
         runtimes[turnID]?.unstartedSentenceEstimates[sentence.index] = .textChars(
             Self.speakableCharacterCount(sentence.text)
         )
@@ -3307,13 +3427,19 @@ private actor EngineActor {
 
         guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
         let finalSentences = runtimes[turnID]?.splitter.finish() ?? []
-        if let actions = runtimes[turnID]?.splitter.trailingActions {
-            runtimes[turnID]?.trailingActions = actions
-        }
+        let trailingActions = runtimes[turnID]?.splitter.trailingActions ?? []
         let queue = runtimes[turnID]?.queue
         for sentence in finalSentences {
             guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
             await enqueueSentence(sentence, turnID: turnID)
+        }
+        if repliesHeld {
+            runtimes[turnID]?.suppressedByHold = true
+            if !trailingActions.isEmpty, let idx = heldTurns.firstIndex(where: { $0.turnID == turnID }) {
+                heldTurns[idx].trailingActions.append(contentsOf: trailingActions)
+            }
+        } else {
+            runtimes[turnID]?.trailingActions = trailingActions
         }
         await queue?.finish()
         runtimes[turnID]?.isResponseDone = true
@@ -3373,6 +3499,7 @@ private actor EngineActor {
 
         if runtimes[turnID] == nil {
             var runtime = TurnRuntime(turnID: turnID)
+            runtime.userSpeechStartedAt = startedAt
             runtime.localTurn = isScriptedGreeting ? false : local
             runtime.cue = cue
             runtime.greetingTrigger = scriptedGreeting
@@ -4075,6 +4202,21 @@ private actor EngineActor {
         completeGreetingStartWaiter(turnID: turnID, success: false)
         discardGreetingContextIfQuestionNotAudible(turnID: turnID)
 
+        if runtime?.suppressedByHold == true, runtime?.hasPlayedAudio != true {
+            deactivatePlayback(emitZeroIfNeeded: false)
+            latestEstimatedRemainingPlaybackDuration = nil
+            latestIsResponseTextStreaming = false
+            bargeInDetector.reset()
+            bargeInPreRoll.clear()
+            await stopStopPhraseWindow()
+            _ = turnCoordinator.cancelActiveTurn()
+            finishRecordingTurn(turnID, interrupted: false)
+            runtimes[turnID]?.playbackTask = nil
+            archiveTurnIfNeeded(turnID)
+            emitCurrentDiagnostics(force: true)
+            return
+        }
+
         // C-3：整轮没有任何可播音频时仍按序发 started → ended，避免情绪状态机卡死在 thinking。
         if runtime?.hasPlayedAudio != true, turnCoordinator.markAssistantSpeechStarted(for: turnID), runtime?.cue == nil {
             emit(.assistantSpeechStarted)
@@ -4486,6 +4628,7 @@ private actor EngineActor {
     private func cleanupTurnAfterConnectionLoss() async {
         inputDiscardDepth += 1
         defer { finishInputDiscard() }
+        heldTurns.removeAll()
         bargeInDetector.reset()
         bargeInPreRoll.clear()
         let active = turnCoordinator.cancelActiveTurn()

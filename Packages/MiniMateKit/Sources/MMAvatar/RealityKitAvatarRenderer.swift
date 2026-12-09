@@ -50,7 +50,13 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
     private var lastWrittenWeights: [String: Float] = [:]
     private var actionEntries: [ActionTag: ActionEntry] = [:]
     private var loopingActionResources: [ActionTag: AnimationResource] = [:]
-    private var playback: (tag: ActionTag, controller: AnimationPlaybackController)?
+    private var playback: (
+        tag: ActionTag,
+        controller: AnimationPlaybackController,
+        startedAt: TimeInterval,
+        expectedDuration: TimeInterval,
+        isLooping: Bool
+    )?
     private var warnedNames: Set<String> = []
 
     /// 本渲染器加载的模型；`reset` 只移除它，不动调用方挂在 `root` 上的灯光/相机目标。
@@ -297,7 +303,13 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
         }
         playback?.controller.stop(blendOutDuration: 0)
         let controller = entry.entity.playAnimation(entry.resource, transitionDuration: 0)
-        playback = (tag, controller)
+        playback = (
+            tag: tag,
+            controller: controller,
+            startedAt: ProcessInfo.processInfo.systemUptime,
+            expectedDuration: entry.resource.definition.duration,
+            isLooping: true
+        )
         playingAction = tag
         let clamped = min(max(fraction, 0), 0.999)
         let seconds = entry.resource.definition.duration * clamped
@@ -464,7 +476,15 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
             handoffType: .replace()
         )
         controller.speed = playbackSpeed
-        playback = (tag, controller)
+        let speed = Double(max(playbackSpeed, 0.01))
+        let expectedDuration = entry.resource.definition.duration / speed + transition
+        playback = (
+            tag: tag,
+            controller: controller,
+            startedAt: ProcessInfo.processInfo.systemUptime,
+            expectedDuration: expectedDuration,
+            isLooping: actionLooping
+        )
         playingAction = tag
         if tag == .heart {
             startHeartEffect()
@@ -489,8 +509,19 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
     }
 
     private func updatePlayback() {
-        guard let current = playback, current.controller.isComplete else { return }
-        // 动作末帧就是静置姿态，直接停掉即可。
+        guard let current = playback else { return }
+        let isFinished: Bool
+        if current.isLooping {
+            isFinished = current.controller.isComplete
+        } else {
+            let elapsed = ProcessInfo.processInfo.systemUptime - current.startedAt
+            isFinished = current.controller.isComplete
+                || !current.controller.isPlaying
+                || elapsed >= current.expectedDuration + 0.35
+        }
+        guard isFinished else { return }
+        // 动作末帧就是静置姿态，直接停掉即可；兜底释放避免 RealityKit 连续替换动画后
+        // isComplete 未置位导致 applyJointTransforms 永久被跳过、头部追踪卡死。
         current.controller.stop(blendOutDuration: 0)
         playback = nil
         playingAction = nil

@@ -606,6 +606,47 @@ struct PhotoDebugPanel: View {
 
     var body: some View {
         List {
+            Section("US2 语音拍照流程") {
+                LabeledContent("流程活跃", value: scene.photoFlowCoordinator.isPhotoFlowActive ? "是" : "否")
+                LabeledContent("当前提示", value: scene.photoFlowCoordinator.promptText ?? "—")
+                LabeledContent("预览浮窗", value: scene.photoFlowCoordinator.isPreviewVisible ? "显示" : "隐藏")
+
+                HStack(spacing: 8) {
+                    Button("<cmd:photo>") {
+                        scene.photoFlowCoordinator.simulateCommand(.photo)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button("<cmd:photoReady>") {
+                        scene.photoFlowCoordinator.simulateCommand(.photoReady)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("<cmd:photoCancel>") {
+                        scene.photoFlowCoordinator.simulateCommand(.photoCancel)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+
+                if !scene.photoFlowCoordinator.recentAttempts.isEmpty {
+                    DisclosureGroup("PhotoAttempt 指标（\(scene.photoFlowCoordinator.recentAttempts.count)）") {
+                        ForEach(scene.photoFlowCoordinator.recentAttempts, id: \.id) { attempt in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)) · asks \(attempt.asks) · stops \(attempt.countdownStops)")
+                                    .font(.caption.monospaced())
+                                Text("photoStart \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)) · shutter \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs)) · composite \(attempt.compositeOK.map(String.init) ?? "—")")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
             Section("取帧与格式") {
                 LabeledContent("captureMethod", value: model.captureMethodText)
                 if let current = model.videoFormats.first(where: { $0.isCurrent }) {

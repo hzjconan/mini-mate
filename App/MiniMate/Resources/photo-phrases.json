@@ -1,0 +1,71 @@
+{
+  "catalogVersion": 2,
+  "phrases": [
+    {
+      "id": "photo.askReady.01",
+      "category": "photo.askReady",
+      "text": "准备好了吗？",
+      "emotion": "playful"
+    },
+    {
+      "id": "photo.askReady.02",
+      "category": "photo.askReady",
+      "text": "摆好姿势了吗？可以拍了告诉我哦。",
+      "emotion": "playful"
+    },
+    {
+      "id": "photo.askReady.03",
+      "category": "photo.askReady",
+      "text": "可以拍了吗？",
+      "emotion": "playful"
+    },
+    {
+      "id": "photo.beat3.01",
+      "category": "photo.beat3",
+      "text": "三",
+      "emotion": "happy"
+    },
+    {
+      "id": "photo.beat2.01",
+      "category": "photo.beat2",
+      "text": "二",
+      "emotion": "happy"
+    },
+    {
+      "id": "photo.beat1.01",
+      "category": "photo.beat1",
+      "text": "一",
+      "emotion": "happy"
+    },
+    {
+      "id": "photo.cheese.01",
+      "category": "photo.cheese",
+      "text": "茄子！",
+      "emotion": "happy"
+    },
+    {
+      "id": "photo.whereAreYou.01",
+      "category": "photo.whereAreYou",
+      "text": "哎呀，我在画面里找不到你啦，凑近一点看看～",
+      "emotion": "playful"
+    },
+    {
+      "id": "photo.giveUp.01",
+      "category": "photo.giveUp",
+      "text": "那我们先不拍啦，想拍的时候再叫我哦。",
+      "emotion": "gentle"
+    },
+    {
+      "id": "photo.noPermission.01",
+      "category": "photo.noPermission",
+      "text": "我还没有保存照片的权限呢，去设置里帮我打开一下吧。",
+      "emotion": "concerned"
+    },
+    {
+      "id": "photo.saveFailed.01",
+      "category": "photo.saveFailed",
+      "text": "哎呀，刚才没保存成功，要不我们再试一次？",
+      "emotion": "concerned"
+    }
+  ]
+}

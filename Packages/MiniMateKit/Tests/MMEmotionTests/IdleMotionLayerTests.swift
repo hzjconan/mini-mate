@@ -24,8 +24,8 @@ struct IdleMotionLayerTests {
 
     @Test func blinkPeaksMidwayThroughItsDuration() {
         var layer = makeLayer(random: 0)
-        layer.update(at: 0)
-        layer.update(at: 2.0)
+        _ = layer.update(at: 0)
+        _ = layer.update(at: 2.0)
 
         let peak = layer.update(at: 2.0 + 0.075)
 
@@ -34,9 +34,9 @@ struct IdleMotionLayerTests {
 
     @Test func blinkEndsAndNextStartsOneIntervalAfterPreviousStart() {
         var layer = makeLayer(random: 0)
-        layer.update(at: 0)
+        _ = layer.update(at: 0)
 
-        layer.update(at: 2.0)
+        _ = layer.update(at: 2.0)
         #expect(layer.update(at: 2.2).eyeBlink == 0)
         // 第二次眨眼仍在 [2, 6] s 内，且从上次起始算起正好 2 s
         #expect(layer.update(at: 3.99).eyeBlink == 0)
@@ -45,7 +45,7 @@ struct IdleMotionLayerTests {
 
     @Test func longestIntervalIsSixSeconds() {
         var layer = makeLayer(random: 1)
-        layer.update(at: 0)
+        _ = layer.update(at: 0)
 
         #expect(layer.update(at: 5.99).eyeBlink == 0)
         #expect(layer.update(at: 6.075).eyeBlink > 0.99)
@@ -68,7 +68,7 @@ struct IdleMotionLayerTests {
         var layer = makeLayer(config: config)
         let amplitude = config.breathAmplitude
 
-        layer.update(at: 0)
+        _ = layer.update(at: 0)
         #expect(abs(layer.update(at: 1).headRotation.x - amplitude) < 1e-6)
         #expect(abs(layer.update(at: 2).headRotation.x) < 1e-6)
         #expect(abs(layer.update(at: 3).headRotation.x + amplitude) < 1e-6)

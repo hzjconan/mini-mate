@@ -84,25 +84,25 @@ description: "语音拍照的任务列表"
 
 ### Tests（先写）
 
-- [ ] T023 [P] [US2] `Kit/Tests/MMConversationTests/TagParserTests.swift` 增加 command-tag.md T-8–T-10，`<cmd>` 纳入随机切分参数化测试
-- [ ] T024 [P] [US2] `Kit/Tests/MMConversationTests/RealtimeTextEngineTests.swift` 增加 C-1–C-3、RH-1–RH-5
-- [ ] T025 [P] [US2] `MMAudio` 播放队列测试：AF-1–AF-3（`flush()` 只清可打断缓冲；`cancel(turnID:)` 清除指定 turn）
-- [ ] T026 [P] [US2] `Kit/Tests/MMPhotoTests/PhotoFlowControllerTests.swift`：photo-flow.md 状态转换表主流程各行（idle → awaitingReplyEnd → checkingPermission（含 `notDetermined` → 授权）→ 问一次 → ready → 倒数 → cheese → capturing → saving → presenting → idle）；PF-1、PF-3（含无声降级）、PF-6、PF-8；`replyTimeout`；`muted` / `interrupted`
-- [ ] T027 [P] [US2] `Kit/Tests/MMPhotoTests/PhotoFlowRunnerTests.swift`（Fakes）：副作用执行顺序；RN-2（`.stopped` 不送 `phraseFinished`）、RN-6（`.inactive` 不算中断）；快门音效调用；`captureFailed` / `saveFailed` 路径；`avatarCue` 转为 `ConversationEvent.assistantCue`；指标 M_photoStart、\|M_shutter\|
+- [x] T023 [P] [US2] `Kit/Tests/MMConversationTests/TagParserTests.swift` 增加 command-tag.md T-8–T-10，`<cmd>` 纳入随机切分参数化测试
+- [x] T024 [P] [US2] `Kit/Tests/MMConversationTests/RealtimeTextEngineTests.swift` 增加 C-1–C-3、RH-1–RH-5
+- [x] T025 [P] [US2] `MMAudio` 播放队列测试：AF-1–AF-3（`flush()` 只清可打断缓冲；`cancel(turnID:)` 清除指定 turn）
+- [x] T026 [P] [US2] `Kit/Tests/MMPhotoTests/PhotoFlowControllerTests.swift`：photo-flow.md 状态转换表主流程各行（idle → awaitingReplyEnd → checkingPermission（含 `notDetermined` → 授权）→ 问一次 → ready → 倒数 → cheese → capturing → saving → presenting → idle）；PF-1、PF-3（含无声降级）、PF-6、PF-8；`replyTimeout`；`muted` / `interrupted`
+- [x] T027 [P] [US2] `Kit/Tests/MMPhotoTests/PhotoFlowRunnerTests.swift`（Fakes）：副作用执行顺序；RN-2（`.stopped` 不送 `phraseFinished`）、RN-6（`.inactive` 不算中断）；快门音效调用；`captureFailed` / `saveFailed` 路径；`avatarCue` 转为 `ConversationEvent.assistantCue`；指标 M_photoStart、\|M_shutter\|
 
 ### Implementation
 
-- [ ] T028 [US2] `MMConversation`：`TagParser` 支持 `<cmd>`；引擎按 C-1–C-3 发出 `assistantCommand`；instructions 追加第 6 条
-- [ ] T029 [US2] `MMConversation`：引擎 `holdReplies()` / `releaseReplies(discardingTurnsStartedBefore:)`（RH-1–RH-5）
-- [ ] T030 [US2] `MMAudio`：`enqueue(_:turnID:interruptible:)`、`flush()` 只清可打断缓冲、`cancel(turnID:)`（AF-1–AF-4）
-- [ ] T031 [US2] `Kit/Sources/MMPhoto/CountdownScript.swift`、`PhotoFlowController.swift`
-- [ ] T032 [US2] `Kit/Sources/MMPhoto/PhotoFlowRunner.swift`、`PhotoAttemptMetrics.swift`（RN-1–RN-7）
-- [ ] T033 [US2] `Kit/Sources/MMPhoto/PhotosLibraryWriter.swift`：PL-1–PL-4，含 `requestAuthorization`；本阶段只写原图
-- [ ] T034 [US2] `App/MiniMate/Resources/photo-phrases.json`；`CountdownVoiceCache`（004 未完成时）或 `PresetCountdownVoice`（004 US3 完成后）（research D5）
-- [ ] T035 [US2] App 组合根与适配：`AudioFeedbackAdapter`、`GestureSuspendAdapter`、`ReplyHoldingAdapter`；`AppComposition` 组装 Runner，把 Runner 的 `cueEvents` 与 `ConversationEngine.events` 合流后送入情绪状态机；静音开关与 `scenePhase` / 音频中断接入 `PhotoControlEvent`
-- [ ] T036 [US2] App UI：`PhotoUIState`、`PhotoPreviewOverlay`（镜像小窗 + 文字提示 / 倒数数字 + 闪白）、`PhotoThumbnailView`、`PhotoViewer`（本阶段只有真实版）
-- [ ] T037 [US2] 调试面板"模拟拍照指令" / "模拟准备好了" / "模拟取消"按钮（注入对应 `assistantCommand` + `assistantSpeechEnded`）
-- [ ] T038 [US2] 真机执行 quickstart 第三、四、八节：记录 SC-002、SC-003、SC-004、SC-005、SC-009、SC-010、SC-011（"准备好了"部分）；按 R8 调整 `CountdownScript`
+- [x] T028 [US2] `MMConversation`：`TagParser` 支持 `<cmd>`；引擎按 C-1–C-3 发出 `assistantCommand`；instructions 追加第 6 条
+- [x] T029 [US2] `MMConversation`：引擎 `holdReplies()` / `releaseReplies(discardingTurnsStartedBefore:)`（RH-1–RH-5）
+- [x] T030 [US2] `MMAudio`：`enqueue(_:turnID:interruptible:)`、`flush()` 只清可打断缓冲、`cancel(turnID:)`（AF-1–AF-4）
+- [x] T031 [US2] `Kit/Sources/MMPhoto/CountdownScript.swift`、`PhotoFlowController.swift`
+- [x] T032 [US2] `Kit/Sources/MMPhoto/PhotoFlowRunner.swift`、`PhotoAttemptMetrics.swift`（RN-1–RN-7）
+- [x] T033 [US2] `Kit/Sources/MMPhoto/PhotosLibraryWriter.swift`：PL-1–PL-4，含 `requestAuthorization`；本阶段只写原图
+- [x] T034 [US2] `App/MiniMate/Resources/photo-phrases.json`；`CountdownVoiceCache`（004 未完成时）或 `PresetCountdownVoice`（004 US3 完成后）（research D5）
+- [x] T035 [US2] App 组合根与适配：`AudioFeedbackAdapter`、`GestureSuspendAdapter`、`ReplyHoldingAdapter`；`AppComposition` 组装 Runner，把 Runner 的 `cueEvents` 与 `ConversationEngine.events` 合流后送入情绪状态机；静音开关与 `scenePhase` / 音频中断接入 `PhotoControlEvent`
+- [x] T036 [US2] App UI：`PhotoUIState`、`PhotoPreviewOverlay`（镜像小窗 + 文字提示 / 倒数数字 + 闪白）、`PhotoThumbnailView`、`PhotoViewer`（本阶段只有真实版）
+- [x] T037 [US2] 调试面板"模拟拍照指令" / "模拟准备好了" / "模拟取消"按钮（注入对应 `assistantCommand` + `assistantSpeechEnded`）
+- [x] T038 [US2] 真机执行 quickstart 第三、四、八节：记录 SC-002、SC-003、SC-004、SC-005、SC-009、SC-010、SC-011（"准备好了"部分）；按 R8 调整 `CountdownScript`
 
 **Checkpoint**：MVP 可用
 

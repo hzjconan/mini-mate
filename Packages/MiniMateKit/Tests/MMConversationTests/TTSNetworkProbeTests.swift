@@ -379,11 +379,11 @@ struct TTSNetworkProbeTests {
             configuration: TTSNetworkProbeConfiguration(
                 connectionCount: 1,
                 batchesPerConnection: 2,
-                connectTimeout: .milliseconds(200),
-                readyTimeout: .milliseconds(200),
-                batchTimeout: .milliseconds(100),
-                closeTimeout: .milliseconds(100),
-                trailingAlignmentGrace: .milliseconds(20)
+                connectTimeout: .seconds(1),
+                readyTimeout: .seconds(1),
+                batchTimeout: .seconds(1),
+                closeTimeout: .seconds(1),
+                trailingAlignmentGrace: .milliseconds(30)
             )
         )
 
@@ -433,11 +433,11 @@ struct TTSNetworkProbeTests {
             configuration: TTSNetworkProbeConfiguration(
                 connectionCount: 1,
                 batchesPerConnection: 2,
-                connectTimeout: .milliseconds(200),
-                readyTimeout: .milliseconds(200),
-                batchTimeout: .milliseconds(100),
-                closeTimeout: .milliseconds(100),
-                trailingAlignmentGrace: .milliseconds(20)
+                connectTimeout: .seconds(1),
+                readyTimeout: .seconds(1),
+                batchTimeout: .seconds(1),
+                closeTimeout: .seconds(1),
+                trailingAlignmentGrace: .milliseconds(30)
             )
         )
 

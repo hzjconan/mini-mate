@@ -252,6 +252,9 @@ public final class FakeStopPhraseRecognizer: StopPhraseRecognizer, @unchecked Se
     public func prepare() async {
         state.withLock { s in
             s.prepareCount += 1
+            if s.status == .listening, s.preparedStatus == .idle {
+                return
+            }
             s.status = s.preparedStatus
         }
     }

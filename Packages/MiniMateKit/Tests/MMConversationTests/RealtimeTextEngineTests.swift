@@ -6323,4 +6323,176 @@ struct RealtimeTextEngineDiagnosticsThrottleTests {
 
         await engine.stop()
     }
+
+    // MARK: - 005 C-1 / C-2 / RH-1–RH-5：命令通道与回复暂缓
+
+    @Test("C-1/C-2: photo/photoReady/photoCancel 跨 chunk 拆分发出 assistantCommand 且不送 TTS")
+    func photoCommandsEmitAcrossChunksWithoutSpeakingTag() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+
+        session.emit(.textDelta("<cmd:ph"))
+        session.emit(.textDelta("oto>好呀，<cmd:photo"))
+        session.emit(.textDelta("Ready><cmd:photoCancel>"))
+        session.emit(.responseDone)
+
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect(recorder.count(of: .assistantCommand(.photo)) == 1)
+        #expect(recorder.count(of: .assistantCommand(.photoReady)) == 1)
+        #expect(recorder.count(of: .assistantCommand(.photoCancel)) == 1)
+
+        let spokenTexts = tts.recordedRequests.map(\.sentence)
+        #expect(spokenTexts == ["好呀，"])
+        #expect(!spokenTexts.joined().contains("cmd:"))
+
+        await engine.stop()
+    }
+
+    @Test("RH-1/RH-2: holdReplies 期间阻止 TTS/AudioIO/speech 事件但保留命令与用户情绪事件")
+    func holdRepliesSuppressesAudioAndSpeechEventsWhilePreservingCommands() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        engine.holdReplies()
+        for _ in 0..<10 { await Task.yield() }
+
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session.emit(.textDelta("<user:happy><cmd:photoReady><emo:gentle>准备好了就拍吧。"))
+        session.emit(.responseDone)
+
+        #expect(await spinUntil { recorder.count(of: .assistantCommand(.photoReady)) == 1 })
+        for _ in 0..<20 { await Task.yield() }
+
+        // RH-1 / RH-2：音频、TTS 与 assistantSpeech* 事件全部被抑制，但命令与用户情绪照常到达
+        #expect(recorder.count(of: .userEmotion(.happy)) == 1)
+        #expect(recorder.count(of: .assistantSpeechStarted) == 0)
+        #expect(recorder.count(of: .assistantSpeechEnded) == 0)
+        #expect(tts.recordedRequests.isEmpty)
+        #expect(audioIO.enqueuedItems.isEmpty)
+
+        // releaseReplies(discardingTurnsStartedBefore: 未来时间) 全部丢弃
+        engine.releaseReplies(discardingTurnsStartedBefore: clock.now.timeIntervalSince1970 + 10)
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(recorder.count(of: .assistantSpeechStarted) == 0)
+        #expect(tts.recordedRequests.isEmpty)
+        #expect(audioIO.enqueuedItems.isEmpty)
+
+        await engine.stop()
+    }
+
+    @Test("RH-3/RH-4/RH-5: releaseReplies 按起始时间过滤重放且幂等，后续对话恢复正常")
+    func releaseRepliesFiltersByTurnStartTimeAndIsIdempotent() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        // RH-5：未 hold 时调用 releaseReplies 安全空操作
+        engine.releaseReplies(discardingTurnsStartedBefore: 0)
+        for _ in 0..<10 { await Task.yield() }
+
+        engine.holdReplies()
+        for _ in 0..<10 { await Task.yield() }
+
+        // 第一轮（t = 3000）：将被 cutoff 丢弃
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session.emit(.textDelta("<emo:gentle>旧轮被丢弃。"))
+        session.emit(.responseDone)
+        #expect(await spinUntil { recorder.count(of: .assistantText("旧轮被丢弃。")) == 1 })
+        for _ in 0..<20 { await Task.yield() }
+
+        // 推进时钟后第二轮（t = 3010）：应被保留重放
+        clock.advance(by: 10)
+        let cutoff = clock.now.timeIntervalSince1970 - 1 // 3009：早于第二轮、晚于第一轮
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(await spinUntil { recorder.count(of: .userSpeechEnded) == 2 })
+        session.emit(.textDelta("<emo:happy>新轮继续播报。"))
+        session.emit(.responseDone)
+        #expect(await spinUntil { recorder.count(of: .assistantText("新轮继续播报。")) == 1 })
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(tts.recordedRequests.isEmpty)
+
+        // RH-3 / RH-4：释放并丢弃早于 cutoff 的旧轮，仅重放第二轮
+        engine.releaseReplies(discardingTurnsStartedBefore: cutoff)
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect(tts.recordedRequests.map(\.sentence) == ["新轮继续播报。"])
+        #expect(!audioIO.enqueuedItems.isEmpty)
+
+        // RH-5：重复释放幂等，不重复播放
+        engine.releaseReplies(discardingTurnsStartedBefore: 0)
+        for _ in 0..<15 { await Task.yield() }
+        #expect(recorder.count(of: .assistantSpeechEnded) == 1)
+
+        // 释放后正常对话恢复
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(await spinUntil { recorder.count(of: .userSpeechEnded) == 3 })
+        session.emit(.textDelta("<emo:neutral>恢复正常。"))
+        session.emit(.responseDone)
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 2 })
+        #expect(tts.recordedRequests.map(\.sentence) == ["新轮继续播报。", "恢复正常。"])
+
+        await engine.stop()
+    }
+
+    @Test("RH 回归: 流式回复中途 releaseReplies 保留前半句且成对发出 assistantSpeechStarted/Ended")
+    func releaseRepliesMidStreamPreservesPrefixAndCompletesSpeechLifecycle() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let engine = makeEngine(audioIO: audioIO, sessionFactory: factory, tts: tts, clock: clock)
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await startStandardEngine(engine: engine)
+        engine.holdReplies()
+        for _ in 0..<10 { await Task.yield() }
+
+        let turnStartCutoff = clock.now.timeIntervalSince1970 - 1
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        session.emit(.textDelta("<emo:gentle>前半句先暂缓。"))
+        #expect(await spinUntil { recorder.count(of: .assistantText("前半句先暂缓。")) == 1 })
+        for _ in 0..<15 { await Task.yield() }
+        #expect(tts.recordedRequests.isEmpty)
+
+        // 流式回复尚未 responseDone 时释放暂缓，应将前半句回填进当前活跃轮并继续接后半句
+        engine.releaseReplies(discardingTurnsStartedBefore: turnStartCutoff)
+        for _ in 0..<15 { await Task.yield() }
+        session.emit(.textDelta("后半句紧跟播出。"))
+        session.emit(.responseDone)
+
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect(recorder.count(of: .assistantSpeechStarted) == 1)
+        #expect(tts.recordedRequests.map(\.sentence) == ["前半句先暂缓。", "后半句紧跟播出。"])
+
+        await engine.stop()
+    }
 }

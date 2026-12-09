@@ -12,6 +12,7 @@ import MMConversation
 import MMEmotion
 import MMMemory
 import MMPerception
+import MMPhoto
 import MMSecurity
 
 enum DebugBackgroundPreview: String, CaseIterable, Identifiable {
@@ -174,7 +175,9 @@ final class AvatarScene {
 
     @ObservationIgnored private let renderer: RealityKitAvatarRenderer
     @ObservationIgnored private var photoSnapshotterForDebug: AvatarOffscreenSnapshotter?
+    let photoFlowCoordinator = PhotoFlowCoordinator()
     @ObservationIgnored private var isPhotoProbeGestureSuspended = false
+    @ObservationIgnored private var isPhotoFlowGestureSuspended = false
     @ObservationIgnored private var clock: any MMCore.Clock
     @ObservationIgnored private var perceptionSource: (any PerceptionSource)?
     @ObservationIgnored private var stateMachine: any EmotionStateMachine
@@ -423,9 +426,31 @@ final class AvatarScene {
             refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
             applyPowerProfileIfNeeded()
         }
+        photoFlowCoordinator.configure(
+            captureSource: source as? PhotoCaptureSource,
+            mouthSource: source as? MouthActivitySource,
+            onCueEvent: { [weak self] event in
+                self?.injectConversationEvent(event)
+            },
+            onGestureSuspendChanged: { [weak self] suspended in
+                self?.setPhotoFlowGestureSuspended(suspended)
+            },
+            onHoldReplies: { [weak self] in
+                self?.conversationEngine?.holdReplies()
+            },
+            onReleaseReplies: { [weak self] cutoff in
+                self?.conversationEngine?.releaseReplies(discardingTurnsStartedBefore: cutoff)
+            },
+            onFlowActiveChanged: { [weak self] _ in
+                guard let self else { return }
+                self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
+                self.applyPowerProfileIfNeeded()
+            }
+        )
         perceptionTask = Task { [weak self] in
             for await features in stream {
                 guard let self, !Task.isCancelled, self.perceptionGeneration == generation else { break }
+                self.photoFlowCoordinator.feedPerceptionFeatures(features)
                 self.handleIncomingFeatures(features)
                 await self.stateMachine.handle(features)
                 // 收到感知帧后立即同步求值最新姿态，消除额外 1~2 帧 actor hop 延迟并保持调试面板实时刷新
@@ -441,6 +466,7 @@ final class AvatarScene {
     }
 
     func stopPerception() {
+        photoFlowCoordinator.stop()
         brightnessController.restoreImmediately()
         lastAppliedPowerProfile = nil
         stopPowerDiagnosticsPolling()
@@ -496,6 +522,7 @@ final class AvatarScene {
         lastAppliedPowerProfile = nil
         stopPowerDiagnosticsPolling()
         let backgroundGeneration = sceneLifecycle.enterBackground()
+        photoFlowCoordinator.sendControl(.interrupted)
         setIdleTimerDisabled(false)
         #if DEBUG
         cancelTTSNetworkProbe()
@@ -770,6 +797,15 @@ final class AvatarScene {
         applyPowerProfileIfNeeded()
     }
 
+    private func setPhotoFlowGestureSuspended(_ suspended: Bool) {
+        guard isPhotoFlowGestureSuspended != suspended else { return }
+        isPhotoFlowGestureSuspended = suspended
+        if !suspended {
+            lastAppliedPowerProfile = nil
+        }
+        applyPowerProfileIfNeeded()
+    }
+
     // MARK: - 008 在场档位与能耗档案控制
 
     func setAwayTimeoutSeconds(_ seconds: TimeInterval) {
@@ -802,7 +838,7 @@ final class AvatarScene {
             isAssistantSpeaking: isEventAssistantSpeaking || engineSpeaking,
             isUserTurnActive: isEventUserTurnActive || engineTurnActive,
             isDebugPanelPresented: isDebugPanelPresented,
-            isPhotoFlowActive: false
+            isPhotoFlowActive: photoFlowCoordinator.isPhotoFlowActive
         )
     }
 
@@ -872,7 +908,7 @@ final class AvatarScene {
             tier: presenceTierPolicy.tier,
             thermalState: thermalState,
             isLowPowerModeEnabled: isLowPowerModeEnabled,
-            isPhotoFlowLocked: false,
+            isPhotoFlowLocked: photoFlowCoordinator.isPhotoFlowActive,
             configuredGestureHz: 12.0,
             supportsReducedFaceTrackingRate: false,
             supportsReducedRenderRate: false
@@ -901,8 +937,9 @@ final class AvatarScene {
         let profile = PowerProfileResolver.resolve(currentPowerConditions())
         let effectiveDimmed = profile.isDisplayDimmed && isAvatarScreenVisible && isSceneActive
         let effectiveAwayBackground = profile.usesAwayBackground && isAvatarScreenVisible && isSceneActive
-        let effectiveGestureCeilingHz = isPhotoProbeGestureSuspended ? 0 : profile.gestureCeilingHz
-        let effectiveGestureScoutHz = isPhotoProbeGestureSuspended ? 0 : profile.gestureScoutHz
+        let gestureSuspended = isPhotoProbeGestureSuspended || isPhotoFlowGestureSuspended
+        let effectiveGestureCeilingHz = gestureSuspended ? 0 : profile.gestureCeilingHz
+        let effectiveGestureScoutHz = gestureSuspended ? 0 : profile.gestureScoutHz
 
         if lastAppliedPowerProfile?.gestureCeilingHz != effectiveGestureCeilingHz
             || lastAppliedPowerProfile?.gestureScoutHz != effectiveGestureScoutHz
@@ -1348,6 +1385,10 @@ final class AvatarScene {
 
         conversationEngine = engine
         turnRecorder = recorder
+        photoFlowCoordinator.attachConversationAudio(
+            audioIO: built.audioIO,
+            presetPlayer: built.presetPlayer
+        )
         do {
             try await engine.start(context: built.context)
         } catch {
@@ -1418,6 +1459,7 @@ final class AvatarScene {
         conversationDiagnosticsTask = nil
         conversationEngine = nil
         turnRecorder = nil
+        photoFlowCoordinator.attachConversationAudio(audioIO: nil, presetPlayer: nil)
         isConversationRunning = false
         conversationStatusMessage = nil
         isEventAssistantSpeaking = false
@@ -1625,6 +1667,7 @@ final class AvatarScene {
         conversationStreamTask = Task { [weak self] in
             for await event in events {
                 guard let self, !Task.isCancelled else { break }
+                self.photoFlowCoordinator.feedConversationEvent(event)
                 self.enqueueConversationItem(.event(event))
             }
         }
@@ -2097,6 +2140,9 @@ final class AvatarScene {
 
     func setConversationMuted(_ muted: Bool) {
         conversationEngine?.setMuted(muted)
+        if muted {
+            photoFlowCoordinator.sendControl(.muted)
+        }
     }
 
     func setPreviewingMutePosture(_ enabled: Bool) {
@@ -2553,6 +2599,9 @@ struct AvatarScreen: View {
                     await scene.handleForeground()
                 }
             }
+        }
+        .overlay {
+            PhotoFlowOverlaysView(coordinator: scene.photoFlowCoordinator)
         }
         .overlay(alignment: .top) {
             VStack(spacing: 6) {

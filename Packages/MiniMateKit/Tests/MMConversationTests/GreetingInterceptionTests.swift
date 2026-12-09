@@ -377,6 +377,7 @@ private func startStandardEngine(_ engine: RealtimeTextConversationEngine) async
 }
 
 private func enterLookingListening(_ harness: InterceptionHarness, hostBase: UInt64 = 30_000) async -> Bool {
+    guard await spinUntil({ harness.recognizer.prepareCount >= 1 }) else { return false }
     await harness.engine.setUserLookingAtScreenForTesting(true)
     let before = await harness.engine.processedInputChunkCount()
     for index in 0..<10 {

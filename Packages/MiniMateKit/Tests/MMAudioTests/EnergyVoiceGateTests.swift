@@ -375,4 +375,69 @@ struct EnergyVoiceGateTests {
         let staleCApplied = tracker.completeBuffer(in: .interruptible, generation: genC)
         #expect(!staleCApplied)
     }
+
+    // MARK: - 005 AF-1 / AF-2 / AF-3：FakeAudioIO 双轨道语义
+
+    @Test("AF-1: enqueue 默认写入 interruptible 轨道且显式可切到 nonInterruptible")
+    func fakeAudioIOEnqueueDefaultsToInterruptible() async {
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .milliseconds(40))
+        let turnA = UUID()
+        let turnB = UUID()
+        let pcm = sineChunk(dbfs: -20)
+
+        await audioIO.enqueue(pcm, turnID: turnA)
+        await audioIO.enqueue(pcm, turnID: turnB, interruptible: false)
+
+        let items = audioIO.enqueuedItems
+        #expect(items.count == 2)
+        #expect(items[0].turnID == turnA && items[0].interruptible == true)
+        #expect(items[1].turnID == turnB && items[1].interruptible == false)
+    }
+
+    @Test("AF-2: flush 仅清空 interruptible 轨道，不中断 nonInterruptible 轨道")
+    func fakeAudioIOFlushPreservesNonInterruptible() async throws {
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .milliseconds(120))
+        try await audioIO.start()
+        let interruptibleTurn = UUID()
+        let nonInterruptibleTurn = UUID()
+        let pcm = sineChunk(dbfs: -20)
+
+        await audioIO.enqueue(pcm, turnID: interruptibleTurn, interruptible: true)
+        await audioIO.enqueue(pcm, turnID: nonInterruptibleTurn, interruptible: false)
+
+        let waitInt = Task { await audioIO.waitForTurnPlaybackResult(interruptibleTurn) }
+        let waitNonInt = Task { await audioIO.waitForTurnPlaybackResult(nonInterruptibleTurn) }
+        await Task.yield()
+
+        await audioIO.flush()
+
+        #expect(await waitInt.value == PlaybackResult.stopped)
+        let stillPlaying = await audioIO.isPlaying
+        #expect(stillPlaying)
+        #expect(await waitNonInt.value == PlaybackResult.completed)
+        await audioIO.stop()
+    }
+
+    @Test("AF-3: cancel(turnID:) 按 turnID 精确取消任意轨道且不影响其他 turn")
+    func fakeAudioIOCancelByTurnIDIsSelective() async throws {
+        let audioIO = FakeAudioIO(simulatedPlaybackDelay: .milliseconds(120))
+        try await audioIO.start()
+        let turnNonIntA = UUID()
+        let turnNonIntB = UUID()
+        let pcm = sineChunk(dbfs: -20)
+
+        await audioIO.enqueue(pcm, turnID: turnNonIntA, interruptible: false)
+        await audioIO.enqueue(pcm, turnID: turnNonIntB, interruptible: false)
+
+        let waitA = Task { await audioIO.waitForTurnPlaybackResult(turnNonIntA) }
+        let waitB = Task { await audioIO.waitForTurnPlaybackResult(turnNonIntB) }
+        await Task.yield()
+
+        await audioIO.cancel(turnID: turnNonIntA)
+
+        #expect(await waitA.value == PlaybackResult.stopped)
+        #expect(audioIO.cancelledTurnIDs == [turnNonIntA])
+        #expect(await waitB.value == PlaybackResult.completed)
+        await audioIO.stop()
+    }
 }

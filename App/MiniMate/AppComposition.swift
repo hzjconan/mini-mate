@@ -179,6 +179,18 @@ final class AppComposition {
         #endif
     }
 
+    private static func makeAppPresetCatalog() -> PresetCatalog {
+        let base = PresetCatalog.bundled
+        guard let url = Bundle.main.url(forResource: "photo-phrases", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let photoCatalog = try? PresetCatalog.load(from: data),
+              let merged = try? base.merging(photoCatalog)
+        else {
+            return base
+        }
+        return merged
+    }
+
     @MainActor
     init(
         clock: any MMCore.Clock = SystemClock(),
@@ -186,12 +198,12 @@ final class AppComposition {
         profileStore: (any ProviderProfileStore)? = nil,
         providerRegistry: ProviderRegistry = .makeDefault(),
         memoryStore: MemoryStore? = nil,
-        presetCacheStore: PresetCacheStore = PresetCacheStore()
+        presetCacheStore: PresetCacheStore? = nil
     ) {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
-        self.presetCacheStore = presetCacheStore
+        self.presetCacheStore = presetCacheStore ?? PresetCacheStore(catalog: Self.makeAppPresetCatalog())
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-offlineIntentCalibration") {
             self.memoryStore = nil
@@ -690,6 +702,17 @@ final class AppComposition {
                 }
             }
         } else { refresh = nil }
+        let identityProvider: @Sendable () async -> PresetCacheIdentity? = { [weak self] in
+            await MainActor.run {
+                self?.currentPresetCacheIdentity()
+            }
+        }
+        let sharedPresetPlayer = DefaultPresetPlayer(
+            cacheStore: presetCacheStore,
+            audioIO: audioIO,
+            identityProvider: identityProvider,
+            clock: clock
+        )
         let engine = OfflineConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
@@ -718,13 +741,16 @@ final class AppComposition {
             },
             greetingStateStore: greetingStateStore,
             presetCacheStore: presetCacheStore,
-            presetIdentityProvider: { [weak self] in
-                await MainActor.run {
-                    self?.currentPresetCacheIdentity()
-                }
-            }
+            presetIdentityProvider: identityProvider,
+            presetPlayer: sharedPresetPlayer
         )
-        return BuiltConversation(engine: engine, context: SessionContext(persona: persona, extraInstructions: extra), recorder: recorder)
+        return BuiltConversation(
+            engine: engine,
+            context: SessionContext(persona: persona, extraInstructions: extra),
+            recorder: recorder,
+            audioIO: audioIO,
+            presetPlayer: sharedPresetPlayer
+        )
     }
 
     @MainActor
@@ -920,6 +946,8 @@ final class AppComposition {
         let engine: any ConversationEngine & ConversationEngineDiagnostics
         let context: SessionContext
         let recorder: TurnRecorder?
+        let audioIO: any AudioIO
+        let presetPlayer: any PresetPlayer
     }
 
     @MainActor
