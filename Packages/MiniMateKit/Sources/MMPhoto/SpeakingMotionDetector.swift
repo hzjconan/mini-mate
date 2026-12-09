@@ -6,22 +6,69 @@ public struct SpeakingMotionParams: Sendable, Equatable {
     public let minSamples: Int
     public let minStdDev: Double
     public let minPeakToPeak: Double
+    /// 窗口内要求的显著方向变化（reversal）次数下限；0 表示不做方向变化要求。
+    public let minDirectionChanges: Int
+    /// 小于等于该幅度的相邻样本变化视为抖动，不计方向。
+    public let directionEpsilon: Double
 
-    public init(window: TimeInterval, minSamples: Int, minStdDev: Double, minPeakToPeak: Double) {
+    public init(
+        window: TimeInterval,
+        minSamples: Int,
+        minStdDev: Double,
+        minPeakToPeak: Double,
+        minDirectionChanges: Int = 0,
+        directionEpsilon: Double = 0.01
+    ) {
         self.window = window
         self.minSamples = minSamples
         self.minStdDev = minStdDev
         self.minPeakToPeak = minPeakToPeak
+        self.minDirectionChanges = minDirectionChanges
+        self.directionEpsilon = directionEpsilon
     }
 
-    public static let arkitDefault = Self(window: 0.4, minSamples: 12, minStdDev: 0.04, minPeakToPeak: 0.12)
-    public static let visionDefault = Self(window: 0.5, minSamples: 3, minStdDev: 0.03, minPeakToPeak: 0.10)
+    public static let arkitDefault = Self(
+        window: 0.4,
+        minSamples: 12,
+        minStdDev: 0.04,
+        minPeakToPeak: 0.12,
+        minDirectionChanges: 1,
+        directionEpsilon: 0.01
+    )
+    public static let visionDefault = Self(
+        window: 0.5,
+        minSamples: 3,
+        minStdDev: 0.15,
+        minPeakToPeak: 0.35,
+        minDirectionChanges: 1,
+        directionEpsilon: 0.01
+    )
 
     fileprivate var isValid: Bool {
         window.isFinite && window > 0 && minSamples > 0
             && minStdDev.isFinite && minStdDev >= 0
             && minPeakToPeak.isFinite && minPeakToPeak >= 0
+            && minDirectionChanges >= 0
+            && directionEpsilon.isFinite && directionEpsilon >= 0
     }
+}
+
+/// 显著方向变化次数：忽略幅度不超过 epsilon 的抖动，连续同向合并后统计相邻符号反转。
+/// 纯函数、确定性，无 clock / network。
+private func significantDirectionChanges(opennesses: [Double], epsilon: Double) -> Int {
+    var mergedDirectionCount = 0
+    var lastSign = 0
+    for index in 1..<opennesses.count {
+        let delta = opennesses[index] - opennesses[index - 1]
+        guard abs(delta) > epsilon else { continue }
+        let sign = delta > 0 ? 1 : -1
+        if sign != lastSign {
+            mergedDirectionCount += 1
+            lastSign = sign
+        }
+    }
+    // 合并后方向序列严格交替，反转次数即方向段数减一。
+    return max(0, mergedDirectionCount - 1)
 }
 
 public struct SpeakingMotionDetector: Sendable {
@@ -85,7 +132,12 @@ public struct SpeakingMotionDetector: Sendable {
                     let difference = sample.openness - mean
                     return sum + difference * difference
                 }
-                return (squaredError / count).squareRoot() + tolerance >= params.minStdDev
+                guard (squaredError / count).squareRoot() + tolerance >= params.minStdDev else { return false }
+                guard params.minDirectionChanges > 0 else { return true }
+                return significantDirectionChanges(
+                    opennesses: samples.map(\.openness),
+                    epsilon: params.directionEpsilon
+                ) >= params.minDirectionChanges
             }
         }
     }

@@ -181,10 +181,12 @@ rawValue 即标签值（`<cmd:photo>`）。今后其他 App 指令也在此扩�
 |---|---|---|---|
 | `window` | 0.4 s | 0.5 s | |
 | `minSamples` | 12 | 3 | 不足判为"不在说话" |
-| `minStdDev` | 0.04 | 0.03 | |
-| `minPeakToPeak` | 0.12 | 0.10 | |
+| `minStdDev` | 0.04 | 0.15 | |
+| `minPeakToPeak` | 0.12 | 0.35 | |
+| `minDirectionChanges` | 1 | 1 | 窗口内至少一次显著“开—合”方向反转，过滤单调张嘴/收嘴 |
+| `directionEpsilon` | 0.01 | 0.01 | 小于等于该幅度的相邻变化视为抖动，不计方向 |
 
-`SpeakingMotionDetector` 对每个通道、每个 `trackID` 维护窗口；任一通道任一张脸满足条件 → `isAnyoneSpeaking = true`。
+`SpeakingMotionDetector` 对每个通道、每个 `trackID` 维护窗口；任一通道任一张脸满足条件 → `isAnyoneSpeaking = true`。上述数值是 005 US1 真机冒烟后的当前默认值；US3 / US6 需按 quickstart 用多人样本继续精调。
 
 ### PhotoPermission
 

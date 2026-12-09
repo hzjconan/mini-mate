@@ -89,6 +89,11 @@ struct AvatarDebugPanel: View {
                 systemImage: "checkmark.seal",
                 storageKey: "debugPanel.avatar.testExport"
             ) {
+                NavigationLink("拍照技术探针（005 US1）") {
+                    PhotoDebugPanel(scene: scene)
+                }
+
+                Divider()
                 DebugSubsectionHeader("镜像检测（SC-004，30 s）")
                 mirrorCheckRows
 

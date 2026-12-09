@@ -78,6 +78,8 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
 
     /// `heart` 动作的爱心特效；锚点在加载后按模型包围盒计算。
     private var heartEffectEntity: Entity?
+    /// 离屏影子快照只读入口；仅模块内使用，不暴露为包外 API。
+    var heartEffectEntityForSnapshot: Entity? { heartEffectEntity }
     private var heartEffectTask: Task<Void, Never>?
     private var heartEffectAnchor = SIMD3<Float>(0, 0.86, 0.2)
     private static let heartEffectSize: Float = 0.11

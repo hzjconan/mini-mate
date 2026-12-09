@@ -166,8 +166,15 @@ final class AvatarScene {
     let root: Entity
     /// `RealityView` 的非 AR 虚拟相机：加入场景时采用这台 `PerspectiveCamera` 的变换。
     let camera = PerspectiveCamera()
+    /// 最近一次按模型包围盒计算出的共享取景参数；屏幕相机与离屏快照必须使用同一份。
+    private(set) var avatarFraming: AvatarFraming?
+    #if os(iOS)
+    var debugARKitPerceptionSource: ARKitPerceptionSource? { perceptionSource as? ARKitPerceptionSource }
+    #endif
 
     @ObservationIgnored private let renderer: RealityKitAvatarRenderer
+    @ObservationIgnored private var photoSnapshotterForDebug: AvatarOffscreenSnapshotter?
+    @ObservationIgnored private var isPhotoProbeGestureSuspended = false
     @ObservationIgnored private var clock: any MMCore.Clock
     @ObservationIgnored private var perceptionSource: (any PerceptionSource)?
     @ObservationIgnored private var stateMachine: any EmotionStateMachine
@@ -195,6 +202,8 @@ final class AvatarScene {
     @ObservationIgnored private var poutSyncTask: Task<Void, Never>?
 
     @ObservationIgnored private var subscription: EventSubscription?
+    /// 常设渲染帧率仪表用的滚动 tick 时间戳（最近约 1 秒），与 SC-006 稳定性压测 `currentFps` 无关。
+    @ObservationIgnored private var renderTickTimes: [TimeInterval] = []
     @ObservationIgnored private var perceptionTask: Task<Void, Never>?
     @ObservationIgnored private var isStartingPerception = false
     @ObservationIgnored private var perceptionGeneration: UInt64 = 0
@@ -306,9 +315,9 @@ final class AvatarScene {
         light.shadow = nil
         root.addChild(light)
 
-        camera.camera.fieldOfViewInDegrees = 35
-        camera.camera.near = 0.05
-        camera.camera.far = 100
+        camera.camera.fieldOfViewInDegrees = AvatarFraming.defaultFieldOfViewInDegrees
+        camera.camera.near = AvatarFraming.defaultNear
+        camera.camera.far = AvatarFraming.defaultFar
         registerSystemPowerObservers()
     }
 
@@ -336,6 +345,7 @@ final class AvatarScene {
 
     func load() async {
         do {
+            photoSnapshotterForDebug = nil
             capabilities = try await renderer.load(named: "minimate")
             frameCamera()
             #if DEBUG
@@ -735,6 +745,31 @@ final class AvatarScene {
         powerDiagnosticsTask = nil
     }
 
+    // MARK: - 005 US1 拍照技术探针 seam
+
+    func makePhotoSnapshotterForDebug() throws -> AvatarOffscreenSnapshotter {
+        if let photoSnapshotterForDebug {
+            return photoSnapshotterForDebug
+        }
+        guard capabilities != nil, let avatarFraming else {
+            throw AvatarOffscreenSnapshotError.rendererUnavailable
+        }
+        let snapshotter = try AvatarOffscreenSnapshotter(avatarRenderer: renderer, framing: avatarFraming)
+        photoSnapshotterForDebug = snapshotter
+        return snapshotter
+    }
+
+    /// 口型探针开启期间按正式拍照口径让出手势 Vision；关闭时必须立即恢复当前能耗档案。
+    func setPhotoProbeGestureSuspended(_ suspended: Bool) {
+        guard isPhotoProbeGestureSuspended != suspended else { return }
+        isPhotoProbeGestureSuspended = suspended
+        if !suspended {
+            // 恢复路径强制重算并写回，不依赖“数值是否与上次相同”的差分判断。
+            lastAppliedPowerProfile = nil
+        }
+        applyPowerProfileIfNeeded()
+    }
+
     // MARK: - 008 在场档位与能耗档案控制
 
     func setAwayTimeoutSeconds(_ seconds: TimeInterval) {
@@ -866,13 +901,15 @@ final class AvatarScene {
         let profile = PowerProfileResolver.resolve(currentPowerConditions())
         let effectiveDimmed = profile.isDisplayDimmed && isAvatarScreenVisible && isSceneActive
         let effectiveAwayBackground = profile.usesAwayBackground && isAvatarScreenVisible && isSceneActive
+        let effectiveGestureCeilingHz = isPhotoProbeGestureSuspended ? 0 : profile.gestureCeilingHz
+        let effectiveGestureScoutHz = isPhotoProbeGestureSuspended ? 0 : profile.gestureScoutHz
 
-        if lastAppliedPowerProfile?.gestureCeilingHz != profile.gestureCeilingHz
-            || lastAppliedPowerProfile?.gestureScoutHz != profile.gestureScoutHz
+        if lastAppliedPowerProfile?.gestureCeilingHz != effectiveGestureCeilingHz
+            || lastAppliedPowerProfile?.gestureScoutHz != effectiveGestureScoutHz
         {
             perceptionSource?.setGestureRates(
-                ceilingHz: profile.gestureCeilingHz,
-                scoutHz: profile.gestureScoutHz
+                ceilingHz: effectiveGestureCeilingHz,
+                scoutHz: effectiveGestureScoutHz
             )
             #if os(iOS)
             if isDebugPanelPresented || isRunningStabilityTest,
@@ -897,8 +934,8 @@ final class AvatarScene {
         }
 
         lastAppliedPowerProfile = PowerProfile(
-            gestureCeilingHz: profile.gestureCeilingHz,
-            gestureScoutHz: profile.gestureScoutHz,
+            gestureCeilingHz: effectiveGestureCeilingHz,
+            gestureScoutHz: effectiveGestureScoutHz,
             faceTrackingRate: profile.faceTrackingRate,
             renderRate: profile.renderRate,
             isDisplayDimmed: effectiveDimmed,
@@ -2295,11 +2332,20 @@ final class AvatarScene {
         }
     }
 
+    /// 常设渲染帧率：最近 1 秒 SceneEvents.Update tick 数；没有新帧时随 pruning 自然衰减到 0。
+    func measuredRenderFPS() -> Double {
+        let now = clock.now.timeIntervalSinceReferenceDate
+        renderTickTimes.removeAll { now - $0 > 1.0 }
+        return Double(renderTickTimes.count)
+    }
+
     private func tick() {
         // 加载完成前 `renderer` 还没有形态键映射，提前驱动会误报全部 blendShape 缺失。
         guard capabilities != nil else { return }
 
         let now = clock.now.timeIntervalSinceReferenceDate
+        renderTickTimes.append(now)
+        renderTickTimes.removeAll { now - $0 > 1.0 }
         #if DEBUG
         let freezeIdle = debugFreezeIdle
         #else
@@ -2432,16 +2478,12 @@ final class AvatarScene {
         }
     }
 
-    /// 按模型包围盒放一台正面相机，留 20% 边距。
+    /// 按模型包围盒放一台正面相机，留 20% 边距；公式唯一事实源在 `AvatarFraming`。
     private func frameCamera() {
         let bounds = root.visualBounds(recursive: true, relativeTo: nil)
-        guard bounds.extents.y > 0 else { return }
-
-        let center = (bounds.min + bounds.max) / 2
-        let fov = camera.camera.fieldOfViewInDegrees * .pi / 180
-        let distance = (bounds.extents.y / 2) / tan(fov / 2) * 1.2
-        let eye = SIMD3<Float>(center.x, center.y, bounds.max.z + distance)
-        camera.look(at: center, from: eye, relativeTo: nil)
+        guard let framing = AvatarFraming.frame(boundsMin: bounds.min, boundsMax: bounds.max) else { return }
+        avatarFraming = framing
+        framing.apply(to: camera)
     }
 }
 

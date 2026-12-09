@@ -16,6 +16,31 @@ public enum CaptureMethod: String, Sendable {
     case currentFrame
 }
 
+public struct CaptureVideoFormatSummary: Sendable, Equatable {
+    public let width: Int
+    public let height: Int
+    public let framesPerSecond: Int
+    public let isRecommendedForHighResolutionFrameCapturing: Bool
+    public let isVideoHDRSupported: Bool
+    public let isCurrent: Bool
+
+    public init(
+        width: Int,
+        height: Int,
+        framesPerSecond: Int,
+        isRecommendedForHighResolutionFrameCapturing: Bool,
+        isVideoHDRSupported: Bool,
+        isCurrent: Bool
+    ) {
+        self.width = width
+        self.height = height
+        self.framesPerSecond = framesPerSecond
+        self.isRecommendedForHighResolutionFrameCapturing = isRecommendedForHighResolutionFrameCapturing
+        self.isVideoHDRSupported = isVideoHDRSupported
+        self.isCurrent = isCurrent
+    }
+}
+
 public enum MouthChannel: String, Sendable {
     case arkit
     case vision

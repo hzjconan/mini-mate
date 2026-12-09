@@ -51,6 +51,7 @@ let package = Package(
         .testTarget(name: "MMSecurityTests", dependencies: ["MMSecurity"]),
         .testTarget(name: "MMPerceptionTests", dependencies: ["MMPerception", "MMCore"]),
         .testTarget(name: "MMEmotionTests", dependencies: ["MMEmotion", "MMAvatar", "MMCore", "MMPerception"]),
+        .testTarget(name: "MMAvatarTests", dependencies: ["MMAvatar", "MMCore", "MMEmotion"]),
         .testTarget(name: "MMAudioTests", dependencies: ["MMAudio", "MMCore"]),
         .testTarget(
             name: "MMConversationTests",

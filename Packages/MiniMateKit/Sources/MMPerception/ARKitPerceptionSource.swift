@@ -8,18 +8,18 @@ import simd
 import Vision
 import MMCore
 
-private struct UncheckedBox<T>: @unchecked Sendable {
+internal struct UncheckedBox<T>: @unchecked Sendable {
     let value: T
 }
 
 /// 基于 ARKit 人脸追踪与 Vision 手部检测的本地感知源（独立 ARSession，不暴露也不保存摄像头画面）。
 public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable {
-    private struct SubscriberEntry: Sendable {
+    internal struct SubscriberEntry: Sendable {
         let continuation: AsyncStream<PerceptionFeatures>.Continuation
         var recoveredGesture: GestureEvent?
     }
 
-    private struct MutableState: Sendable {
+    internal struct MutableState: Sendable {
         var continuations: [UUID: SubscriberEntry] = [:]
         var session: UncheckedBox<ARSession>?
         var delegateProxy: SessionDelegateProxy?
@@ -49,9 +49,11 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
 
     private let clock: any MMCore.Clock
     private let handPoseOrientation: CGImagePropertyOrientation
-    private let sessionQueue = DispatchQueue(label: "ai.minimate.perception.arkit", qos: .userInteractive)
-    private let gestureQueue = DispatchQueue(label: "ai.minimate.perception.gesture", qos: .userInitiated)
-    private let state: OSAllocatedUnfairLock<MutableState>
+    internal let sessionQueue = DispatchQueue(label: "ai.minimate.perception.arkit", qos: .userInteractive)
+    internal let gestureQueue = DispatchQueue(label: "ai.minimate.perception.gesture", qos: .userInitiated)
+    internal let state: OSAllocatedUnfairLock<MutableState>
+    internal let photoCaptureRuntime = PhotoCaptureRuntime()
+    internal let mouthActivityRuntime = MouthActivityRuntime()
     // 仅在串行 gestureQueue 上读写，禁止跨队列访问
     private var reusableHandPoseRequest: VNDetectHumanHandPoseRequest?
     private var reusableFaceRectanglesRequest: VNDetectFaceRectanglesRequest?
@@ -306,17 +308,22 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
         }
         session?.value.delegate = nil
         session?.value.pause()
+        photoCaptureHandleSessionStopped()
+        mouthActivityHandleSessionStopped()
         for continuation in continuations {
             continuation.finish()
         }
     }
 
+    internal func referenceTimestamp(forARFrameTimestamp timestamp: TimeInterval) -> TimeInterval {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let age = min(max(uptime - timestamp, 0), 0.5)
+        return clock.now.timeIntervalSinceReferenceDate - age
+    }
+
     fileprivate func handleFrame(_ frame: ARFrame, from session: ARSession) {
         let boxedSession = UncheckedBox(value: session)
-        let uptime = ProcessInfo.processInfo.systemUptime
-        let age = min(max(uptime - frame.timestamp, 0), 0.5)
-        let nowRef = clock.now.timeIntervalSinceReferenceDate
-        let computedTimestamp = nowRef - age
+        let computedTimestamp = referenceTimestamp(forARFrameTimestamp: frame.timestamp)
 
         // 锁外提取纯值类型，避免锁临界区过长并满足 Swift 6 Sendable 约束
         let extractedFace: (rawPos: SIMD3<Float>, gazeAngle: Float?, blendShapes: [String: Float])?
@@ -439,6 +446,11 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                 gesture: gestureToEmit
             )
             return (tracked, active, currentGens, dispatchInfo)
+        }
+
+        if let gens = frameGenerations {
+            photoCaptureHandleNormalFrame(frame, timestamp: feature?.timestamp ?? computedTimestamp, session: session, runGeneration: gens.run)
+            mouthActivityHandleNormalFrame(frame, timestamp: feature?.timestamp ?? computedTimestamp, arkitBlendShapes: extractedFace?.blendShapes, session: session, runGeneration: gens.run)
         }
 
         // 仅提取 CVPixelBuffer 投递至独立串行 gestureQueue，避免跨队列持有 ARFrame 耗尽帧缓冲池
@@ -615,6 +627,8 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
                 s.continuations[id]?.recoveredGesture = nil
             }
         }
+        photoCaptureHandleSessionPaused()
+        mouthActivityHandleSessionPaused()
     }
 
     fileprivate func handleSessionInterruptionEnded(_ session: ARSession) {
@@ -793,7 +807,7 @@ public final class ARKitPerceptionSource: PerceptionSource, @unchecked Sendable 
     }
 }
 
-private final class SessionDelegateProxy: NSObject, ARSessionDelegate, @unchecked Sendable {
+internal final class SessionDelegateProxy: NSObject, ARSessionDelegate, @unchecked Sendable {
     private weak var owner: ARKitPerceptionSource?
 
     init(owner: ARKitPerceptionSource) {

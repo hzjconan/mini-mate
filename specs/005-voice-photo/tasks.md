@@ -62,13 +62,13 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第一、二节。
 
-- [ ] T004 [US1] 随 T017/T018 在 `ARKitPerceptionSource.swift` 提供取帧与口型探针需要的最小接口，沿用会话、串行队列、锁和代际守卫（首批执行单决议 1A）
-- [ ] T017 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+PhotoCapture.swift`：PC-1–PC-9，运行时探测方式 A / B，方向转换（D7），照片人脸框（PC-5），取景预览流
-- [ ] T018 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+MouthActivity.swift`：MA-1–MA-6
-- [ ] T019 [US1] `Kit/Sources/MMAvatar/AvatarFraming.swift`：把相机与构图参数从 `AvatarScreen.swift` 抽出，`AvatarScreen` 改为使用它（行为不变）
-- [ ] T020 [US1] `Kit/Sources/MMAvatar/AvatarOffscreenSnapshotter.swift`：影子克隆实体 + 快门时同步骨骼 / 形态键 / `HeartEffect`（AS-2、AS-3）；先在调试面板验证 R4
-- [ ] T021 [US1] 调试面板"拍照"页：取帧方式、视频格式列表、测试拍照、取景预览开关与帧率、测试形象快照、口型检测开关（两路开合度曲线与"在说话"判定）、`isFaceTracked` 丢失统计、耗时与追踪中断统计、导出
-- [ ] T022 [US1] 真机执行 quickstart 第一、二节：填写 research.md R1–R5、R10、R11 与 R9 冒烟（单人 0.5 m、1–1.5 m 每类 5 次；有条件时 2 人各 5 次），给出 D1 / D3 / D12 兜底结论（SC-001）；若 R4 失败，加入 `avatar-sticker.png` 与 `StickerAvatarSnapshotter`
+- [x] T004 [US1] 随 T017/T018 在 `ARKitPerceptionSource.swift` 提供取帧与口型探针需要的最小接口，沿用会话、串行队列、锁和代际守卫（首批执行单决议 1A）
+- [x] T017 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+PhotoCapture.swift`：PC-1–PC-9，运行时探测方式 A / B，方向转换（D7），照片人脸框（PC-5），取景预览流
+- [x] T018 [US1] `Kit/Sources/MMPerception/ARKitPerceptionSource+MouthActivity.swift`：MA-1–MA-6
+- [x] T019 [US1] `Kit/Sources/MMAvatar/AvatarFraming.swift`：把相机与构图参数从 `AvatarScreen.swift` 抽出，`AvatarScreen` 改为使用它（行为不变）
+- [x] T020 [US1] `Kit/Sources/MMAvatar/AvatarOffscreenSnapshotter.swift`：影子克隆实体 + 快门时同步骨骼 / 形态键 / `HeartEffect`（AS-2、AS-3）；先在调试面板验证 R4
+- [x] T021 [US1] 调试面板"拍照"页：取帧方式、视频格式列表、测试拍照、取景预览开关与帧率、测试形象快照、口型检测开关（两路开合度曲线与"在说话"判定）、`isFaceTracked` 丢失统计、耗时与追踪中断统计、导出
+- [x] T022 [US1] 真机执行 quickstart 第一、二节：填写 research.md R1–R5、R10、R11 与 R9 冒烟（单人 0.5 m、1–1.5 m 每类 5 次；有条件时 2 人各 5 次），给出 D1 / D3 / D12 兜底结论（SC-001）；若 R4 失败，加入 `avatar-sticker.png` 与 `StickerAvatarSnapshotter`
 
 **Checkpoint**：D1、D3、D12 兜底已定；口型检测在单人 1–1.5 m 可行
 
