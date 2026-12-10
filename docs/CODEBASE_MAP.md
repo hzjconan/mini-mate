@@ -27,9 +27,9 @@
 | `Packages/MiniMateKit/Sources/MMPhoto/` | 005 拍照模块，App 已链接，依赖 `MMCore` 和 `MMPerception`。包含 `PhotoFlowController`（纯值状态机）、`PhotoFlowRunner`（actor 编排器）、`PhotoAttemptMetrics`、`PhotosLibraryWriter`（`#if os(iOS)` `.addOnly` 事务写入）、流程数据与注入协议、`CornerPlacement`、`PhotoCompositor`（HEIC 优先、JPEG 回退）、`SpeakingMotionDetector`、`SilentCountdownVoice` 和 `Fakes/`。 |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`、`MMMemoryTests`、`MMPhotoTests`、`MMAvatarTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
-| `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机） |
+| `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机）、`release.py`（GitHub tag/release 发布与 dry-run，不上传安装包）、`tests/test_release.py`（release 纯逻辑 unittest） |
 | `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `007-avatar-thinking-pose`，索引见 `specs/README.md`） |
-| `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`docs/issues/`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
+| `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`docs/issues/`）、发布流程（`release-process.md`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
 | `issues/` | 根目录开放问题追踪：当前含模型输出带取值闭合标签 `</kind:value>` 导致标签文本被朗读的待治理问题 |
 
 ## 2. 外部入口清单
@@ -40,10 +40,12 @@
 - **对话落盘**：`RealtimeTextConversationEngine` 在轮次终结时通过 `MMCore/ConversationRecordingEvent.swift` 的契约交付原始轮次 ID 和净文本。`AvatarScene` 停止对话时等待写入完成。`Debug/ConversationDebugPanel.swift` 的记忆明细与已保存轮次（计数、最早一轮、最近两轮）默认折叠在「对话保存」的「记忆明细」DisclosureGroup 内。
 - **核心交互页**：`App/MiniMate/Screens/AvatarScreen.swift`（支持 `-freezeIdle` / `-blendName` / `-previewAction` / `-playAction` 启动调试参数；形象页活跃期防自动锁屏；语音状态胶囊默认隐藏，仅在调试开关打开时底部居中显示）。调试面板入口：Debug 编译右下角浮动按钮直达，Release 不渲染该按钮，统一隐藏入口为「设置 → 关于 → 版本」行三击开全屏调试面板（桥接感知/对话启停）；`Debug/AvatarDebugPanel` 与 `Debug/ConversationDebugPanel` 均按功能分折叠分组（`DebugCollapsibleSection`，展开状态持久化），能力探测入口在主调试面板「系统能力」组内。
 - **真机部署脚本**：`scripts/deploy-ios.sh`（`./scripts/deploy-ios.sh [--device <UDID>] [--configuration Debug|Release] [--no-launch] [--dry-run]`）
+- **GitHub release 入口**：`python3 scripts/release.py <alpha|beta|stable> [--notes-file PATH] [--dry-run]`；只创建公开 tag/release 与 notes，不上传 IPA，规则见 `docs/release-process.md`；通用 agent 发布流程 skill 在 `.agents/skills/minimate-release/SKILL.md`
 - **3D 资产构建管线**：
   - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
   - GLB Route 1 主力管线（`mini-mate-avatar-lite.glb`，30 骨含右手 3 指骨与双猫耳骨 / 9 动作 388 帧）：`glb_ab_common.py` → `build_glb_route{1,2}.py` → `export_glb_ab.py` → `validate_glb_ab.py`（报告 `reports/validation-glb-ab.md`）→ `render_glb_ab.py`（对比页 `renders/glb-ab/review.html`）
 - **常用校验命令**：
+  - release 工具单测：`python3 -m unittest discover -s scripts/tests -v`
   - macOS 纯逻辑单测：`cd Packages/MiniMateKit && swift test`
   - iOS 单模块条件编译：`cd Packages/MiniMateKit && xcodebuild -scheme <Module> -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`
   - App 模拟器无签名编译：`xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO`

@@ -4,6 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- `[013-release-automation]` 非阻断后续：release token 正则偏保守，长 URL/路径可能被安全误判；`.env` 命中后的恢复文案可细化；可补普通发布端到端 fake-runner 测试；fallback 条数例外可在文档中写得更显性。
 - `[005-voice-photo]` 非阻断后续：R10 后续正式场景按 quickstart 完整时长复测；预览实测 13 fps 略低于 15 fps 目标，后续按需优化。
 
 - `[010-debug-panel]` 非阻断可选后续：设置页隐藏调试入口关闭时对话停止经 unstructured `Task` 触发（`SettingsView.swift` `.onDisappear`），当前由 `ConversationLifecycleCoordinator` 单槽 FIFO 兜底无实际风险，后续可提供显式同步停止 seam 与项目离页生命周期纪律完全对齐。
@@ -30,6 +31,7 @@
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
+- **GitHub release 目标仓库与公开 notes 敏感信息陷阱**：`gh` 在 triangular remote 下可能解析到非 `origin` 仓库，`gh release view/create` 必须显式 `--repo <owner/repo>`；公开 release notes 的 token 扫描须覆盖 `/+`、`.`、`=` 分隔的高熵密钥，宁可安全失败也不能放行典型密钥格式。
 - **Prompt 长度规则作用域陷阱**：功能指令里的“简短/只说一句”必须显式限定适用场景，否则模型可能泛化到普通聊天；固定口播或小瓜主动提议后的“好呀”不是字面用户明确要求，instructions 必须桥接为“接受讲笑话/故事/编内容提议”。
 - **005 真机取帧 / 方向 / 口型陷阱**：当前 iPhone `ARFaceTrackingConfiguration` 的 7 个 supported formats 全部 `isRecommendedForHighResolutionFrameCapturing=false`，D1 采用 `currentFrame`；前置竖屏预览方向为 `.right`、照片输出方向为 `.leftMirrored`（R5 真机验证）；微笑开始/结束的单调大幅变化可满足纯幅度阈值，`SpeakingMotionDetector` 必须保留显著方向反转条件。
 - **Swift 6.4 `Swift.Clock` 命名冲突**：裸写 `any Clock` 会与标准库 `Swift.Clock` 歧义报错 → 所有源码与测试引用 `MMCore` 时钟协议必须显式写 `any MMCore.Clock`。
@@ -64,6 +66,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[013-release-automation]` 完成 GitHub release/tag 自动化并获 4 轮独立复审通过：`scripts/release.py` 支持 alpha/beta/stable、0.x 预发布与首个 stable `v1.0.0`、persona notes 拼接、敏感信息拒绝、显式 `--repo`、三项质量门禁；只创建公开 tag/release，不上传 IPA、不做 OTA/TestFlight；`minimate-release` skill 统一中文并规定「新学会的小事」最多 5 条能力分组。
 - `[005-phase9-polish]` 完成 `005-voice-photo` 最终收尾 Phase 9（T051–T053）全量完结：T052 全链路静态审计零图像日志/导出（FR-019/RN-7）；T051 倒数中断网与首次系统授权弹窗（`.inactive`）真机实测通过，热态降频（预览 `10 fps`、Vision 口型 `12/8/0 Hz`）因 Xcode 27 移除 Thermal State 条件入口以单测与代码核查确认；T053 回写 `specs/005-voice-photo/research.md` 全阶段实测与 `docs/tech-selection.md` `v3.13`（§4.12 保留前置自拍不属于“看图”并回写 D1/D3/D12 实测结论）；2 轮独立复审 `Approved`。
 - `[005-phase8-us6-multiperson]` 完成 005 Phase 8 / US6 多人（T049–T050，SC-014）并获本地测试与真机验收：保持 `ARKitPerceptionSource` 单脸追踪不变，`PhotoFlowRunner` 融合 `arkitFaceTracked || (mouthTask != nil && visionFaceCount > 0)` 并维护 `mouthGeneration` 重入复核与流 EOF 兜底清理（1A）；全程统计并回写 `PhotoAttempt.maxFaceCount`（2A）；补齐 T049 4 组多人端到端集成测试（一人离画继续、全员离画停倒数、Vision 次要人脸喊停含闭嘴负向对照、3/4 角人脸像素级避让与 20% 缩放）；Round 2 独立复审 `Approved`。
 - `[005-phase7-us5-face-permission]` 完成 005 Phase 7 / US5 不在画面与权限被拒（T045–T048，T047 按 R11/D12 结论免做）并获真机验收：`ConfirmState` 新增 `currentTurnHadFaceDuringSpeech` 按本轮说话期间是否有人脸界定 C5 防误触边界（修复离画说「好了」及命令延迟竞态）；3 条进入 `waitingForFace` 路径统一发 `.showPrompt("你在哪呀？")`；抽离独立 `PhotoPermissionBanner` 并在 `PhotoFlowCoordinator` 增 15 s 自动收起（手动关闭/去设置/新拍照/`stop()` 取消）；补齐 T045 7 组确定性单测；Round 2 独立复审 `Approved`。

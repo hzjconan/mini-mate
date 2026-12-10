@@ -28,9 +28,15 @@ cd Packages/MiniMateKit && xcodebuild -scheme MMDiagnostics \
 
 # M2a 驱动验证（Key 只通过环境变量传入，--driver 为注册表中的驱动 ID）
 cd Packages/MiniMateKit && swift run mm-probe tone-suite --driver <driver-id>
+
+# release 预览（无副作用，不要求工作树干净）
+python3 scripts/release.py alpha --dry-run
+
+# 正式发布 GitHub tag/release（规则与门禁见 docs/release-process.md）
+python3 scripts/release.py <alpha|beta|stable> --notes-file <path>
 ```
 
-App 构建与真机安装在 Xcode 中进行（工程为 objectVersion 77 文件系统同步组，`App/MiniMate/` 下新增文件自动纳入 target），步骤见 `specs/001-m0-foundation/quickstart.md`。签名需在 Xcode 的 Signing & Capabilities 中选择开发者团队（当前为付费个人会员）。
+App 构建与真机安装在 Xcode 中进行（工程为 objectVersion 77 文件系统同步组，`App/MiniMate/` 下新增文件自动纳入 target），步骤见 `specs/001-m0-foundation/quickstart.md`。签名需在 Xcode 的 Signing & Capabilities 中选择开发者团队（当前为付费个人会员）。GitHub release 只创建公开 tag 与 notes，不打包或上传 IPA；发布流程详见 `docs/release-process.md`。
 
 ## 约定
 
