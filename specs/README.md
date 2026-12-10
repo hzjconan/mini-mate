@@ -17,6 +17,7 @@
 | [008-always-on-power](./008-always-on-power/spec.md) | 常驻优化 | 常亮陪伴下的能耗优化：功耗基线、在场 / 无人两档（无人时调暗 + 深色背景 + 感知降档）、在场档去重计算、热与低电量降档、渲染降负载（条件启动） | Done | 002、003；与 005 共享约束 |
 | [009-greeting](./009-greeting/spec.md) | — | 小瓜自我介绍问候：首次完成必需语音模型配置并成功连接后主动介绍一次；用户之后可语音要求再介绍；固定三句脚本 + 随机互动问题 | Done | 003；离线边界参考 004 |
 | [011-singing](./011-singing/spec.md) | — | 小瓜唱歌：用户要求时即兴创作原创清唱短歌（选题优先级：明确要求 > 心情对症 > 记忆推测 > 环境 > 偏好兜底，细节织入、敏感过滤、不重复），用现有音色演唱；唱过的歌连同作曲缘由存入本机歌本可回听，“再唱一遍”重放 | Draft | 003、004、009；歌声路线以 research R1 探针为硬门禁 |
+| [012-memory-retention-portability](./012-memory-retention-portability/spec.md) | — | 记忆保留策略（`rolling` 随 `final` 清理、只留最新 2 条 `final`、原文只留 pending 与最近 3 次会话）+ 记忆导出 / 合并导入（JSON 明文，仅有效事实与会话摘要） | Draft | 004 |
 
 > 编号说明：`010` 已被 `docs/handoffs/010-debug-panel-organization-handoff.md`（无 spec 的调试面板整理任务）占用，唱歌功能使用 `011`。
 
