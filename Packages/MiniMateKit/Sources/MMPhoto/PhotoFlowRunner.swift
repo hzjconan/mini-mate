@@ -42,6 +42,10 @@ public actor PhotoFlowRunner {
     private var permissionTask: Task<Void, Never>?
     private var pendingSnapshot: AvatarSnapshot?
     private var pendingSnapshotFailure: String?
+    private var arkitFaceTracked: Bool = false
+    private var visionFaceCount: Int = 0
+    private var mouthGeneration: UInt64 = 0
+    private var observedMaxFaceCount: Int = 0
     private var lastFacePresence: Bool?
     private var pendingInputs: [PhotoFlowInput] = []
     private var isProcessingInputs = false
@@ -153,7 +157,15 @@ public actor PhotoFlowRunner {
     }
 
     private func handlePerceptionFeatures(_ features: PerceptionFeatures) async {
-        let present = features.isFaceTracked
+        arkitFaceTracked = features.isFaceTracked
+        if features.isFaceTracked, controller.state != .idle {
+            observedMaxFaceCount = max(observedMaxFaceCount, 1)
+        }
+        await syncFacePresence()
+    }
+
+    private func syncFacePresence() async {
+        let present = arkitFaceTracked || (mouthTask != nil && visionFaceCount > 0)
         if lastFacePresence != present {
             lastFacePresence = present
             await processInput(.facePresence(present))
@@ -190,6 +202,7 @@ public actor PhotoFlowRunner {
             let effects = controller.handle(nextInput, now: now)
             if wasIdle, controller.state != .idle {
                 runnerStopLatencies.removeAll()
+                observedMaxFaceCount = arkitFaceTracked ? 1 : 0
             }
             var stopTriggeredAt: TimeInterval?
             if wasCountingDown, case .awaitingReady = controller.state {
@@ -245,7 +258,9 @@ public actor PhotoFlowRunner {
             if !runnerStopLatencies.isEmpty, runnerStopLatencies.count == attempt.stopLatency.count {
                 attempt.stopLatency = runnerStopLatencies
             }
+            attempt.maxFaceCount = max(attempt.maxFaceCount, observedMaxFaceCount)
             runnerStopLatencies.removeAll()
+            observedMaxFaceCount = 0
             uiContinuation.yield(.record(attempt))
 
         case .playPhrase(let phrase, let interruptible):
@@ -292,7 +307,7 @@ public actor PhotoFlowRunner {
             if enabled {
                 startMouthListeningIfEnabled()
             } else {
-                stopMouthListening()
+                await stopMouthListening(syncPresence: true)
             }
 
         case .countdownKeywordListening(let enabled):
@@ -339,6 +354,9 @@ public actor PhotoFlowRunner {
 
     private func startMouthListeningIfEnabled() {
         guard enableMouthListening, mouthTask == nil else { return }
+        mouthGeneration &+= 1
+        let generation = mouthGeneration
+        visionFaceCount = 0
         let stream = mouth.mouthActivity()
         let arkitParams = arkitMouthParams
         let visionParams = visionMouthParams
@@ -348,17 +366,58 @@ public actor PhotoFlowRunner {
             for await frame in stream {
                 guard !Task.isCancelled, let self else { break }
                 let speaking = detector.ingest(frame)
-                if lastSpeaking != speaking {
+                let speakingChanged = (lastSpeaking != speaking)
+                if speakingChanged {
                     lastSpeaking = speaking
-                    await self.processInput(.mouthActivity(isAnyoneSpeaking: speaking))
                 }
+                guard frame.channel == .vision || speakingChanged else { continue }
+                await self.handleMouthFrame(
+                    channel: frame.channel,
+                    faceCount: frame.faces.count,
+                    speakingUpdate: speakingChanged ? speaking : nil,
+                    generation: generation
+                )
             }
+            guard !Task.isCancelled, let self else { return }
+            await self.handleMouthStreamEnded(generation: generation)
         }
     }
 
-    private func stopMouthListening() {
+    private func handleMouthFrame(
+        channel: MouthChannel,
+        faceCount: Int,
+        speakingUpdate: Bool?,
+        generation: UInt64
+    ) async {
+        guard mouthTask != nil, mouthGeneration == generation else { return }
+        if channel == .vision {
+            visionFaceCount = faceCount
+            if controller.state != .idle {
+                observedMaxFaceCount = max(observedMaxFaceCount, faceCount)
+            }
+            await syncFacePresence()
+            guard mouthTask != nil, mouthGeneration == generation else { return }
+        }
+        if let speaking = speakingUpdate {
+            await processInput(.mouthActivity(isAnyoneSpeaking: speaking))
+        }
+    }
+
+    private func handleMouthStreamEnded(generation: UInt64) async {
+        guard mouthTask != nil, mouthGeneration == generation else { return }
+        mouthTask = nil
+        visionFaceCount = 0
+        await syncFacePresence()
+    }
+
+    private func stopMouthListening(syncPresence: Bool = false) async {
+        mouthGeneration &+= 1
         mouthTask?.cancel()
         mouthTask = nil
+        visionFaceCount = 0
+        if syncPresence {
+            await syncFacePresence()
+        }
     }
 
     private func startCountdownKeywordListening() {
@@ -546,7 +605,7 @@ public actor PhotoFlowRunner {
         runnerStopLatencies.removeAll()
         tickTask?.cancel()
         tickTask = nil
-        stopMouthListening()
+        await stopMouthListening(syncPresence: false)
         stopCountdownKeywordListening()
         await stopActivePhrase()
         permissionTask?.cancel()
@@ -557,5 +616,8 @@ public actor PhotoFlowRunner {
         saveTask = nil
         pendingSnapshot = nil
         pendingSnapshotFailure = nil
+        arkitFaceTracked = false
+        observedMaxFaceCount = 0
+        lastFacePresence = nil
     }
 }

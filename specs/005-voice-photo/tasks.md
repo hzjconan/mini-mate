@@ -151,8 +151,8 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第九节。
 
-- [ ] T049 [P] [US6] `PhotoFlowRunnerTests` 增加：多人时一人离开不停止、全部离开超过 0.5 s 停止；多张人脸的 `faceRects` 传入 `CornerPlacement`
-- [ ] T050 [US6] 真机 2–3 人执行 quickstart 第九节：记录 SC-014 与多人场景下的 SC-013；多人 R9 精调
+- [x] T049 [P] [US6] `PhotoFlowRunnerTests` 增加：多人时一人离开不停止、全部离开超过 0.5 s 停止；多张人脸的 `faceRects` 传入 `CornerPlacement`
+- [x] T050 [US6] 真机 2–3 人执行 quickstart 第九节：记录 SC-014 与多人场景下的 SC-013；多人 R9 精调
 
 ---
 

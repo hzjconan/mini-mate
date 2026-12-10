@@ -4,7 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[005-voice-photo]` US1 技术探针已收口但非清零待办：R9 的 US3/US6 多人阈值精调；R10 后续正式场景按 quickstart 完整时长复测；预览实测 13 fps 略低于 15 fps 目标，后续按需优化；D12 多人是否启用 Vision 兜底待 US6 实测。
+- `[005-voice-photo]` 非阻断后续：R10 后续正式场景按 quickstart 完整时长复测；预览实测 13 fps 略低于 15 fps 目标，后续按需优化。
 
 - `[010-debug-panel]` 非阻断可选后续：设置页隐藏调试入口关闭时对话停止经 unstructured `Task` 触发（`SettingsView.swift` `.onDisappear`），当前由 `ConversationLifecycleCoordinator` 单槽 FIFO 兜底无实际风险，后续可提供显式同步停止 seam 与项目离页生命周期纪律完全对齐。
 - `[008-phase4-us2]` 极轻 UI 观察：`present` 态完成一次恢复后若通过控制中心二次改亮度，调试面板短暂显示“用户覆盖”标签直至下次进 `away` 调用 `beginDimCycle()` 自愈，不影响行为。
@@ -64,6 +64,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[005-phase8-us6-multiperson]` 完成 005 Phase 8 / US6 多人（T049–T050，SC-014）并获本地测试与真机验收：保持 `ARKitPerceptionSource` 单脸追踪不变，`PhotoFlowRunner` 融合 `arkitFaceTracked || (mouthTask != nil && visionFaceCount > 0)` 并维护 `mouthGeneration` 重入复核与流 EOF 兜底清理（1A）；全程统计并回写 `PhotoAttempt.maxFaceCount`（2A）；补齐 T049 4 组多人端到端集成测试（一人离画继续、全员离画停倒数、Vision 次要人脸喊停含闭嘴负向对照、3/4 角人脸像素级避让与 20% 缩放）；Round 2 独立复审 `Approved`。
 - `[005-phase7-us5-face-permission]` 完成 005 Phase 7 / US5 不在画面与权限被拒（T045–T048，T047 按 R11/D12 结论免做）并获真机验收：`ConfirmState` 新增 `currentTurnHadFaceDuringSpeech` 按本轮说话期间是否有人脸界定 C5 防误触边界（修复离画说「好了」及命令延迟竞态）；3 条进入 `waitingForFace` 路径统一发 `.showPrompt("你在哪呀？")`；抽离独立 `PhotoPermissionBanner` 并在 `PhotoFlowCoordinator` 增 15 s 自动收起（手动关闭/去设置/新拍照/`stop()` 取消）；补齐 T045 7 组确定性单测；Round 2 独立复审 `Approved`。
 - `[003-conversation-length]` 修复笑话/故事/编内容概率性被“日常简短”规则截断：`persona.md` 明确日常闲聊 1–3 句且“完整讲完优先于简短”，覆盖用户明确要求与小瓜主动提议被接受；`Persona` 拍照 command 的“短/简短”显式限定不外溢；`GreetingContextTracker` 将固定问候后接受讲笑话/故事提议视同明确要求；同步 003/005/009 契约、产品口径与验收 quickstart；Round 3 独立复审零阻断，全量 `swift test` 10 个 bundle 共 840 tests 通过。
 - `[005-phase6-us4-composite]` 完成 005 Phase 6 / US4 合影版（T042–T044）并获真机验收：`PhotoFlowRunner` 参数化 `snapshotPixelHeight` 默认 `768` 并补齐 T042 5 项单测；App 新增 `AvatarSnapshotAdapter` 复用 `AvatarScene` 单一离屏快照器（含 `load()` 重载清缓存与主线程取消检查），开启 `enableComposite: true`；`PhotoOverlays` 缩略图与 `PhotoFullScreenViewer` 默认展示合影版，支持底部胶囊分段控件与左右滑动切换并改用 `.fullScreenCover(item:)` 隔离视图身份；`PhotoDebugPanel` 展示与导出 `isCompositeEnabled` 及 `composite`（`ok`/`no`/`—`，零图像）；`AvatarOffscreenSnapshotter` 补程序化工作室 IBL 解决离屏暗淡，`RealityKitAvatarRenderer` 比心锚点调至 `0.37` 对齐胸前双手；Round 2 独立复审 `Approved`。
@@ -71,5 +72,4 @@
 - `[005-phase4-us2-mvp]` 完成 005 Phase 4 / US2 语音拍自拍主流程 MVP（T023–T038）并获真机验收：`RealtimeTextConversationEngine` 落地 RH-1–RH-5（含流式中途释放回填、FIFO 串行与外部共享 `AudioIO` 播音抬升 `.playback` 抗回声门槛）与 `Persona` 禁止模型自数/自说咔嚓；`MMPhoto` 新增 `PhotoFlowController`、`PhotoFlowRunner`（FIFO 输入串行 + `referenceDate→1970` 规范化）、`PhotoAttemptMetrics`、`PhotosLibraryWriter`（`.addOnly` 仅写原图）；App 新增 `PhotoFlowCoordinator`（含 `.gateStateChanged(.muted)` 转发）、`PresetCountdownVoice`（取消竞态防护 + `photo-phrases.json` 合并升 v2）、`AudioFeedbackAdapter`、`PhotoOverlays` 与 `PhotoDebugPanel` 模拟/指标；`RealityKitAvatarRenderer` 增非循环动画兜底释放；同步根治 `FakeStopPhraseRecognizer.prepare()` 覆盖 `.listening` 竞态、`TTSNetworkProbeTests` 短超时与 `IdleMotionLayerTests` 6 处 warning；真机验收（主流程/权限/相册/静音/误触发/隐私，`shutter` 35–58 ms）与全量 `swift test` / iOS Simulator 编译通过。
 - `[005-phase3-us1-tech-probe]` 完成 005 Phase 3 / US1（T004、T017–T022）并获真机验收：ARKit 真机取帧/预览/双路口型、共享构图、离屏影子快照与 PhotoDebugPanel 探针落地；R1–R5/R9/R10/R11 回写 research，D1=`currentFrame`、D3=离屏影子实体、D12 暂不启用 Vision 兜底；口型参数加入显著方向反转；Round 3 独立复审零阻断，全量单测基线 **783/783（91 suites）**。
 - `[005-phase2-foundation]` T005–T008、T010–T016 完成，用户确认真机回归通过。`MMPerception` 提供取帧与口型协议、脚本源及人脸/内唇工具；`MMPhoto` 提供流程数据、注入协议、角落避让、合成编码、两路口型判定和无声倒数。PO-3 记载 Core Image 输出空间兼容规则。第二轮独立复审零阻断，全量 771/771（87 suites），Debug 模拟器与原生 HEIC / JPEG 回退验证通过。
-- `[005-phase0-1-setup]` T000 上游契约与 T009 共享事件已核验复用。T001–T003 收口：`MMPhoto`（依赖 `MMCore`、`MMPerception`）已由 App 链接，两种构建含仅添加相册说明和 120 ms 自制快门 CAF。第一轮独立复审零阻断，全量 730/730（80 suites），Debug/Release 模拟器产物核对通过。
 

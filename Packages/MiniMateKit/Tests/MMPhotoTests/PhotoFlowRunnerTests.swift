@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import MMCore
 import MMPerception
 import Testing
@@ -1214,5 +1215,521 @@ struct PhotoFlowRunnerTests {
         #expect(keywords.startCount == 1)
         #expect(keywords.stopCount >= 1)
         #expect(library.writes.isEmpty)
+    }
+
+    // MARK: - US6 多人端到端集成测试（T049）
+
+    private func makeSolidImage(width: Int, height: Int, r: CGFloat, g: CGFloat, b: CGFloat) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.setFillColor(red: r, green: g, blue: b, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    private func decodeImage(_ data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    private func renderRGBA(_ image: CGImage) -> [UInt8] {
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(
+            data: &pixels,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return pixels
+    }
+
+    private func sampleRGB(pixels: [UInt8], width: Int, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        let offset = (y * width + x) * 4
+        return (pixels[offset], pixels[offset + 1], pixels[offset + 2])
+    }
+
+    private func countGreenPixels(pixels: [UInt8]) -> Int {
+        var count = 0
+        for idx in stride(from: 0, to: pixels.count, by: 4) {
+            let r = pixels[idx]
+            let g = pixels[idx + 1]
+            let b = pixels[idx + 2]
+            if g > 170 && r < 90 && b < 90 {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    @Test("US6/T049: 多人倒数中 ARKit 主人脸离开但 Vision 仍有一人留在画面，倒数继续完成保存并记录 maxFaceCount")
+    func multiPersonOneLeavesDuringCountdownContinues() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [
+                CGRect(x: 0.1, y: 0.2, width: 0.25, height: 0.25),
+                CGRect(x: 0.6, y: 0.2, width: 0.25, height: 0.25),
+            ]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(
+                beatInterval: 0.12,
+                beatOneInterval: 0.15,
+                faceLostTolerance: 0.06,
+                thumbnailDuration: 0.08
+            ),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: false,
+            enableMouthListening: true,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task {
+            var list: [PhotoFlowEffect] = []
+            for await effect in runner.uiEffects {
+                list.append(effect)
+                if case .record = effect { break }
+            }
+            return list
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        // 进入流程并上报 Vision 双人脸
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        mouth.yield(MouthActivityFrame(
+            timestamp: 100.0,
+            channel: .vision,
+            faces: [
+                FaceMouthSample(trackID: 1, rect: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                FaceMouthSample(trackID: 2, rect: CGRect(x: 0.6, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+            ]
+        ))
+        try await Task.sleep(for: .milliseconds(30))
+
+        // 确认开始倒数
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(30))
+
+        // 倒数中途 ARKit 丢失主脸，但 Vision 仍持续检测到第 2 张人脸（超过 faceLostTolerance=0.06s）
+        percCont.yield(makeFaceFeatures(tracked: false))
+        for idx in 1...4 {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 100.0 + Double(idx) * 0.04,
+                channel: .vision,
+                faces: [
+                    FaceMouthSample(trackID: 2, rect: CGRect(x: 0.6, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                ]
+            ))
+            try await Task.sleep(for: .milliseconds(35))
+        }
+
+        let effects = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        let record = effects.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
+        #expect(record?.outcome == .saved)
+        #expect(record?.maxFaceCount == 2)
+        #expect(library.writes.count == 1)
+        let showedWhereAreYou = effects.contains {
+            if case .showPrompt(let text) = $0 { return text == "你在哪呀？" }
+            return false
+        }
+        #expect(!showedWhereAreYou)
+    }
+
+    @Test("US6/T049: 多人倒数中所有人全部离开（ARKit 与 Vision 均无人脸）超过容忍后停止倒数并进入 waitingForFace")
+    func multiPersonAllLeaveDuringCountdownStopsAndWaits() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: []
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = ControllableCountdownVoice()
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(
+                beatInterval: 0.5,
+                beatOneInterval: 0.8,
+                faceWaitTimeout: 5.0,
+                faceLostTolerance: 0.06,
+                thumbnailDuration: 0.08
+            ),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: voice,
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: false,
+            enableMouthListening: true,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task {
+            var list: [PhotoFlowEffect] = []
+            for await effect in runner.uiEffects {
+                list.append(effect)
+                if case .record = effect { break }
+            }
+            return list
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        mouth.yield(MouthActivityFrame(
+            timestamp: 200.0,
+            channel: .vision,
+            faces: [
+                FaceMouthSample(trackID: 1, rect: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                FaceMouthSample(trackID: 2, rect: CGRect(x: 0.6, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+            ]
+        ))
+        try await Task.sleep(for: .milliseconds(30))
+
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(40))
+
+        // 两路人脸同时消失超过 faceLostTolerance（0.06s），轮询等待状态收敛（避免 CI 调度抖动）
+        percCont.yield(makeFaceFeatures(tracked: false))
+        mouth.yield(MouthActivityFrame(timestamp: 200.2, channel: .vision, faces: []))
+        var stateAfterLeave = await runner.currentState
+        for _ in 0..<75 {
+            if case .waitingForFace = stateAfterLeave { break }
+            try await Task.sleep(for: .milliseconds(20))
+            stateAfterLeave = await runner.currentState
+        }
+        guard case .waitingForFace(_, let confirmed) = stateAfterLeave else {
+            Issue.record("Expected waitingForFace after all faces left, got \(stateAfterLeave)")
+            convCont.finish(); percCont.finish(); ctrlCont.finish(); mouth.finish()
+            await runTask.value
+            return
+        }
+        #expect(confirmed == false)
+
+        convCont.yield(.assistantCommand(.photoCancel))
+        let effects = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        let showedWhereAreYou = effects.contains {
+            if case .showPrompt(let text) = $0 { return text == "你在哪呀？" }
+            return false
+        }
+        #expect(showedWhereAreYou)
+        let record = effects.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
+        #expect(record?.outcome == .cancelled(.userCancelled))
+        #expect(record?.maxFaceCount == 2)
+        #expect(library.writes.isEmpty)
+    }
+
+    @Test("US6/T049: 多人倒数中非主脸（Vision trackID 2）张口并命中暂停关键词，立即停倒数回到 awaitingReady")
+    func multiPersonSecondaryVisionFaceStopsCountdown() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: []
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let keywords = FakeCountdownKeywordListener()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = ControllableCountdownVoice(stopDelay: .milliseconds(25))
+
+        let fastVisionParams = SpeakingMotionParams(
+            window: 0.5,
+            minSamples: 4,
+            minStdDev: 0.04,
+            minPeakToPeak: 0.12,
+            minDirectionChanges: 1,
+            directionEpsilon: 0.01
+        )
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.5, reaskInterval: 5.0, thumbnailDuration: 0.1),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: voice,
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            countdownKeywords: keywords,
+            enableComposite: false,
+            enableMouthListening: true,
+            visionMouthParams: fastVisionParams,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 负向对照：全员闭嘴时仅命中端侧暂停关键词，不得中断倒数（确保后续暂停真正依赖 Vision 第 2 人脸口型）
+        convCont.yield(.userSpeechStarted)
+        for idx in 0..<4 {
+            let ts = 299.0 + Double(idx) * 0.08
+            mouth.yield(MouthActivityFrame(
+                timestamp: ts,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: 0.02)]
+            ))
+            mouth.yield(MouthActivityFrame(
+                timestamp: ts,
+                channel: .vision,
+                faces: [
+                    FaceMouthSample(trackID: 1, rect: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                    FaceMouthSample(trackID: 2, rect: CGRect(x: 0.6, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                ]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        keywords.yield(.pause)
+        try await Task.sleep(for: .milliseconds(60))
+        if case .countingDown = await runner.currentState {
+            // expected: 闭嘴时暂停词不生效
+        } else {
+            Issue.record("Expected still countingDown when all faces have closed mouths")
+        }
+
+        // 正向触发：ARKit 主脸与 Vision trackID 1 仍闭嘴，仅 Vision trackID 2 反复张口 + 端侧暂停关键词
+        let opennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in opennesses.enumerated() {
+            let ts = 300.0 + Double(idx) * 0.08
+            mouth.yield(MouthActivityFrame(
+                timestamp: ts,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: 0.02)]
+            ))
+            mouth.yield(MouthActivityFrame(
+                timestamp: ts,
+                channel: .vision,
+                faces: [
+                    FaceMouthSample(trackID: 1, rect: CGRect(x: 0.1, y: 0.2, width: 0.2, height: 0.2), openness: 0.02),
+                    FaceMouthSample(trackID: 2, rect: CGRect(x: 0.6, y: 0.2, width: 0.2, height: 0.2), openness: openness),
+                ]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        keywords.yield(.pause)
+        var stateAfterStop = await runner.currentState
+        for _ in 0..<50 {
+            if case .awaitingReady = stateAfterStop { break }
+            try await Task.sleep(for: .milliseconds(20))
+            stateAfterStop = await runner.currentState
+        }
+
+        guard case .awaitingReady = stateAfterStop else {
+            Issue.record("Expected awaitingReady after secondary Vision face pause, got \(stateAfterStop)")
+            convCont.finish(); percCont.finish(); ctrlCont.finish(); mouth.finish()
+            await runTask.value
+            return
+        }
+        #expect(!(await voice.stoppedTurnIDs.isEmpty))
+
+        convCont.yield(.assistantCommand(.photoCancel))
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .cancelled(.userCancelled))
+        #expect(attempt?.countdownStops == 1)
+        #expect(attempt?.stopLatency.count == 1)
+        #expect((attempt?.maxFaceCount ?? 0) >= 2)
+    }
+
+    private actor SolidGreenAvatarSnapshotter: AvatarSnapshotter {
+        func snapshot(pixelHeight: Int) async throws -> AvatarSnapshot {
+            let side = max(16, pixelHeight)
+            let context = CGContext(
+                data: nil,
+                width: side,
+                height: side,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            return AvatarSnapshot(image: context.makeImage()!, isLivePose: true)
+        }
+    }
+
+    private func runCompositeForFaces(_ faceRects: [CGRect]) async throws -> CGImage {
+        let photo = CapturedPhoto(
+            image: makeSolidImage(width: 200, height: 200, r: 0, g: 0, b: 1),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: faceRects
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: SolidGreenAvatarSnapshotter(),
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: true,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20),
+            snapshotPixelHeight: 64
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .saved)
+        #expect(attempt?.compositeOK == true)
+        let compositeData = try #require(library.writes.first?.composite?.data)
+        return try #require(decodeImage(compositeData))
+    }
+
+    @Test("US6/T049: 多人脸 faceRects 传入 CornerPlacement，3 角占满时避让至空角，4 角占满时缩小至 20% 宽度")
+    func multiPersonFaceRectsPassedToCornerPlacementAndAvoidsFaces() async throws {
+        // 1) 3 张人脸占据右下、左下、右上（top-left 归一化坐标）→ 形象落在空余的左上角（30% 宽度 = 60x60）
+        let threeCornerFaces: [CGRect] = [
+            CGRect(x: 0.65, y: 0.65, width: 0.28, height: 0.28), // bottomRight
+            CGRect(x: 0.05, y: 0.65, width: 0.28, height: 0.28), // bottomLeft
+            CGRect(x: 0.65, y: 0.05, width: 0.28, height: 0.28), // topRight
+        ]
+        let composed3 = try await runCompositeForFaces(threeCornerFaces)
+        let pixels3 = renderRGBA(composed3)
+
+        // 左上角形象中心 (38, 38) 为绿色；三张人脸中心为纯蓝背景（未遮挡人脸）
+        let topLeftPixel = sampleRGB(pixels: pixels3, width: composed3.width, x: 38, y: 38)
+        #expect(topLeftPixel.g > 170 && topLeftPixel.b < 90)
+        for center in [(158, 158), (38, 158), (158, 38)] {
+            let p = sampleRGB(pixels: pixels3, width: composed3.width, x: center.0, y: center.1)
+            #expect(p.b > 170 && p.g < 90)
+        }
+        let greenCount3 = countGreenPixels(pixels: pixels3)
+        #expect(greenCount3 > 2800 && greenCount3 < 4400)
+
+        // 2) 4 张人脸占满全部 4 角 → 形象缩小至 20% 宽度（40x40 = 1600 像素）
+        let fourCornerFaces = threeCornerFaces + [
+            CGRect(x: 0.05, y: 0.05, width: 0.28, height: 0.28), // topLeft
+        ]
+        let composed4 = try await runCompositeForFaces(fourCornerFaces)
+        let pixels4 = renderRGBA(composed4)
+        let greenCount4 = countGreenPixels(pixels: pixels4)
+        #expect(greenCount4 > 1000 && greenCount4 < 2200)
+        #expect(greenCount4 < greenCount3 * 2 / 3)
     }
 }
