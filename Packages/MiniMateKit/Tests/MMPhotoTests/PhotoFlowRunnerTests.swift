@@ -30,6 +30,111 @@ private struct StubMouthSource: MouthActivitySource {
     }
 }
 
+private final class LiveMouthSource: MouthActivitySource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<MouthActivityFrame>.Continuation?
+    private(set) var subscribeCount = 0
+
+    func mouthActivity() -> AsyncStream<MouthActivityFrame> {
+        let (stream, cont) = AsyncStream<MouthActivityFrame>.makeStream()
+        lock.lock()
+        subscribeCount += 1
+        continuation = cont
+        lock.unlock()
+        return stream
+    }
+
+    func yield(_ frame: MouthActivityFrame) {
+        lock.lock()
+        let cont = continuation
+        lock.unlock()
+        cont?.yield(frame)
+    }
+
+    func finish() {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.finish()
+    }
+}
+
+private final class FakeCountdownKeywordListener: CountdownKeywordListening, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncStream<CountdownVoiceIntent>.Continuation?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+
+    func startListening() -> AsyncStream<CountdownVoiceIntent> {
+        let (stream, cont) = AsyncStream<CountdownVoiceIntent>.makeStream()
+        lock.lock()
+        startCount += 1
+        continuation = cont
+        lock.unlock()
+        return stream
+    }
+
+    func stopListening() {
+        lock.lock()
+        stopCount += 1
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.finish()
+    }
+
+    func yield(_ intent: CountdownVoiceIntent) {
+        lock.lock()
+        let cont = continuation
+        lock.unlock()
+        cont?.yield(intent)
+    }
+}
+
+private actor ControllableCountdownVoice: CountdownVoice {
+    struct PlayCall: Sendable {
+        let phrase: PhotoPhrase
+        let turnID: UUID
+        let interruptible: Bool
+    }
+
+    private(set) var playCalls: [PlayCall] = []
+    private(set) var stoppedTurnIDs: [UUID] = []
+    private var continuations: [UUID: CheckedContinuation<PlaybackResult, Never>] = [:]
+    private let stopDelay: Duration
+
+    init(stopDelay: Duration = .zero) {
+        self.stopDelay = stopDelay
+    }
+
+    func isReady() async -> Bool { true }
+
+    func play(_ phrase: PhotoPhrase, turnID: UUID, interruptible: Bool) async -> PlaybackResult {
+        playCalls.append(PlayCall(phrase: phrase, turnID: turnID, interruptible: interruptible))
+        return await withCheckedContinuation { continuation in
+            continuations[turnID] = continuation
+        }
+    }
+
+    func stop(turnID: UUID) async {
+        if stopDelay > .zero {
+            try? await Task.sleep(for: stopDelay)
+        }
+        stoppedTurnIDs.append(turnID)
+        if let cont = continuations.removeValue(forKey: turnID) {
+            cont.resume(returning: .stopped)
+        }
+    }
+
+    func complete(phrase: PhotoPhrase) {
+        guard let call = playCalls.last(where: { $0.phrase == phrase }),
+              let cont = continuations.removeValue(forKey: call.turnID)
+        else { return }
+        cont.resume(returning: .completed)
+    }
+}
+
 @Suite("PhotoFlowRunner 端到端编排测试（RN-1–RN-7）")
 struct PhotoFlowRunnerTests {
 
@@ -264,6 +369,528 @@ struct PhotoFlowRunnerTests {
         await runTask.value
 
         #expect(attempt?.outcome == .failed(.captureFailed))
+        #expect(library.writes.isEmpty)
+    }
+
+    @Test("RN-5/C9: enableMouthListening 开启后，真实口型检测+端侧暂停关键词停止倒数、取消倒数音并记录 R7 stopLatency")
+    func mouthListeningStopsCountdownAndRecordsStopLatency() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let keywords = FakeCountdownKeywordListener()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = ControllableCountdownVoice(stopDelay: .milliseconds(25))
+        let feedback = FakeAudioFeedback()
+        let gestures = FakeGestureSuspending()
+        let replies = FakeReplyHolding()
+        let snapshotter = FakeAvatarSnapshotter()
+
+        let fastARKitParams = SpeakingMotionParams(
+            window: 0.5,
+            minSamples: 4,
+            minStdDev: 0.04,
+            minPeakToPeak: 0.12,
+            minDirectionChanges: 1,
+            directionEpsilon: 0.01
+        )
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.5, reaskInterval: 5.0, thumbnailDuration: 0.1),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: snapshotter,
+            library: library,
+            voice: voice,
+            feedback: feedback,
+            gestures: gestures,
+            replies: replies,
+            countdownKeywords: keywords,
+            enableComposite: false,
+            enableMouthListening: true,
+            arkitMouthParams: fastARKitParams,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 进入 beat3 倒数后：人声打开 + ARKit 口型反复开合 + 端侧识别命中暂停关键词
+        convCont.yield(.userSpeechStarted)
+        try await Task.sleep(for: .milliseconds(30))
+        let opennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in opennesses.enumerated() {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 10.0 + Double(idx) * 0.04,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: openness)]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        keywords.yield(.pause)
+        try await Task.sleep(for: .milliseconds(100))
+
+        // 确认已回到 awaitingReady，且 beat3 被主动停播、关键词监听已关闭、replies 按有限时间戳释放
+        let stateAfterStop = await runner.currentState
+        guard case .awaitingReady(let confirm) = stateAfterStop else {
+            Issue.record("Expected awaitingReady after mouth+keyword stop, got \(stateAfterStop)")
+            convCont.finish(); percCont.finish(); ctrlCont.finish(); mouth.finish()
+            await runTask.value
+            return
+        }
+        #expect(confirm.asks == 0)
+        #expect(keywords.startCount == 1)
+        #expect(keywords.stopCount >= 1)
+        #expect(!(await voice.stoppedTurnIDs.isEmpty))
+        #expect(replies.events.contains { if case .release(let cutoff) = $0 { return cutoff.isFinite }; return false })
+
+        // 取消结束流程，检查 PhotoAttempt 指标含 countdownStops == 1 与 R7 stopLatency
+        convCont.yield(.assistantCommand(.photoCancel))
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .cancelled(.userCancelled))
+        #expect(attempt?.countdownStops == 1)
+        #expect(attempt?.stopLatency.count == 1)
+        if let latency = attempt?.stopLatency.first {
+            #expect(PhotoAttemptMetricsFormatter.durationMilliseconds(latency) >= 15)
+        }
+    }
+
+    @Test("RN-5 环境声过滤：enableMouthListening 开启但口型安静时，人声不停止倒数并计入 ambientVoiceIgnored")
+    func quietMouthIgnoresAmbientVoiceDuringCountdown() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = SilentCountdownVoice()
+        let feedback = FakeAudioFeedback()
+        let gestures = FakeGestureSuspending()
+        let replies = FakeReplyHolding()
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: voice,
+            feedback: feedback,
+            gestures: gestures,
+            replies: replies,
+            enableComposite: false,
+            enableMouthListening: true,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 倒数期间只给安静闭嘴帧 + 环境声开闭闸门 → 不停止倒数，最终正常保存
+        for idx in 0..<6 {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 20.0 + Double(idx) * 0.02,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: 0.02)]
+            ))
+        }
+        convCont.yield(.userSpeechStarted)
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.userSpeechEnded)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .saved)
+        #expect(attempt?.countdownStops == 0)
+        #expect((attempt?.ambientVoiceIgnored ?? 0) >= 1)
+        #expect(library.writes.count == 1)
+    }
+
+    @Test("RN-2: 问句被用户打断返回 .stopped 时不送入 phraseFinished，不触发 5s 自动再问")
+    func stoppedAskPhraseDoesNotStartReaskTimer() async throws {
+        let capture = StubCaptureSource(result: .failure(PhotoCaptureError.captureFailed))
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = ControllableCountdownVoice()
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(reaskInterval: 0.08, replyWaitTimeout: 5.0),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: voice,
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: false,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 用户开口打断 askReady → voice.stop 返回 .stopped
+        convCont.yield(.userSpeechStarted)
+        try await Task.sleep(for: .milliseconds(160))
+
+        // 超过 reaskInterval（0.08s）仍只问过 1 次，未因 .stopped 启动再问
+        let askCount = await voice.playCalls.filter { $0.phrase == .askReady }.count
+        #expect(askCount == 1)
+
+        convCont.yield(.assistantCommand(.photoCancel))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+    }
+
+    @Test("R7 混合停播：awaitingReady 打断 askReady 与倒数喊停共存时 stopLatency 计数与真实耗时准确无泄漏")
+    func awaitingReadyInterruptThenCountdownStopRecordsExactStopLatency() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let keywords = FakeCountdownKeywordListener()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let voice = ControllableCountdownVoice(stopDelay: .milliseconds(25))
+        let fastARKitParams = SpeakingMotionParams(
+            window: 0.5,
+            minSamples: 4,
+            minStdDev: 0.04,
+            minPeakToPeak: 0.12,
+            minDirectionChanges: 1,
+            directionEpsilon: 0.01
+        )
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.5, reaskInterval: 5.0, thumbnailDuration: 0.1),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: voice,
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            countdownKeywords: keywords,
+            enableComposite: false,
+            enableMouthListening: true,
+            arkitMouthParams: fastARKitParams,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 1) awaitingReady 阶段用户本人张口打断 askReady 并确认（满足 C5 口型校验，触发非倒数期 .stopPhrase）
+        convCont.yield(.userSpeechStarted)
+        let readyOpennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in readyOpennesses.enumerated() {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 20.0 + Double(idx) * 0.04,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: openness)]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        convCont.yield(.userSpeechEnded)
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        // 2) 进入倒数后口型+端侧暂停关键词喊停（触发倒数期 .stopPhrase）
+        convCont.yield(.userSpeechStarted)
+        try await Task.sleep(for: .milliseconds(20))
+        let opennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in opennesses.enumerated() {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 30.0 + Double(idx) * 0.04,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: openness)]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        keywords.yield(.pause)
+        try await Task.sleep(for: .milliseconds(100))
+
+        convCont.yield(.assistantCommand(.photoCancel))
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .cancelled(.userCancelled))
+        #expect(attempt?.countdownStops == 1)
+        #expect(attempt?.stopLatency.count == 1)
+        if let latency = attempt?.stopLatency.first {
+            #expect(PhotoAttemptMetricsFormatter.durationMilliseconds(latency) >= 15)
+        }
+    }
+
+    @Test("C7/C8 端到端: 倒数期间张口说任意无关话（未命中关键词）不停止倒数，顺利完成拍摄保存")
+    func countdownArbitrarySpeechWithMouthDoesNotStopAndCompletesSave() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let keywords = FakeCountdownKeywordListener()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let fastARKitParams = SpeakingMotionParams(
+            window: 0.5,
+            minSamples: 4,
+            minStdDev: 0.04,
+            minPeakToPeak: 0.12,
+            minDirectionChanges: 1,
+            directionEpsilon: 0.01
+        )
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, beatOneInterval: 0.08, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            countdownKeywords: keywords,
+            enableComposite: false,
+            enableMouthListening: true,
+            arkitMouthParams: fastARKitParams,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(40))
+
+        // 倒数中张口说话（「茄子」/「讲个笑话」），但不触发 keywords.yield
+        convCont.yield(.userSpeechStarted)
+        let opennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in opennesses.enumerated() {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 40.0 + Double(idx) * 0.02,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: openness)]
+            ))
+        }
+        convCont.yield(.userSpeechEnded)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .saved)
+        #expect(attempt?.countdownStops == 0)
+        #expect(keywords.startCount == 1)
+        #expect(keywords.stopCount >= 1)
+        #expect(library.writes.count == 1)
+    }
+
+    @Test("C10 端到端: 倒数期间张口命中端侧取消关键词立即退出拍照流程")
+    func countdownCancelKeywordWithMouthExitsCleanly() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let mouth = LiveMouthSource()
+        let keywords = FakeCountdownKeywordListener()
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let fastARKitParams = SpeakingMotionParams(
+            window: 0.5,
+            minSamples: 4,
+            minStdDev: 0.04,
+            minPeakToPeak: 0.12,
+            minDirectionChanges: 1,
+            directionEpsilon: 0.01
+        )
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.5, beatOneInterval: 0.8, thumbnailDuration: 0.1),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: mouth,
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: ControllableCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            countdownKeywords: keywords,
+            enableComposite: false,
+            enableMouthListening: true,
+            arkitMouthParams: fastARKitParams,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(60))
+
+        let opennesses: [Float] = [0.05, 0.35, 0.08, 0.40, 0.06]
+        for (idx, openness) in opennesses.enumerated() {
+            mouth.yield(MouthActivityFrame(
+                timestamp: 50.0 + Double(idx) * 0.04,
+                channel: .arkit,
+                faces: [FaceMouthSample(trackID: 0, rect: nil, openness: openness)]
+            ))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        keywords.yield(.cancel)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        mouth.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .cancelled(.userCancelled))
+        #expect(keywords.startCount == 1)
+        #expect(keywords.stopCount >= 1)
         #expect(library.writes.isEmpty)
     }
 }

@@ -425,4 +425,126 @@ struct AvatarCueTests {
         #expect((expiredPose.expressionWeights["jawOpen"] ?? 0) == 0)
         #expect((expiredPose.expressionWeights["mouthFunnel"] ?? 0) == 0)
     }
+
+    @Test("回归：倒数/茄子期间语音被暂缓丢弃后，assistantReplyDiscarded 退出 Thinking 恢复 doneCue 与人脸跟随")
+    func assistantReplyDiscardedExitsThinkingRestoresCueAndResumesFaceTracking() async {
+        // 1. 茄子期间 userSpeechStarted → userSpeechEnded 进 Thinking，随后 doneCue 暂存，
+        //    assistantReplyDiscarded 到达后立即退出 Thinking、播放 doneCue 并恢复人脸追踪
+        let clock = CueManualClock(seconds: 100.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 100.0)
+
+        let cheeseCue = AvatarCue(emotion: .playful, action: nil, hold: true)
+        clock.set(101.0)
+        await sm.handle(ConversationEvent.assistantCue(cheeseCue))
+
+        // 用户喊「茄子」进入 Listening → Thinking
+        clock.set(101.2)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(101.5)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        #expect(await sm.state.kind == .thinking)
+
+        // 拍照保存完成发出 doneCue（hold: false），因处于 Thinking 先暂存
+        let doneCue = AvatarCue(emotion: .happy, action: .nod, hold: false)
+        clock.set(101.8)
+        await sm.handle(ConversationEvent.assistantCue(doneCue))
+        #expect(await sm.state.kind == .thinking)
+
+        // 被抑制的云端轮次静默结束 → assistantReplyDiscarded 退出 Thinking 并恢复 doneCue
+        clock.set(102.0)
+        await sm.handle(ConversationEvent.assistantReplyDiscarded)
+        guard case .reacting(let doneReaction) = await sm.state.kind else {
+            Issue.record("Expected doneCue reacting after assistantReplyDiscarded, got \(await sm.state.kind)")
+            return
+        }
+        #expect(doneReaction.isCue == true)
+        #expect(doneReaction.expression == .happy)
+        #expect(doneReaction.holdsUntilEnded == false)
+        #expect(await sm.pose(at: 102.0).action == .play(.nod))
+
+        // doneCue 自然过期后回到 Attending，且头部随人脸右移明显转向（不再卡死在 thinkingHeadYawRadians）
+        clock.set(103.0)
+        await sm.handle(makeFaceFeature(at: 103.0, position: SIMD3<Float>(0.25, 0, 0.5)))
+        clock.set(103.6)
+        let poseRight = await sm.pose(at: 103.6)
+        #expect(await sm.state.kind == .attending)
+        #expect(poseRight.headRotation.y > 0.25)
+
+        // 2. 若 assistantCueEnded 早于 assistantReplyDiscarded 到达，后者仍能将 Thinking 恢复到 Attending
+        clock.set(105.0)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(105.2)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        #expect(await sm.state.kind == .thinking)
+        clock.set(105.4)
+        await sm.handle(ConversationEvent.assistantCueEnded)
+        clock.set(105.6)
+        await sm.handle(ConversationEvent.assistantReplyDiscarded)
+        #expect(await sm.state.kind == .attending)
+
+        // 3. 恢复 hold: true 提示后，后续 releaseReplies 重放直接发 assistantSpeechStarted 仍可进入 Speaking 并再恢复提示
+        let askCue = AvatarCue(emotion: .gentle, action: .nod, hold: true)
+        clock.set(106.0)
+        await sm.handle(ConversationEvent.assistantCue(askCue))
+        _ = await sm.pose(at: 106.0) // 消费首次 .nod
+        clock.set(106.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm.state.kind == .speaking(.neutral))
+        clock.set(106.5)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        guard case .reacting(let restoredAsk) = await sm.state.kind else {
+            Issue.record("Expected askCue restored after replayed speech")
+            return
+        }
+        #expect(restoredAsk.isCue == true)
+        #expect(restoredAsk.expression == .gentle)
+        #expect(await sm.pose(at: 106.5).action == nil)
+    }
+
+    @Test("EM-2 回归：assistantSpeechStarted 打断 hold: true 提示后在结束后恢复，打断 hold: false 提示后不再恢复")
+    func assistantSpeechStartedInterruptingCueRespectsHoldFlag() async {
+        let clock = CueManualClock(seconds: 200.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 200.0)
+
+        // 1. hold: true 提示被 assistantSpeechStarted 打断后，heldCue 保留并在 assistantSpeechEnded 后恢复
+        let heldCue = AvatarCue(emotion: .playful, action: .nod, hold: true)
+        clock.set(201.0)
+        await sm.handle(ConversationEvent.assistantCue(heldCue))
+        _ = await sm.pose(at: 201.0) // 消费首次 .nod
+        clock.set(201.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm.state.kind == .speaking(.neutral))
+        #expect(await sm.state.heldCue == heldCue)
+
+        clock.set(201.6)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        guard case .reacting(let restored) = await sm.state.kind else {
+            Issue.record("Expected hold: true cue restored after speech, got \(await sm.state.kind)")
+            return
+        }
+        #expect(restored.isCue == true)
+        #expect(restored.expression == .playful)
+        #expect(restored.holdsUntilEnded == true)
+        #expect(await sm.pose(at: 201.6).action == nil)
+
+        clock.set(202.0)
+        await sm.handle(ConversationEvent.assistantCueEnded)
+        #expect(await sm.state.kind == .attending)
+
+        // 2. hold: false 提示被 assistantSpeechStarted 打断后，heldCue 为 nil，播完回到 Attending 不重播提示
+        let transientCue = AvatarCue(emotion: .happy, action: .nod, hold: false)
+        clock.set(203.0)
+        await sm.handle(ConversationEvent.assistantCue(transientCue))
+        clock.set(203.2)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        #expect(await sm.state.kind == .speaking(.neutral))
+        #expect(await sm.state.heldCue == nil)
+
+        clock.set(203.6)
+        await sm.handle(ConversationEvent.assistantSpeechEnded)
+        #expect(await sm.state.kind == .attending)
+        #expect(await sm.state.heldCue == nil)
+    }
 }

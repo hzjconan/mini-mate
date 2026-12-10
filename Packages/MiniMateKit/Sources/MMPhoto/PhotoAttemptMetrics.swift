@@ -77,11 +77,9 @@ struct PhotoAttemptTracker: Sendable, Equatable {
         cheeseFinishedAt = now
     }
 
-    mutating func recordStop(userSpeechStartedAt: TimeInterval?, now: TimeInterval) {
+    mutating func recordStop(triggerAt: TimeInterval, now: TimeInterval) {
         countdownStops += 1
-        if let speechStart = userSpeechStartedAt {
-            stopLatency.append(.seconds(max(0, now - speechStart)))
-        }
+        stopLatency.append(.seconds(max(0, now - triggerAt)))
     }
 
     mutating func recordCaptured(_ photo: CapturedPhoto, at now: TimeInterval) {
@@ -142,6 +140,11 @@ public enum PhotoAttemptMetricsFormatter {
         guard let duration else { return "—" }
         let ms = durationMilliseconds(duration)
         return String(format: "%.0f ms", ms)
+    }
+
+    public static func formatStopLatencies(_ latencies: [Duration]) -> String {
+        guard !latencies.isEmpty else { return "—" }
+        return latencies.map { formatMilliseconds($0) }.joined(separator: ", ")
     }
 
     public static func durationMilliseconds(_ duration: Duration) -> Double {

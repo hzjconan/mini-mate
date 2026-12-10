@@ -437,6 +437,15 @@ struct ConversationDebugPanel: View {
     private var gazeMuteRows: some View {
         LabeledContent("视线软闸门决策", value: gazeDecisionLabel(scene.currentGazeDecision))
         LabeledContent("端侧监听模式", value: listeningModeLabel(scene.conversationDiagnostics.onDeviceListeningMode))
+        LabeledContent("云端拾音状态", value: scene.conversationDiagnostics.isCloudVoiceSuspended ? "已暂挂（拍照倒数独占）" : "正常")
+        LabeledContent("ARKit 口型状态", value: mouthSpeakingLabel(scene.conversationDiagnostics.isUserMouthSpeaking))
+        Toggle(
+            "注视期口型门控（防电视人声）",
+            isOn: Binding(
+                get: { scene.conversationDiagnostics.isMouthVoiceGateEnabled },
+                set: { scene.setMouthVoiceGateEnabled($0) }
+            )
+        )
         LabeledContent("最近命中静音词", value: scene.conversationDiagnostics.lastMatchedMutePhrase ?? "—")
         LabeledContent("最近命中唤醒词", value: scene.conversationDiagnostics.lastMatchedWakeWord ?? "—")
         LabeledContent("唤醒连说补发", value: scene.conversationDiagnostics.isWakeTurnReplaying ? "补发中" : "空闲")
@@ -790,6 +799,14 @@ struct ConversationDebugPanel: View {
         case .normal: return "正常（normal）"
         case .raised: return "提高门槛（raised）"
         case .paused: return "已暂停（paused）"
+        }
+    }
+
+    private func mouthSpeakingLabel(_ speaking: Bool?) -> String {
+        switch speaking {
+        case .some(true): return "开口说话中（放行）"
+        case .some(false): return "静止（拦截旁人声）"
+        case .none: return "未启用（回退声学）"
         }
     }
 

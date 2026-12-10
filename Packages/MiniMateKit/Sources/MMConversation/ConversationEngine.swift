@@ -26,6 +26,12 @@ public protocol ConversationEngine: Sendable {
     /// 同步感知层的瞬时注视状态（`nil` 表示无摄像头/感知不可用），供 US4 双轨打断宽限判定。
     func setUserLookingAtScreen(_ isLooking: Bool?)
 
+    /// 同步感知层 ARKit 口型运动状态（`nil` 表示未注视、无追踪或无 ARKit 系数，回退纯声学闸门）。
+    func setUserMouthSpeaking(_ isSpeaking: Bool?)
+
+    /// 暂挂/恢复云端语音拾取与主引擎端侧指令识别（不关闭音频硬件与云端会话），用于拍照倒数等独立端侧拾音场景。
+    func setCloudVoiceSuspended(_ suspended: Bool) async
+
     /// 用户静音开关。
     func setMuted(_ muted: Bool)
 
@@ -45,6 +51,8 @@ public protocol ConversationEngine: Sendable {
 
 public extension ConversationEngine {
     func setUserLookingAtScreen(_ isLooking: Bool?) {}
+    func setUserMouthSpeaking(_ isSpeaking: Bool?) {}
+    func setCloudVoiceSuspended(_ suspended: Bool) async {}
 
     func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
         .rejected(.unsupported)
@@ -182,6 +190,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var fillerPolicy: FillerPolicy
     public var presetCacheStatus: PresetCacheStatus?
     public var preloadedPresetCount: Int
+    public var isMouthVoiceGateEnabled: Bool
+    public var isUserMouthSpeaking: Bool?
+    public var isCloudVoiceSuspended: Bool
 
     public init(
         connectionState: ConnectionState,
@@ -221,7 +232,10 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         isGreetingContextNoteActive: Bool = false,
         fillerPolicy: FillerPolicy = FillerPolicy(),
         presetCacheStatus: PresetCacheStatus? = nil,
-        preloadedPresetCount: Int = 0
+        preloadedPresetCount: Int = 0,
+        isMouthVoiceGateEnabled: Bool = true,
+        isUserMouthSpeaking: Bool? = nil,
+        isCloudVoiceSuspended: Bool = false
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -261,6 +275,9 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.fillerPolicy = fillerPolicy
         self.presetCacheStatus = presetCacheStatus
         self.preloadedPresetCount = preloadedPresetCount
+        self.isMouthVoiceGateEnabled = isMouthVoiceGateEnabled
+        self.isUserMouthSpeaking = isUserMouthSpeaking
+        self.isCloudVoiceSuspended = isCloudVoiceSuspended
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
@@ -298,6 +315,8 @@ public protocol ConversationEngineDiagnostics: Sendable {
     func updateFillerPolicy(_ policy: FillerPolicy) async
     /// 004 US3：空闲态经活跃 `AudioIO` + `PresetPlayer` 试播一条预置短句（供 SC-006 < 50 ms 实测）。
     func playDebugPreset(category: String) async -> PresetPlayback?
+    /// 调试开关：注视期 ARKit 口型门控开关（防电视/旁人声误触发）。
+    func setMouthVoiceGateEnabled(_ enabled: Bool) async
 }
 
 public extension ConversationEngineDiagnostics {
@@ -308,4 +327,5 @@ public extension ConversationEngineDiagnostics {
     }
     func updateFillerPolicy(_ policy: FillerPolicy) async {}
     func playDebugPreset(category: String) async -> PresetPlayback? { nil }
+    func setMouthVoiceGateEnabled(_ enabled: Bool) async {}
 }

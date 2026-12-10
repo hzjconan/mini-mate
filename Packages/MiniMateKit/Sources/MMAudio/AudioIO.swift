@@ -296,6 +296,8 @@ public protocol AudioIO: Sendable {
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async
     /// 当前可打断 lane 已入队待播音频的精确剩余时长（秒）。
     var remainingInterruptiblePlaybackDuration: TimeInterval { get async }
+    /// 创建一路独立的麦克风 PCM 只读旁路流（供拍照倒数端侧关键词识别等使用，不影响主 `input` 流）。
+    func makeInputTap() -> AsyncStream<AudioChunk>
 }
 
 public extension AudioIO {
@@ -317,6 +319,9 @@ public extension AudioIO {
     func setOutputLevelHoldDuration(_ seconds: TimeInterval) async {}
     var remainingInterruptiblePlaybackDuration: TimeInterval {
         get async { 0 }
+    }
+    func makeInputTap() -> AsyncStream<AudioChunk> {
+        AsyncStream { $0.finish() }
     }
 }
 
@@ -340,6 +345,7 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
 
     private struct State {
         var inputContinuation: AsyncStream<AudioChunk>.Continuation?
+        var inputTapContinuations: [UUID: AsyncStream<AudioChunk>.Continuation] = [:]
         var outputLevelContinuation: AsyncStream<Float>.Continuation?
         var sessionEventsContinuation: AsyncStream<AudioSessionEvent>.Continuation?
         var recordedItems: [RecordedItem] = []
@@ -406,12 +412,41 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
         }
     }
 
+    public func makeInputTap() -> AsyncStream<AudioChunk> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        continuation.onTermination = { [weak self] _ in
+            self?.state.withLock { s in
+                _ = s.inputTapContinuations.removeValue(forKey: id)
+            }
+        }
+        state.withLock { s in
+            s.inputTapContinuations[id] = continuation
+        }
+        return stream
+    }
+
     public func emitInput(_ chunk: AudioChunk) {
-        _ = state.withLock { $0.inputContinuation?.yield(chunk) }
+        let (inputCont, taps) = state.withLock { s -> (AsyncStream<AudioChunk>.Continuation?, [AsyncStream<AudioChunk>.Continuation]) in
+            (s.inputContinuation, s.inputTapContinuations.isEmpty ? [] : Array(s.inputTapContinuations.values))
+        }
+        inputCont?.yield(chunk)
+        for tap in taps {
+            tap.yield(chunk)
+        }
     }
 
     public func finishInput() {
-        state.withLock { $0.inputContinuation?.finish() }
+        let (inputCont, taps) = state.withLock { s -> (AsyncStream<AudioChunk>.Continuation?, [AsyncStream<AudioChunk>.Continuation]) in
+            let inputCont = s.inputContinuation
+            let taps = Array(s.inputTapContinuations.values)
+            s.inputTapContinuations.removeAll()
+            return (inputCont, taps)
+        }
+        inputCont?.finish()
+        for tap in taps {
+            tap.finish()
+        }
     }
 
     public func emitSessionEvent(_ event: AudioSessionEvent) {
@@ -633,23 +668,35 @@ public final class FakeAudioIO: AudioIO, @unchecked Sendable {
     }
 
     deinit {
-        state.withLock { s in
-            s.inputContinuation?.finish()
-            s.outputLevelContinuation?.finish()
-            s.sessionEventsContinuation?.finish()
-            for item in s.pending.values {
-                item.task?.cancel()
-            }
-            for waiters in s.waiters.values {
-                for waiter in waiters { waiter.resume() }
-            }
-            for waiters in s.resultWaiters.values {
-                for waiter in waiters { waiter.resume(returning: .stopped) }
-            }
+        let cleanup = state.withLock { s -> (
+            AsyncStream<AudioChunk>.Continuation?,
+            [AsyncStream<AudioChunk>.Continuation],
+            AsyncStream<Float>.Continuation?,
+            AsyncStream<AudioSessionEvent>.Continuation?,
+            [Task<Void, Never>],
+            [CheckedContinuation<Void, Never>],
+            [CheckedContinuation<PlaybackResult, Never>]
+        ) in
+            let inputCont = s.inputContinuation
+            let taps = Array(s.inputTapContinuations.values)
+            let outputCont = s.outputLevelContinuation
+            let sessionCont = s.sessionEventsContinuation
+            let tasks = s.pending.values.compactMap(\.task)
+            let voidWaiters = s.waiters.values.flatMap { $0 }
+            let resultWaiters = s.resultWaiters.values.flatMap { $0 }
+            s.inputTapContinuations.removeAll()
             s.pending.removeAll()
             s.waiters.removeAll()
             s.resultWaiters.removeAll()
+            return (inputCont, taps, outputCont, sessionCont, tasks, voidWaiters, resultWaiters)
         }
+        cleanup.0?.finish()
+        for tap in cleanup.1 { tap.finish() }
+        cleanup.2?.finish()
+        cleanup.3?.finish()
+        for task in cleanup.4 { task.cancel() }
+        for waiter in cleanup.5 { waiter.resume() }
+        for waiter in cleanup.6 { waiter.resume(returning: .stopped) }
     }
 }
 
@@ -900,6 +947,7 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     private let playbackState = OSAllocatedUnfairLock(initialState: PlaybackState())
 
     private let inputContinuation: AsyncStream<AudioChunk>.Continuation
+    private let inputTapContinuations = OSAllocatedUnfairLock(initialState: [UUID: AsyncStream<AudioChunk>.Continuation]())
     private let outputLevelContinuation: AsyncStream<Float>.Continuation
     private let sessionEventsContinuation: AsyncStream<AudioSessionEvent>.Continuation
 
@@ -1458,13 +1506,32 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
                     return
                 }
 
-                self.inputContinuation.yield(AudioChunk(
+                let chunk = AudioChunk(
                     samples: samples,
                     sampleRate: sampleRate,
                     hostTime: time.hostTime
-                ))
+                )
+                self.inputContinuation.yield(chunk)
+                let taps = self.inputTapContinuations.withLock { $0.isEmpty ? [] : Array($0.values) }
+                for tap in taps {
+                    tap.yield(chunk)
+                }
             }
         }
+    }
+
+    public func makeInputTap() -> AsyncStream<AudioChunk> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        continuation.onTermination = { [weak self] _ in
+            self?.inputTapContinuations.withLock { taps in
+                _ = taps.removeValue(forKey: id)
+            }
+        }
+        inputTapContinuations.withLock { taps in
+            taps[id] = continuation
+        }
+        return stream
     }
 
     private func ensureOutputLevelTimerRunningLocked() {
@@ -1764,6 +1831,14 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
             s.resultWaiters.removeAll()
         }
         inputContinuation.finish()
+        let taps = inputTapContinuations.withLock { dict -> [AsyncStream<AudioChunk>.Continuation] in
+            let values = Array(dict.values)
+            dict.removeAll()
+            return values
+        }
+        for tap in taps {
+            tap.finish()
+        }
         outputLevelContinuation.finish()
         sessionEventsContinuation.finish()
     }

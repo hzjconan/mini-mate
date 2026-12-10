@@ -593,7 +593,8 @@ final class AppComposition {
         playbackGain: Float = 0.85,
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams(),
-        fillerPolicy: FillerPolicy = FillerPolicy()
+        fillerPolicy: FillerPolicy = FillerPolicy(),
+        mouthVoiceGateEnabled: Bool = true
     ) async throws -> BuiltConversation {
         guard let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain) else {
             throw ConversationSetupError.missingActiveProfile(.realtimeBrain)
@@ -726,7 +727,8 @@ final class AppComposition {
                 playbackGain: playbackGain,
                 outputLevelHoldDuration: outputLevelHoldDuration,
                 bargeInParams: bargeInParams,
-                fillerPolicy: fillerPolicy
+                fillerPolicy: fillerPolicy,
+                mouthVoiceGateEnabled: mouthVoiceGateEnabled
             ),
             onRecordingEvent: recorder.map { recorder in
                 { @Sendable event in recorder.enqueue(event) }

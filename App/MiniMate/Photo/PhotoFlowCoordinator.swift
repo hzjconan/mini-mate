@@ -62,8 +62,9 @@ private struct UnavailableMouthActivitySource: MouthActivitySource {
     }
 }
 
-/// App 层语音拍照流程协调器（005 Phase 4 / US2 MVP）。
-/// 严守 3A 边界：Phase 4 保持 `enableComposite: false`（composite = nil）与 `enableMouthListening: false`。
+/// App 层语音拍照流程协调器（005 Phase 5 / US2 + US3）。
+/// Phase 5 开启 `enableMouthListening: true`（倒数期口型 + 人声双门槛喊停），
+/// 保持 `enableComposite: false`（合影版留给 Phase 6 / US4）。
 @MainActor
 @Observable
 final class PhotoFlowCoordinator {
@@ -74,6 +75,7 @@ final class PhotoFlowCoordinator {
     var fullScreenResult: PhotoSaveResult?
     private(set) var showSettingsButton = false
     private(set) var isPhotoFlowActive = false
+    private(set) var isMouthListeningEnabled = false
     private(set) var recentAttempts: [PhotoAttempt] = []
 
     @ObservationIgnored private let clock: any MMCore.Clock
@@ -107,6 +109,7 @@ final class PhotoFlowCoordinator {
         onGestureSuspendChanged: @escaping (Bool) -> Void,
         onHoldReplies: @escaping () -> Void,
         onReleaseReplies: @escaping (TimeInterval) -> Void,
+        onCloudVoiceSuspendedChanged: (@Sendable (Bool) async -> Void)? = nil,
         onFlowActiveChanged: @escaping (Bool) -> Void
     ) {
         stop()
@@ -151,6 +154,13 @@ final class PhotoFlowCoordinator {
             }
         )
 
+        let countdownKeywords = OnDeviceCountdownKeywordListener(
+            clock: clock,
+            onCloudVoiceSuspendedChanged: onCloudVoiceSuspendedChanged
+        ) { [weak self] in
+            await MainActor.run { self?.activeAudioIO }
+        }
+
         let runner = PhotoFlowRunner(
             script: .default,
             clock: clock,
@@ -162,10 +172,12 @@ final class PhotoFlowCoordinator {
             feedback: feedback,
             gestures: gestures,
             replies: replies,
+            countdownKeywords: countdownKeywords,
             enableComposite: false,
-            enableMouthListening: false
+            enableMouthListening: true
         )
         self.runner = runner
+        self.isMouthListeningEnabled = true
 
         let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
         let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
@@ -259,6 +271,7 @@ final class PhotoFlowCoordinator {
         stopPreviewStream()
 
         runner = nil
+        isMouthListeningEnabled = false
         isPreviewVisible = false
         promptText = nil
         thumbnailResult = nil

@@ -524,7 +524,36 @@ private final class PhotoDebugPanelModel {
             "- 当前渲染 fps：\(String(format: "%.1f", renderFPS))",
             "- 感知帧率：\(faceTrackingFPS.map(String.init) ?? "—")",
         ]
+        lines += exportPhotoAttemptLines()
         return lines.joined(separator: "\n")
+    }
+
+    /// 拍照流程指标导出（US2 / US3，严守 RN-7 零图像数据）。
+    private func exportPhotoAttemptLines() -> [String] {
+        let attempts = scene.photoFlowCoordinator.recentAttempts
+        var lines: [String] = [
+            "",
+            "## 拍照流程指标（PhotoAttempt，最多 20 条，不含图像）",
+            "- 口型监听开关：\(scene.photoFlowCoordinator.isMouthListeningEnabled ? "已开启" : "已关闭")",
+        ]
+        guard !attempts.isEmpty else {
+            lines.append("- 暂无拍照流程记录")
+            return lines
+        }
+        lines += [
+            "",
+            "| # | outcome | asks | confirm | stops | stopLatency(R7) | ambientIgnored | photoStart | shutter |",
+            "|---:|---|---:|---:|---:|---|---:|---:|---:|",
+        ]
+        for (index, attempt) in attempts.enumerated() {
+            let outcome = PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)
+            let confirmText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.confirmDuration)
+            let stopLatencies = PhotoAttemptMetricsFormatter.formatStopLatencies(attempt.stopLatency)
+            let photoStartText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)
+            let shutterText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs)
+            lines.append("| \(index + 1) | \(outcome) | \(attempt.asks) | \(confirmText) | \(attempt.countdownStops) | \(stopLatencies) | \(attempt.ambientVoiceIgnored) | \(photoStartText) | \(shutterText) |")
+        }
+        return lines
     }
 
     /// 紧凑数值导出：阈值默认值、保留窗口、样本数、speaking 变化与逐帧数值表；不含任何图像数据。
@@ -606,8 +635,9 @@ struct PhotoDebugPanel: View {
 
     var body: some View {
         List {
-            Section("US2 语音拍照流程") {
+            Section("语音拍照流程（US2 / US3）") {
                 LabeledContent("流程活跃", value: scene.photoFlowCoordinator.isPhotoFlowActive ? "是" : "否")
+                LabeledContent("口型监听", value: scene.photoFlowCoordinator.isMouthListeningEnabled ? "已开启" : "已关闭")
                 LabeledContent("当前提示", value: scene.photoFlowCoordinator.promptText ?? "—")
                 LabeledContent("预览浮窗", value: scene.photoFlowCoordinator.isPreviewVisible ? "显示" : "隐藏")
 
@@ -636,11 +666,16 @@ struct PhotoDebugPanel: View {
                     DisclosureGroup("PhotoAttempt 指标（\(scene.photoFlowCoordinator.recentAttempts.count)）") {
                         ForEach(scene.photoFlowCoordinator.recentAttempts, id: \.id) { attempt in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)) · asks \(attempt.asks) · stops \(attempt.countdownStops)")
+                                Text("\(PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)) · asks \(attempt.asks) · stops \(attempt.countdownStops) · ambient \(attempt.ambientVoiceIgnored)")
                                     .font(.caption.monospaced())
-                                Text("photoStart \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)) · shutter \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs)) · composite \(attempt.compositeOK.map(String.init) ?? "—")")
+                                Text("confirm \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.confirmDuration)) · photoStart \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)) · shutter \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs))")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
+                                if !attempt.stopLatency.isEmpty {
+                                    Text("stopLatency(R7) \(PhotoAttemptMetricsFormatter.formatStopLatencies(attempt.stopLatency))")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }

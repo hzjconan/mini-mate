@@ -30,3 +30,18 @@ public protocol ReplyHolding: Sendable {
     func hold()
     func release(discardingTurnsStartedBefore: TimeInterval)
 }
+
+public protocol CountdownKeywordListening: Sendable {
+    func startListening() -> AsyncStream<CountdownVoiceIntent>
+    func stopListening()
+}
+
+public struct NoopCountdownKeywordListener: CountdownKeywordListening {
+    public init() {}
+
+    public func startListening() -> AsyncStream<CountdownVoiceIntent> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func stopListening() {}
+}

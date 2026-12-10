@@ -450,4 +450,65 @@ struct AudioEngineLifecycleTests {
         #expect(!AudioEngineFormatValidation.isValid(sampleRate: .infinity, channelCount: 1))
         #expect(!AudioEngineFormatValidation.isValid(sampleRate: -16_000, channelCount: 1))
     }
+
+    @Test func fakeAudioIOInputTapMirrorsInputAndCleansUpOnTermination() async {
+        let io = FakeAudioIO()
+        let tap1 = io.makeInputTap()
+        let tap2 = io.makeInputTap()
+
+        let chunk1 = AudioChunk(pcmData: Data([1, 2, 3, 4]), sampleRate: 16_000)
+        let chunk2 = AudioChunk(pcmData: Data([5, 6, 7, 8]), sampleRate: 16_000)
+
+        let tap1Task = Task<[AudioChunk], Never> {
+            var received: [AudioChunk] = []
+            for await chunk in tap1 {
+                received.append(chunk)
+                if received.count == 1 { break }
+            }
+            return received
+        }
+        let tap2Task = Task<[AudioChunk], Never> {
+            var received: [AudioChunk] = []
+            for await chunk in tap2 {
+                received.append(chunk)
+                if received.count == 2 { break }
+            }
+            return received
+        }
+
+        io.emitInput(chunk1)
+        let received1 = await tap1Task.value
+        #expect(received1.map(\.pcmData) == [chunk1.pcmData])
+
+        // tap1 终止后不影响 tap2 继续收帧
+        io.emitInput(chunk2)
+        let received2 = await tap2Task.value
+        #expect(received2.map(\.pcmData) == [chunk1.pcmData, chunk2.pcmData])
+    }
+
+    @Test func fakeAudioIOInputTapFinishAndDeinitDoNotDeadlock() async {
+        // finishInput() 在持有多路活跃 tap 时不触发锁重入死锁
+        let io1 = FakeAudioIO()
+        let t1 = io1.makeInputTap()
+        let t2 = io1.makeInputTap()
+        io1.finishInput()
+        var c1 = 0
+        for await _ in t1 { c1 += 1 }
+        var c2 = 0
+        for await _ in t2 { c2 += 1 }
+        #expect(c1 == 0 && c2 == 0)
+
+        // deinit 在持有多路活跃 tap 时同样安全完成且不死锁
+        var t3: AsyncStream<AudioChunk>?
+        do {
+            let io2 = FakeAudioIO()
+            t3 = io2.makeInputTap()
+            _ = io2.makeInputTap()
+        }
+        var c3 = 0
+        if let stream = t3 {
+            for await _ in stream { c3 += 1 }
+        }
+        #expect(c3 == 0)
+    }
 }

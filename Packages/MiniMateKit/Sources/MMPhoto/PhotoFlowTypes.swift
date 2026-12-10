@@ -20,6 +20,7 @@ public enum PhotoFlowState: Sendable, Equatable {
 public struct ControllerContext: Sendable, Equatable {
     public var isUserSpeaking = false
     public var userSpeechStartedAt: TimeInterval?
+    public var userSpeechEndedAt: TimeInterval?
     public var isAssistantSpeaking = false
     public var lastMouthSpeakingAt: TimeInterval?
     public var faceAbsentSince: TimeInterval?
@@ -33,6 +34,8 @@ public struct ConfirmState: Sendable, Equatable {
     public var nextAskAt: TimeInterval?
     public var replyDeadline: TimeInterval?
     public var readyPending: Bool
+    public var currentTurnHadUserSpeech: Bool
+    public var currentTurnHadMouthActivity: Bool
     public var enteredAt: TimeInterval
 
     public init(
@@ -40,13 +43,45 @@ public struct ConfirmState: Sendable, Equatable {
         nextAskAt: TimeInterval? = nil,
         replyDeadline: TimeInterval? = nil,
         readyPending: Bool = false,
+        currentTurnHadUserSpeech: Bool = false,
+        currentTurnHadMouthActivity: Bool = false,
         enteredAt: TimeInterval
     ) {
         self.asks = asks
         self.nextAskAt = nextAskAt
         self.replyDeadline = replyDeadline
         self.readyPending = readyPending
+        self.currentTurnHadUserSpeech = currentTurnHadUserSpeech
+        self.currentTurnHadMouthActivity = currentTurnHadMouthActivity
         self.enteredAt = enteredAt
+    }
+}
+
+public enum CountdownVoiceIntent: String, Sendable, Equatable {
+    case pause
+    case cancel
+}
+
+public enum CountdownKeywordCatalog {
+    public static let pausePhrases: [String] = [
+        "等一下", "等下", "等等", "先等等",
+        "停一下", "停下", "先停下", "暂停", "停一停", "停吧",
+        "还没好", "没准备好", "先别拍", "别拍先", "慢点",
+    ]
+
+    public static let cancelPhrases: [String] = [
+        "不拍了", "不要拍了", "别拍了", "不想拍了",
+        "取消", "取消拍照", "算了", "不用拍了",
+    ]
+
+    public static var allPhrases: [String] {
+        cancelPhrases + pausePhrases
+    }
+
+    public static func intent(forMatchedPhrase phrase: String) -> CountdownVoiceIntent? {
+        if cancelPhrases.contains(phrase) { return .cancel }
+        if pausePhrases.contains(phrase) { return .pause }
+        return nil
     }
 }
 
@@ -58,6 +93,7 @@ public enum PhotoFlowInput: Sendable {
     case assistantSpeechEnded
     case facePresence(Bool)
     case mouthActivity(isAnyoneSpeaking: Bool)
+    case countdownVoiceIntent(CountdownVoiceIntent)
     case permission(PhotoPermission)
     case phraseFinished(PhotoPhrase)
     case tick
@@ -82,6 +118,7 @@ public enum PhotoFlowEffect: Sendable {
     case suspendGestures
     case resumeGestures
     case mouthDetection(Bool)
+    case countdownKeywordListening(Bool)
     case capture
     case shutterFeedback
     case composeAndSave(CapturedPhoto)
@@ -127,6 +164,7 @@ public enum PhotoPhrase: String, CaseIterable, Sendable {
 
 public struct CountdownScript: Sendable, Equatable {
     public let beatInterval: TimeInterval
+    public let beatOneInterval: TimeInterval
     public let askCue: AvatarCue
     public let beatCues: [CountdownBeat: AvatarCue]
     public let doneCue: AvatarCue
@@ -137,12 +175,15 @@ public struct CountdownScript: Sendable, Equatable {
     public let replyWaitTimeout: TimeInterval
     public let replyEndTimeout: TimeInterval
     public let preSpeechMouthWindow: TimeInterval
+    public let keywordMouthWindow: TimeInterval
+    public let requireMouthForReadyConfirm: Bool
     public let thumbnailDuration: TimeInterval
 
     public static let `default` = CountdownScript()
 
     public init(
         beatInterval: TimeInterval = 1,
+        beatOneInterval: TimeInterval = 1.5,
         askCue: AvatarCue = AvatarCue(emotion: .playful, action: .lookAround, hold: true),
         beatCues: [CountdownBeat: AvatarCue] = [
             .three: AvatarCue(emotion: .happy, action: .notice, hold: true),
@@ -158,9 +199,12 @@ public struct CountdownScript: Sendable, Equatable {
         replyWaitTimeout: TimeInterval = 8,
         replyEndTimeout: TimeInterval = 8,
         preSpeechMouthWindow: TimeInterval = 0.3,
+        keywordMouthWindow: TimeInterval = 1.2,
+        requireMouthForReadyConfirm: Bool = true,
         thumbnailDuration: TimeInterval = 4
     ) {
         self.beatInterval = beatInterval
+        self.beatOneInterval = max(beatInterval, beatOneInterval)
         self.askCue = askCue
         self.beatCues = beatCues
         self.doneCue = doneCue
@@ -171,6 +215,8 @@ public struct CountdownScript: Sendable, Equatable {
         self.replyWaitTimeout = replyWaitTimeout
         self.replyEndTimeout = replyEndTimeout
         self.preSpeechMouthWindow = preSpeechMouthWindow
+        self.keywordMouthWindow = max(preSpeechMouthWindow, keywordMouthWindow)
+        self.requireMouthForReadyConfirm = requireMouthForReadyConfirm
         self.thumbnailDuration = thumbnailDuration
     }
 }

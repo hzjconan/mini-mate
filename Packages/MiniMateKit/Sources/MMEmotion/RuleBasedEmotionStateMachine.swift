@@ -293,10 +293,13 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             switch currentState.kind {
             case .thinking, .listening, .idle, .attending:
                 canStart = true
-            case .reacting(let r) where !r.isCue:
-                let base = Self.underlyingStateKind(of: r.returnTo)
-                canStart = (base == .thinking || base == .listening || base == .idle || base == .attending)
-            default:
+            case .reacting(let r):
+                if case .speaking = Self.underlyingStateKind(of: r.returnTo) {
+                    canStart = false
+                } else {
+                    canStart = true
+                }
+            case .speaking:
                 canStart = false
             }
             guard canStart else { return }
@@ -336,41 +339,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             snapshotCurrentSpeakingIfNeeded(at: now)
             speakingOverlay = nil
             activeAudioLevel = nil
-
-            if var held = storedCue {
-                let returnTo: AvatarStateKind = hasFacePresent(at: now) ? .attending : .idle
-                let reaction = Reaction(
-                    expression: held.cue.emotion,
-                    action: held.cue.action,
-                    duration: rules.reactionDuration,
-                    returnTo: returnTo,
-                    isCue: true,
-                    holdsUntilEnded: held.cue.hold
-                )
-                if !held.actionPlayed, let action = held.cue.action {
-                    setAssistantAction(action)
-                }
-                held.actionPlayed = true
-                if held.cue.hold {
-                    storedCue = held
-                } else {
-                    storedCue = nil
-                }
-                activeReactionKey = nil
-                currentState = AvatarState(
-                    kind: .reacting(reaction),
-                    enteredAt: now,
-                    baseEmotion: currentState.baseEmotion,
-                    cooldowns: currentState.cooldowns,
-                    scheduled: [],
-                    lastFaceSeenAt: currentState.lastFaceSeenAt,
-                    heldCue: storedCue?.cue
-                )
-            } else if hasFacePresent(at: now) {
-                enterAttendingFromConversationOrCue(at: now)
-            } else {
-                enterIdleQuietly(at: now)
-            }
+            restoreHeldCueOrReturnToBase(at: now)
 
         case .assistantAction(let action):
             setAssistantAction(action)
@@ -455,6 +424,25 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                 )
             }
 
+        case .assistantReplyDiscarded:
+            let canExit: Bool
+            switch currentState.kind {
+            case .listening, .thinking:
+                canExit = true
+            case .reacting(let r) where !r.isCue:
+                let base = Self.underlyingStateKind(of: r.returnTo)
+                canExit = (base == .listening || base == .thinking)
+            default:
+                canExit = false
+            }
+            guard canExit else { break }
+            clearPendingThinkingActionIfNeeded()
+            snapshotCurrentReactingIfNeeded(at: now)
+            activeReactionKey = nil
+            speakingOverlay = nil
+            activeAudioLevel = nil
+            restoreHeldCueOrReturnToBase(at: now, clearPoutOnCue: true)
+
         case .assistantSpeechInterrupted(let reason):
             if reason == .stopPhrase {
                 let isListeningOrListeningReaction: Bool
@@ -473,36 +461,7 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
                     activeReactionKey = nil
                     speakingOverlay = nil
                     activeAudioLevel = nil
-                    if var held = storedCue {
-                        poutOverlay = nil
-                        let returnTo: AvatarStateKind = hasFacePresent(at: now) ? .attending : .idle
-                        let reaction = Reaction(
-                            expression: held.cue.emotion,
-                            action: held.cue.action,
-                            duration: rules.reactionDuration,
-                            returnTo: returnTo,
-                            isCue: true,
-                            holdsUntilEnded: held.cue.hold
-                        )
-                        if !held.actionPlayed, let action = held.cue.action {
-                            setAssistantAction(action)
-                        }
-                        held.actionPlayed = true
-                        storedCue = held.cue.hold ? held : nil
-                        currentState = AvatarState(
-                            kind: .reacting(reaction),
-                            enteredAt: now,
-                            baseEmotion: currentState.baseEmotion,
-                            cooldowns: currentState.cooldowns,
-                            scheduled: [],
-                            lastFaceSeenAt: currentState.lastFaceSeenAt,
-                            heldCue: storedCue?.cue
-                        )
-                    } else if hasFacePresent(at: now) {
-                        enterAttendingFromConversationOrCue(at: now)
-                    } else {
-                        enterIdleQuietly(at: now)
-                    }
+                    restoreHeldCueOrReturnToBase(at: now, clearPoutOnCue: true)
                     break
                 }
             }
@@ -1222,6 +1181,42 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             if !isMutedPostureActive {
                 setPerceptionAction(.notice)
             }
+        }
+    }
+
+    private func restoreHeldCueOrReturnToBase(at now: TimeInterval, clearPoutOnCue: Bool = false) {
+        if var held = storedCue {
+            if clearPoutOnCue {
+                poutOverlay = nil
+            }
+            let returnTo: AvatarStateKind = hasFacePresent(at: now) ? .attending : .idle
+            let reaction = Reaction(
+                expression: held.cue.emotion,
+                action: held.cue.action,
+                duration: rules.reactionDuration,
+                returnTo: returnTo,
+                isCue: true,
+                holdsUntilEnded: held.cue.hold
+            )
+            if !held.actionPlayed, let action = held.cue.action {
+                setAssistantAction(action)
+            }
+            held.actionPlayed = true
+            storedCue = held.cue.hold ? held : nil
+            activeReactionKey = nil
+            currentState = AvatarState(
+                kind: .reacting(reaction),
+                enteredAt: now,
+                baseEmotion: currentState.baseEmotion,
+                cooldowns: currentState.cooldowns,
+                scheduled: [],
+                lastFaceSeenAt: currentState.lastFaceSeenAt,
+                heldCue: storedCue?.cue
+            )
+        } else if hasFacePresent(at: now) {
+            enterAttendingFromConversationOrCue(at: now)
+        } else {
+            enterIdleQuietly(at: now)
         }
     }
 

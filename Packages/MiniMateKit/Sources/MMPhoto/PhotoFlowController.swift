@@ -11,6 +11,8 @@ public struct PhotoFlowController: Sendable {
 
     private var isFacePresent: Bool = false
     private var isConfirmActive: Bool = false
+    private var isCountdownKeywordActive: Bool = false
+    private var isMouthSpeaking: Bool = false
     private var hasActiveAvatarCue: Bool = false
     private var isPreviewVisible: Bool = false
     private var attempt: PhotoAttemptTracker?
@@ -76,8 +78,10 @@ public struct PhotoFlowController: Sendable {
         case .userSpeechStarted:
             context.isUserSpeaking = true
             context.userSpeechStartedAt = now
+            context.userSpeechEndedAt = nil
         case .userSpeechEnded:
             context.isUserSpeaking = false
+            context.userSpeechEndedAt = now
         case .assistantSpeechStarted:
             context.isAssistantSpeaking = true
         case .assistantSpeechEnded:
@@ -90,8 +94,15 @@ public struct PhotoFlowController: Sendable {
                 context.faceAbsentSince = now
             }
         case .mouthActivity(let isSpeaking):
+            guard isConfirmActive else { break }
             if isSpeaking {
+                isMouthSpeaking = true
                 context.lastMouthSpeakingAt = now
+            } else {
+                if isMouthSpeaking {
+                    context.lastMouthSpeakingAt = now
+                }
+                isMouthSpeaking = false
             }
         default:
             break
@@ -223,6 +234,8 @@ public struct PhotoFlowController: Sendable {
         case .phraseFinished(.askReady):
             if !context.isUserSpeaking && !context.isAssistantSpeaking {
                 confirm.nextAskAt = now + script.reaskInterval
+                confirm.currentTurnHadUserSpeech = false
+                confirm.currentTurnHadMouthActivity = false
                 state = .awaitingReady(confirm)
             }
             return []
@@ -231,8 +244,23 @@ public struct PhotoFlowController: Sendable {
             confirm.nextAskAt = nil
             confirm.replyDeadline = nil
             confirm.readyPending = false
+            confirm.currentTurnHadUserSpeech = true
+            let mouthRecentlyActive = context.lastMouthSpeakingAt.map {
+                $0 >= now - script.preSpeechMouthWindow
+            } ?? false
+            confirm.currentTurnHadMouthActivity = isMouthSpeaking || mouthRecentlyActive
             state = .awaitingReady(confirm)
             return [.stopPhrase]
+
+        case .mouthActivity(true):
+            let withinPostSpeechGrace = context.userSpeechEndedAt.map {
+                now - $0 <= script.preSpeechMouthWindow
+            } ?? false
+            if context.isUserSpeaking || (confirm.currentTurnHadUserSpeech && withinPostSpeechGrace) {
+                confirm.currentTurnHadMouthActivity = true
+                state = .awaitingReady(confirm)
+            }
+            return []
 
         case .userSpeechEnded:
             confirm.replyDeadline = now + script.replyWaitTimeout
@@ -246,6 +274,14 @@ public struct PhotoFlowController: Sendable {
             return []
 
         case .command(.photoReady), .command(.photo):
+            // C5：准备阶段防环境杂音/电视人声误触发确认倒数，收音轮次须伴随镜头内嘴部说话动作。
+            if script.requireMouthForReadyConfirm,
+               confirm.currentTurnHadUserSpeech,
+               !confirm.currentTurnHadMouthActivity
+            {
+                attempt?.ambientVoiceIgnored += 1
+                return []
+            }
             confirm.readyPending = true
             state = .awaitingReady(confirm)
             return []
@@ -274,6 +310,8 @@ public struct PhotoFlowController: Sendable {
             } else {
                 confirm.nextAskAt = now + script.reaskInterval
                 confirm.replyDeadline = nil
+                confirm.currentTurnHadUserSpeech = false
+                confirm.currentTurnHadMouthActivity = false
                 state = .awaitingReady(confirm)
                 return []
             }
@@ -307,9 +345,11 @@ public struct PhotoFlowController: Sendable {
         audioDone: Bool,
         now: TimeInterval
     ) -> [PhotoFlowEffect] {
+        let beatDuration = (beat == .one) ? script.beatOneInterval : script.beatInterval
+
         switch input {
         case .phraseFinished(let phrase) where phrase == Self.phrase(for: beat):
-            if now - beatStartedAt >= script.beatInterval {
+            if now - beatStartedAt >= beatDuration {
                 return advanceCountdown(from: beat, now: now)
             } else {
                 state = .countingDown(beat: beat, beatStartedAt: beatStartedAt, audioDone: true)
@@ -321,6 +361,7 @@ public struct PhotoFlowController: Sendable {
                 attempt?.markFaceWaitStarted(at: now)
                 state = .waitingForFace(deadline: now + script.faceWaitTimeout, confirmed: false)
                 var effects: [PhotoFlowEffect] = [.stopPhrase]
+                effects.append(contentsOf: leaveCountdownKeywordIfNeeded())
                 if context.repliesHeld {
                     context.repliesHeld = false
                     effects.append(.releaseReplies(discardingTurnsStartedBefore: .infinity))
@@ -330,30 +371,41 @@ public struct PhotoFlowController: Sendable {
                 effects.append(emitAvatarCue(script.askCue))
                 return effects
             }
-            if audioDone && now - beatStartedAt >= script.beatInterval {
+            if audioDone && now - beatStartedAt >= beatDuration {
                 return advanceCountdown(from: beat, now: now)
             }
             return []
 
-        case .userSpeechStarted:
-            if let lastMouth = context.lastMouthSpeakingAt,
-               lastMouth >= now - script.preSpeechMouthWindow
-            {
-                return stopCountdown(now: now)
+        case .countdownVoiceIntent(let intent):
+            // C7–C11：倒数阶段仅响应端侧命中的暂停/取消关键词，并叠加嘴部说话校验防背景电视人声误触。
+            let mouthRecentlyActive = context.lastMouthSpeakingAt.map {
+                $0 >= now - script.keywordMouthWindow
+            } ?? false
+            guard isMouthSpeaking || mouthRecentlyActive else {
+                attempt?.ambientVoiceIgnored += 1
+                return []
             }
-            return []
-
-        case .mouthActivity(true):
-            if context.isUserSpeaking {
+            switch intent {
+            case .pause:
                 return stopCountdown(now: now)
+            case .cancel:
+                return finish(
+                    outcome: .cancelled(.userCancelled),
+                    releaseBefore: .infinity
+                )
             }
-            return []
 
         case .userSpeechEnded:
-            attempt?.ambientVoiceIgnored += 1
+            let mouthRecentlyActive = context.lastMouthSpeakingAt.map {
+                $0 >= now - script.keywordMouthWindow
+            } ?? false
+            if !isMouthSpeaking && !mouthRecentlyActive {
+                attempt?.ambientVoiceIgnored += 1
+            }
             return []
 
         case .command(.photoCancel):
+            // 端侧语音识别不可用/未授权时，保留云端取消兜底。
             return finish(
                 outcome: .cancelled(.userCancelled),
                 releaseBefore: context.userSpeechStartedAt ?? now
@@ -454,7 +506,21 @@ public struct PhotoFlowController: Sendable {
     private mutating func leaveConfirmIfNeeded() -> [PhotoFlowEffect] {
         guard isConfirmActive else { return [] }
         isConfirmActive = false
+        isMouthSpeaking = false
+        context.lastMouthSpeakingAt = nil
         return [.mouthDetection(false), .resumeGestures]
+    }
+
+    private mutating func enterCountdownKeywordIfNeeded() -> [PhotoFlowEffect] {
+        guard !isCountdownKeywordActive else { return [] }
+        isCountdownKeywordActive = true
+        return [.countdownKeywordListening(true)]
+    }
+
+    private mutating func leaveCountdownKeywordIfNeeded() -> [PhotoFlowEffect] {
+        guard isCountdownKeywordActive else { return [] }
+        isCountdownKeywordActive = false
+        return [.countdownKeywordListening(false)]
     }
 
     private mutating func emitAvatarCue(_ cue: AvatarCue) -> PhotoFlowEffect {
@@ -465,6 +531,8 @@ public struct PhotoFlowController: Sendable {
     private mutating func askOnce(confirm: inout ConfirmState) -> [PhotoFlowEffect] {
         confirm.asks += 1
         confirm.nextAskAt = nil
+        confirm.currentTurnHadUserSpeech = false
+        confirm.currentTurnHadMouthActivity = false
         attempt?.asks += 1
         return [
             .stopPhrase,
@@ -477,6 +545,7 @@ public struct PhotoFlowController: Sendable {
     private mutating func startCountdown(now: TimeInterval) -> [PhotoFlowEffect] {
         var effects: [PhotoFlowEffect] = [.stopPhrase]
         effects.append(contentsOf: enterConfirmIfNeeded())
+        effects.append(contentsOf: enterCountdownKeywordIfNeeded())
         if !context.repliesHeld {
             context.repliesHeld = true
             effects.append(.holdReplies)
@@ -516,10 +585,9 @@ public struct PhotoFlowController: Sendable {
 
         case .one:
             state = .cheese
-            var effects: [PhotoFlowEffect] = [
-                .playPhrase(.cheese, interruptible: false),
-                .showPrompt("茄子"),
-            ]
+            var effects = leaveCountdownKeywordIfNeeded()
+            effects.append(.playPhrase(.cheese, interruptible: false))
+            effects.append(.showPrompt("茄子"))
             if let cue = script.beatCues[.cheese] {
                 effects.append(emitAvatarCue(cue))
             }
@@ -531,8 +599,9 @@ public struct PhotoFlowController: Sendable {
     }
 
     private mutating func stopCountdown(now: TimeInterval) -> [PhotoFlowEffect] {
-        attempt?.recordStop(userSpeechStartedAt: context.userSpeechStartedAt, now: now)
+        attempt?.recordStop(triggerAt: now, now: now)
         var effects: [PhotoFlowEffect] = [.stopPhrase]
+        effects.append(contentsOf: leaveCountdownKeywordIfNeeded())
         if context.repliesHeld {
             context.repliesHeld = false
             effects.append(.releaseReplies(discardingTurnsStartedBefore: context.userSpeechStartedAt ?? now))
@@ -560,6 +629,7 @@ public struct PhotoFlowController: Sendable {
         releaseBefore: TimeInterval? = nil
     ) -> [PhotoFlowEffect] {
         var effects: [PhotoFlowEffect] = [.stopPhrase]
+        effects.append(contentsOf: leaveCountdownKeywordIfNeeded())
         if isPreviewVisible {
             isPreviewVisible = false
             effects.append(.showPreview(false))

@@ -504,4 +504,33 @@ struct PresetCacheTests {
         let stalePlayback = await player.play(category: "filler")
         #expect(stalePlayback == nil)
     }
+
+    @Test("PF-11：photo.askReady 多条轮换，连续选择多次相邻两次不重复")
+    func photoAskReadyRotationNeverRepeatsConsecutively() async throws {
+        let root = try makeTempPresetDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let catalog = PresetCatalog(
+            catalogVersion: 2,
+            phrases: [
+                PresetPhrase(id: "photo.askReady.01", category: "photo.askReady", text: "准备好了吗？", emotion: .playful),
+                PresetPhrase(id: "photo.askReady.02", category: "photo.askReady", text: "摆好姿势了吗？", emotion: .playful),
+                PresetPhrase(id: "photo.askReady.03", category: "photo.askReady", text: "可以拍了吗？", emotion: .playful),
+            ]
+        )
+        let store = PresetCacheStore(rootDirectory: root, catalog: catalog)
+        var previousID: String?
+        for step in 0..<12 {
+            let selected = await store.selectPhrase(
+                in: "photo.askReady",
+                requirePreloadedAudio: false,
+                randomIndex: { count in step % count }
+            )
+            #expect(selected != nil)
+            if let previousID {
+                #expect(selected?.phrase.id != previousID)
+            }
+            previousID = selected?.phrase.id
+        }
+    }
 }

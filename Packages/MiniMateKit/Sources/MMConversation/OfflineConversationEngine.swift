@@ -207,6 +207,8 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func stop() async { await engine.stop() }
     public func setGazeDecision(_ decision: GazeGateDecision) { engine.setGazeDecision(decision) }
     public func setUserLookingAtScreen(_ isLooking: Bool?) { engine.setUserLookingAtScreen(isLooking) }
+    public func setUserMouthSpeaking(_ isSpeaking: Bool?) { engine.setUserMouthSpeaking(isSpeaking) }
+    public func setCloudVoiceSuspended(_ suspended: Bool) async { await engine.setCloudVoiceSuspended(suspended) }
     public func setMuted(_ muted: Bool) { engine.setMuted(muted) }
     public func interrupt() { engine.interrupt() }
     public func holdReplies() { engine.holdReplies() }
@@ -231,6 +233,9 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func updateFillerPolicy(_ policy: FillerPolicy) async { await engine.updateFillerPolicy(policy) }
     public func playDebugPreset(category: String) async -> PresetPlayback? {
         await engine.playDebugPreset(category: category)
+    }
+    public func setMouthVoiceGateEnabled(_ enabled: Bool) async {
+        await engine.setMouthVoiceGateEnabled(enabled)
     }
     func processedInputChunkCount() async -> Int { await engine.processedInputChunkCount() }
 }

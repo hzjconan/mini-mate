@@ -93,6 +93,7 @@ struct PhotoFlowControllerTests {
         let e4 = c.handle(.assistantSpeechEnded, now: 14)
         #expect(c.state == .countingDown(beat: .three, beatStartedAt: 14, audioDone: false))
         #expect(e4.contains { if case .holdReplies = $0 { return true }; return false })
+        #expect(e4.contains { if case .countdownKeywordListening(true) = $0 { return true }; return false })
         #expect(e4.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
         #expect(e4.contains { if case .showPrompt("3") = $0 { return true }; return false })
 
@@ -112,22 +113,24 @@ struct PhotoFlowControllerTests {
         #expect(c.state == .countingDown(beat: .one, beatStartedAt: 16.3, audioDone: false))
         #expect(e6.contains { if case .playPhrase(.beat1, interruptible: false) = $0 { return true }; return false })
 
-        // 7. 拍 1 → cheese
+        // 7. 拍 1 → cheese（beatOneInterval = 1.5s，满 1.0s 时不推进，满 1.5s 推进并关闭端侧关键词监听）
         _ = c.handle(.phraseFinished(.beat1), now: 16.8)
-        let e7 = c.handle(.tick, now: 17.3)
+        #expect(c.handle(.tick, now: 17.3).isEmpty)
+        let e7 = c.handle(.tick, now: 17.8)
         #expect(c.state == .cheese)
+        #expect(e7.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
         #expect(e7.contains { if case .playPhrase(.cheese, interruptible: false) = $0 { return true }; return false })
         #expect(e7.contains { if case .showPrompt("茄子") = $0 { return true }; return false })
 
         // 8. PF-5：cheese 期间忽略语音、口型、指令与人脸变化
-        #expect(c.handle(.userSpeechStarted, now: 17.4).isEmpty)
-        #expect(c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 17.5).isEmpty)
-        #expect(c.handle(.command(.photoCancel), now: 17.6).isEmpty)
-        #expect(c.handle(.facePresence(false), now: 17.7).isEmpty)
+        #expect(c.handle(.userSpeechStarted, now: 17.9).isEmpty)
+        #expect(c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 18.0).isEmpty)
+        #expect(c.handle(.command(.photoCancel), now: 18.1).isEmpty)
+        #expect(c.handle(.facePresence(false), now: 18.2).isEmpty)
         #expect(c.state == .cheese)
 
         // 9. cheese 播完 → capturing + capture + shutterFeedback + 离开确认
-        let e8 = c.handle(.phraseFinished(.cheese), now: 18.1)
+        let e8 = c.handle(.phraseFinished(.cheese), now: 18.6)
         #expect(c.state == .capturing)
         #expect(e8.contains { if case .capture = $0 { return true }; return false })
         #expect(e8.contains { if case .shutterFeedback = $0 { return true }; return false })
@@ -135,24 +138,24 @@ struct PhotoFlowControllerTests {
         #expect(e8.contains { if case .resumeGestures = $0 { return true }; return false })
 
         // 10. captured → saving + hide preview + releaseReplies(.infinity) + composeAndSave
-        let photo = makeTestPhoto(timestamp: 18.25)
-        let e9 = c.handle(.captured(photo), now: 18.25)
+        let photo = makeTestPhoto(timestamp: 18.75)
+        let e9 = c.handle(.captured(photo), now: 18.75)
         #expect(c.state == .saving)
         #expect(e9.contains { if case .showPreview(false) = $0 { return true }; return false })
         #expect(e9.contains { if case .releaseReplies(let t) = $0 { return t == .infinity }; return false })
         #expect(e9.contains { if case .composeAndSave = $0 { return true }; return false })
 
         // 11. saved → presenting（4s）
-        let e10 = c.handle(.saved(makeSaveResult(composite: false)), now: 18.5)
-        #expect(c.state == .presenting(until: 22.5))
+        let e10 = c.handle(.saved(makeSaveResult(composite: false)), now: 19.0)
+        #expect(c.state == .presenting(until: 23.0))
         #expect(e10.contains { if case .showThumbnail = $0 { return true }; return false })
 
         // PF-1：presenting 中忽略新 photo 命令
-        #expect(c.handle(.command(.photo), now: 20).isEmpty)
-        #expect(c.state == .presenting(until: 22.5))
+        #expect(c.handle(.command(.photo), now: 20.5).isEmpty)
+        #expect(c.state == .presenting(until: 23.0))
 
         // 12. 超过 4s → hideThumbnail + record(.saved) + idle
-        let e11 = c.handle(.tick, now: 22.6)
+        let e11 = c.handle(.tick, now: 23.1)
         #expect(c.state == .idle)
         #expect(e11.contains { if case .hideThumbnail = $0 { return true }; return false })
         let records = e11.compactMap { effect -> PhotoAttempt? in
@@ -297,40 +300,42 @@ struct PhotoFlowControllerTests {
         #expect(eGiveUp.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.readyTimeout) && a.asks == 5 }; return false })
     }
 
-    // MARK: - 倒数喊停、环境声过滤与人脸丢失（PF-9 / PF-12）
+    // MARK: - 倒数关键词喊停、环境声过滤与人脸丢失（C7–C11 / PF-9 / PF-12）
 
-    @Test("PF-12: 口型先于人声 0.2s 触发喊停；早于 0.5s 且闸门开期间无口型则不停止并计 ambientVoiceIgnored")
+    @Test("C9/C11: 口型窗口（1.2s）内命中端侧暂停关键词停倒数；超窗口闭嘴命中关键词视为背景电视人声忽略并计 ambientVoiceIgnored")
     func preSpeechMouthWindowAndAmbientVoiceFiltering() {
-        // 0.2s 内有口型 → 停止倒数
+        // 0.2s 内有口型 + 命中暂停关键词 → 停止倒数回到 awaitingReady
         var c1 = PhotoFlowController()
         _ = advanceToCountingDown(controller: &c1, startTime: 10)
+        _ = c1.handle(.userSpeechStarted, now: 14.3)
         _ = c1.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.3)
-        let eStop = c1.handle(.userSpeechStarted, now: 14.5)
+        let eStop = c1.handle(.countdownVoiceIntent(.pause), now: 14.5)
         guard case .awaitingReady(let confirm) = c1.state else {
-            Issue.record("Expected awaitingReady after mouth+voice stop")
+            Issue.record("Expected awaitingReady after mouth+keyword stop")
             return
         }
         #expect(confirm.asks == 0)
         #expect(confirm.replyDeadline == nil) // 用户仍在说话
         #expect(eStop.contains { if case .stopPhrase = $0 { return true }; return false })
-        #expect(eStop.contains { if case .releaseReplies(let t) = $0 { return t == 14.5 }; return false })
+        #expect(eStop.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        #expect(eStop.contains { if case .releaseReplies(let t) = $0 { return t == 14.3 }; return false })
 
-        // 0.5s 前有口型（超过 0.3s 窗口）且闸门开期间无口型 → 不停止
+        // 1.5s 前有口型随后闭嘴（超过 1.2s keywordMouthWindow）→ 背景电视喊「等一下」不停止并计 ambientVoiceIgnored
         var c2 = PhotoFlowController()
         _ = advanceToCountingDown(controller: &c2, startTime: 10)
         _ = c2.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.0)
-        #expect(c2.handle(.userSpeechStarted, now: 14.5).isEmpty)
-        #expect(c2.handle(.userSpeechEnded, now: 14.8).isEmpty)
+        _ = c2.handle(.mouthActivity(isAnyoneSpeaking: false), now: 14.1)
+        #expect(c2.handle(.countdownVoiceIntent(.pause), now: 15.4).isEmpty)
         guard case .countingDown = c2.state else {
-            Issue.record("Expected to remain countingDown")
+            Issue.record("Expected to remain countingDown when mouth window expired")
             return
         }
-        let eCancel = c2.handle(.command(.photoCancel), now: 14.9)
+        let eCancel = c2.handle(.command(.photoCancel), now: 15.5)
         let record = eCancel.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
         #expect(record?.ambientVoiceIgnored == 1)
     }
 
-    @Test("PF-12/PF-9: 持续环境声跨拍期间画面内的人开口可停止；用户已停说时设置 replyDeadline")
+    @Test("PF-12/PF-9: 持续环境声跨拍期间仅开口无关键词不停止，命中暂停关键词后停倒数并支持到期再问")
     func mouthActivityDuringOngoingSpeechStopsAcrossBeats() {
         var c = PhotoFlowController()
         _ = advanceToCountingDown(controller: &c, startTime: 10) // beat3 at t=14
@@ -343,9 +348,16 @@ struct PhotoFlowControllerTests {
             Issue.record("Expected beat two")
             return
         }
-        // 闸门仍开，此时画面内的人开口 → 停止
-        let eStop = c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 15.3)
+        // 仅张口不命中关键词（例如跟着说别的话）→ 不停止
+        #expect(c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 15.2).isEmpty)
+        guard case .countingDown(beat: .two, _, _) = c.state else {
+            Issue.record("Expected to remain in beat two without keyword")
+            return
+        }
+        // 端侧识别命中暂停关键词 → 停止
+        let eStop = c.handle(.countdownVoiceIntent(.pause), now: 15.3)
         #expect(eStop.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eStop.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
         guard case .awaitingReady = c.state else {
             Issue.record("Expected awaitingReady")
             return
@@ -394,9 +406,9 @@ struct PhotoFlowControllerTests {
         _ = advanceToCountingDown(controller: &c1, startTime: 10)
         _ = c1.handle(.phraseFinished(.beat3), now: 15)
         _ = c1.handle(.phraseFinished(.beat2), now: 16)
-        _ = c1.handle(.phraseFinished(.beat1), now: 17)
-        _ = c1.handle(.phraseFinished(.cheese), now: 18)
-        let eCapFail = c1.handle(.captureFailed, now: 18.2)
+        _ = c1.handle(.phraseFinished(.beat1), now: 17.5)
+        _ = c1.handle(.phraseFinished(.cheese), now: 18.5)
+        let eCapFail = c1.handle(.captureFailed, now: 18.7)
         #expect(c1.state == .idle)
         #expect(eCapFail.contains { if case .playPhrase(.saveFailed, interruptible: true) = $0 { return true }; return false })
         #expect(eCapFail.contains { if case .record(let a) = $0 { return a.outcome == .failed(.captureFailed) }; return false })
@@ -405,12 +417,307 @@ struct PhotoFlowControllerTests {
         _ = advanceToCountingDown(controller: &c2, startTime: 10)
         _ = c2.handle(.phraseFinished(.beat3), now: 15)
         _ = c2.handle(.phraseFinished(.beat2), now: 16)
-        _ = c2.handle(.phraseFinished(.beat1), now: 17)
-        _ = c2.handle(.phraseFinished(.cheese), now: 18)
-        _ = c2.handle(.captured(makeTestPhoto(timestamp: 18.1)), now: 18.1)
-        let eSaveFail = c2.handle(.saveFailed, now: 18.3)
+        _ = c2.handle(.phraseFinished(.beat1), now: 17.5)
+        _ = c2.handle(.phraseFinished(.cheese), now: 18.5)
+        _ = c2.handle(.captured(makeTestPhoto(timestamp: 18.6)), now: 18.6)
+        let eSaveFail = c2.handle(.saveFailed, now: 18.8)
         #expect(c2.state == .idle)
         #expect(eSaveFail.contains { if case .playPhrase(.saveFailed, interruptible: true) = $0 { return true }; return false })
         #expect(eSaveFail.contains { if case .record(let a) = $0 { return a.outcome == .failed(.saveFailed) }; return false })
+    }
+
+    // MARK: - US3 确认环节与倒数喊停补充契约（PF-1 / PF-2 / PF-5 / PF-9–PF-14）
+
+    @Test("PF-1/PF-2: 确认环节 <cmd:photo> 等价 ready；确认与倒数中 <cmd:photoCancel> 立即结束且不补播 App 短句")
+    func confirmPhotoAliasAndCancelPlaysNoAppPhrase() {
+        // PF-1：awaitingReady 收到 .photo 等同 .photoReady
+        var c1 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c1, facePresent: true, startTime: 10)
+        _ = c1.handle(.command(.photo), now: 13)
+        let eStart = c1.handle(.assistantSpeechEnded, now: 14)
+        #expect(c1.state == .countingDown(beat: .three, beatStartedAt: 14, audioDone: false))
+        #expect(eStart.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
+        // PF-1：countingDown 忽略 .photo 与 .photoReady
+        #expect(c1.handle(.command(.photo), now: 14.2).isEmpty)
+        #expect(c1.handle(.command(.photoReady), now: 14.3).isEmpty)
+
+        // PF-2：awaitingReady 取消不补播任何 App 短句
+        var c2 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c2, facePresent: true, startTime: 10)
+        let eCancelConfirm = c2.handle(.command(.photoCancel), now: 13)
+        #expect(c2.state == .idle)
+        #expect(!eCancelConfirm.contains { if case .playPhrase = $0 { return true }; return false })
+        #expect(eCancelConfirm.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.userCancelled) }; return false })
+
+        // PF-2：countingDown 取消以 userSpeechStartedAt 释放暂缓回应，且不补播任何 App 短句
+        var c3 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c3, startTime: 10)
+        _ = c3.handle(.userSpeechStarted, now: 14.4)
+        let eCancelCountdown = c3.handle(.command(.photoCancel), now: 14.9)
+        #expect(c3.state == .idle)
+        #expect(!eCancelCountdown.contains { if case .playPhrase = $0 { return true }; return false })
+        #expect(eCancelCountdown.contains { if case .releaseReplies(let t) = $0 { return t == 14.4 }; return false })
+        #expect(eCancelCountdown.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.userCancelled) }; return false })
+    }
+
+    @Test("PF-10: 确认环节说「还没好」不倒数，说话/回应期间暂停再问，回应播完 5s 后再问；replyDeadline 回应中屏蔽")
+    func awaitingReadyPauseAndReaskMatrix() {
+        var c = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c, facePresent: true, startTime: 0) // ask #1 at t=2
+
+        // 用户开口打断 askReady：清 nextAskAt/replyDeadline/readyPending 并 stopPhrase
+        let eSpeak = c.handle(.userSpeechStarted, now: 2.5)
+        #expect(eSpeak.contains { if case .stopPhrase = $0 { return true }; return false })
+        // 用户说话期间就算收到 phraseFinished(.askReady) 也不启动再问计时
+        #expect(c.handle(.phraseFinished(.askReady), now: 2.6).isEmpty)
+        if case .awaitingReady(let confirm) = c.state {
+            #expect(confirm.nextAskAt == nil)
+        } else {
+            Issue.record("Expected awaitingReady")
+        }
+
+        // 用户说完「还没好」→ replyDeadline = 3.0 + 8.0 = 11.0
+        _ = c.handle(.userSpeechEnded, now: 3.0)
+        // 模型开始回应 → 清空 replyDeadline 与 nextAskAt
+        _ = c.handle(.assistantSpeechStarted, now: 3.5)
+        // 回应期间经过 > 5s 不插嘴再问
+        #expect(c.handle(.tick, now: 12.0).isEmpty)
+        // 回应播完且无指令 → 从播完时刻（12.5）起算 5s 再问
+        #expect(c.handle(.assistantSpeechEnded, now: 12.5).isEmpty)
+        #expect(c.handle(.tick, now: 17.4).isEmpty)
+        let eReask = c.handle(.tick, now: 17.5)
+        #expect(eReask.contains { if case .playPhrase(.askReady, interruptible: true) = $0 { return true }; return false })
+        if case .awaitingReady(let confirm) = c.state {
+            #expect(confirm.asks == 2)
+        } else {
+            Issue.record("Expected awaitingReady with asks == 2")
+        }
+    }
+
+    @Test("PF-12: 持续张口或闭嘴 1.2s 内命中暂停关键词触发喊停；R7 stopLatency 不混入前置等待时长")
+    func continuousMouthSpeakingAndStopLatencyAccuracy() {
+        // 场景 1：t=14.0 进入说话口型且持续不停（无 false 边沿），t=15.6（>1.2s）命中暂停关键词 → 必须停止
+        var c1 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c1, startTime: 10)
+        _ = c1.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.0)
+        let eStopContinuous = c1.handle(.countdownVoiceIntent(.pause), now: 15.6)
+        #expect(eStopContinuous.contains { if case .stopPhrase = $0 { return true }; return false })
+        guard case .awaitingReady(let confirm1) = c1.state else {
+            Issue.record("Expected awaitingReady when mouth stayed speaking")
+            return
+        }
+        #expect(confirm1.asks == 0)
+
+        // 场景 2：t=14.0 张口，t=14.35 闭嘴（true→false 刷新时间戳），t=15.2（0.85s <= 1.2s）命中暂停关键词 → 必须停止
+        var c2 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c2, startTime: 10)
+        _ = c2.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.0)
+        _ = c2.handle(.mouthActivity(isAnyoneSpeaking: false), now: 14.35)
+        let eStopWindow = c2.handle(.countdownVoiceIntent(.pause), now: 15.2)
+        #expect(eStopWindow.contains { if case .stopPhrase = $0 { return true }; return false })
+        guard case .awaitingReady = c2.state else {
+            Issue.record("Expected awaitingReady within 1.2s after mouth stopped")
+            return
+        }
+
+        // 场景 3：持续环境声 t=14.2 开闸门，t=15.3 画面内人开口命中暂停关键词 → R7 stopLatency 为 0s
+        var c3 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c3, startTime: 10)
+        #expect(c3.handle(.userSpeechStarted, now: 14.2).isEmpty)
+        _ = c3.handle(.mouthActivity(isAnyoneSpeaking: true), now: 15.2)
+        let eStopAmbient = c3.handle(.countdownVoiceIntent(.pause), now: 15.3)
+        #expect(eStopAmbient.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eStopAmbient.contains { if case .releaseReplies(let t) = $0 { return t == 14.2 }; return false })
+        let eFinish = c3.handle(.command(.photoCancel), now: 15.6)
+        let attempt = eFinish.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
+        #expect(attempt?.countdownStops == 1)
+        #expect(attempt?.stopLatency == [.seconds(0)])
+    }
+
+    @Test("PF-9/PF-13: 倒数喊停后 asks 归零，再次确认从 3 重数；离开确认清零旧口型状态避免污染下次拍照")
+    func stopResetsAsksAndRestartFromThreeWithoutStaleMouthState() {
+        var c = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c, startTime: 10) // ask #1 → beat3 at t=14
+        // beat3 期间喊「等一下」
+        _ = c.handle(.userSpeechStarted, now: 14.2)
+        _ = c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.3)
+        let eStop = c.handle(.countdownVoiceIntent(.pause), now: 14.4)
+        #expect(eStop.contains { if case .stopPhrase = $0 { return true }; return false })
+        guard case .awaitingReady(let confirmAfterStop) = c.state else {
+            Issue.record("Expected awaitingReady after stop")
+            return
+        }
+        #expect(confirmAfterStop.asks == 0)
+
+        // 用户接着说「好了拍吧」→ 重新从 beat .three 开始且 interruptible: false
+        _ = c.handle(.command(.photoReady), now: 14.8)
+        _ = c.handle(.userSpeechEnded, now: 14.9)
+        let eRestart = c.handle(.assistantSpeechEnded, now: 15.2)
+        #expect(c.state == .countingDown(beat: .three, beatStartedAt: 15.2, audioDone: false))
+        #expect(eRestart.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
+
+        // 中断结束后即使收到迟到的 mouthActivity(true) 并在窗口内开启新一轮拍照，
+        // 也不得泄漏旧口型状态或时间戳导致无口型关键词误停
+        _ = c.handle(.interrupted, now: 15.5)
+        #expect(c.state == .idle)
+        #expect(c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 15.55).isEmpty)
+
+        // 立刻开启新一轮拍照并进入倒数
+        _ = c.handle(.command(.photo), now: 15.6)
+        _ = c.handle(.assistantSpeechEnded, now: 15.62)
+        _ = c.handle(.permission(.authorized), now: 15.65)
+        _ = c.handle(.command(.photoReady), now: 15.68)
+        _ = c.handle(.assistantSpeechEnded, now: 15.70)
+        #expect(c.handle(.countdownVoiceIntent(.pause), now: 15.75).isEmpty)
+        guard case .countingDown(beat: .three, _, _) = c.state else {
+            Issue.record("Stale or late mouth state should not stop new countdown")
+            return
+        }
+    }
+
+    @Test("PF-5/PF-6: capturing 忽略语音/口型/指令；saving 与 presenting 不受 muted/interrupted 中断")
+    func capturingIgnoresSpeechAndSavingPresentingSurviveControlEvents() {
+        var c = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c, startTime: 10)
+        _ = c.handle(.phraseFinished(.beat3), now: 15)
+        _ = c.handle(.phraseFinished(.beat2), now: 16)
+        _ = c.handle(.phraseFinished(.beat1), now: 17.5)
+        _ = c.handle(.phraseFinished(.cheese), now: 18.5)
+        #expect(c.state == .capturing)
+
+        // PF-5：capturing 忽略语音、口型、指令与人脸变化
+        #expect(c.handle(.userSpeechStarted, now: 18.55).isEmpty)
+        #expect(c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 18.56).isEmpty)
+        #expect(c.handle(.command(.photoCancel), now: 18.57).isEmpty)
+        #expect(c.handle(.facePresence(false), now: 18.58).isEmpty)
+        #expect(c.state == .capturing)
+
+        // 进入 saving 后 muted / interrupted 不中止
+        _ = c.handle(.captured(makeTestPhoto(timestamp: 18.6)), now: 18.6)
+        #expect(c.state == .saving)
+        #expect(c.handle(.muted, now: 18.65).isEmpty)
+        #expect(c.handle(.interrupted, now: 18.66).isEmpty)
+        #expect(c.state == .saving)
+
+        // 进入 presenting 后 muted / interrupted 不中止
+        _ = c.handle(.saved(makeSaveResult(composite: false)), now: 18.7)
+        #expect(c.state == .presenting(until: 22.7))
+        #expect(c.handle(.muted, now: 19.5).isEmpty)
+        #expect(c.handle(.interrupted, now: 20.0).isEmpty)
+        #expect(c.state == .presenting(until: 22.7))
+    }
+
+    @Test("C7/C8/C9/C10: 倒数任意拍喊「茄子」或「讲个笑话」不误停；拍 1 延长至 1.5s 内喊暂停/取消均生效")
+    func beatOneExtendedWindowAndNonKeywordSpeechContinues() {
+        // 1) C7/C8：倒数 3/2/1 期间张口说话（未命中关键词），始终继续倒数直至按 1.5s 进入 .cheese
+        var c1 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c1, startTime: 10) // beat3 at 14
+        #expect(c1.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.2).isEmpty)
+        #expect(c1.handle(.userSpeechStarted, now: 14.25).isEmpty)
+        #expect(c1.handle(.userSpeechEnded, now: 14.6).isEmpty)
+        _ = c1.handle(.phraseFinished(.beat3), now: 15.0) // beat2 at 15.0
+        #expect(c1.handle(.userSpeechStarted, now: 15.2).isEmpty)
+        #expect(c1.handle(.userSpeechEnded, now: 15.5).isEmpty)
+        _ = c1.handle(.phraseFinished(.beat2), now: 16.0) // beat1 at 16.0
+        _ = c1.handle(.phraseFinished(.beat1), now: 16.4) // audioDone = true
+        #expect(c1.handle(.userSpeechStarted, now: 16.6).isEmpty)
+        #expect(c1.handle(.userSpeechEnded, now: 16.9).isEmpty)
+        // 满 1.0s（17.0）仍在拍 1，满 1.5s（17.5）才进 .cheese
+        #expect(c1.handle(.tick, now: 17.0).isEmpty)
+        #expect(c1.state == .countingDown(beat: .one, beatStartedAt: 16.0, audioDone: true))
+        let eCheese = c1.handle(.tick, now: 17.5)
+        #expect(c1.state == .cheese)
+        #expect(eCheese.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        #expect(eCheese.contains { if case .playPhrase(.cheese, interruptible: false) = $0 { return true }; return false })
+
+        // 2) C9：拍 1 延长的 +0.5s 宽容窗口内（elapsed = 1.2s）喊「等一下」仍可回 awaitingReady
+        var c2 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c2, startTime: 10)
+        _ = c2.handle(.phraseFinished(.beat3), now: 15.0)
+        _ = c2.handle(.phraseFinished(.beat2), now: 16.0) // beat1 at 16.0
+        _ = c2.handle(.phraseFinished(.beat1), now: 16.4)
+        _ = c2.handle(.mouthActivity(isAnyoneSpeaking: true), now: 17.0)
+        let ePause = c2.handle(.countdownVoiceIntent(.pause), now: 17.2)
+        #expect(ePause.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(ePause.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        guard case .awaitingReady = c2.state else {
+            Issue.record("Expected awaitingReady when pause keyword arrives in extended beat 1 window")
+            return
+        }
+
+        // 3) C10：拍 1 延长的 +0.5s 宽容窗口内喊「不拍了」立即取消且丢弃暂缓回复
+        var c3 = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c3, startTime: 10)
+        _ = c3.handle(.phraseFinished(.beat3), now: 15.0)
+        _ = c3.handle(.phraseFinished(.beat2), now: 16.0)
+        _ = c3.handle(.phraseFinished(.beat1), now: 16.4)
+        _ = c3.handle(.mouthActivity(isAnyoneSpeaking: true), now: 17.0)
+        let eCancel = c3.handle(.countdownVoiceIntent(.cancel), now: 17.2)
+        #expect(c3.state == .idle)
+        #expect(eCancel.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        #expect(eCancel.contains { if case .releaseReplies(let t) = $0 { return t == .infinity }; return false })
+        #expect(eCancel.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.userCancelled) }; return false })
+    }
+
+    @Test("C5: 准备阶段背景杂音无嘴动触发的 photoReady 被拦截；短词音画延迟 0.1s 后补到口型仍放行")
+    func awaitingReadyNoiseGuardBlocksAmbientReadyConfirm() {
+        var c = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c, facePresent: true, startTime: 10)
+
+        // 轮次 1：背景整理东西噪音触发 userSpeechStarted，无口型活动 → 忽略模型误发的 photoReady
+        _ = c.handle(.userSpeechStarted, now: 13.0)
+        _ = c.handle(.userSpeechEnded, now: 13.4)
+        #expect(c.handle(.command(.photoReady), now: 13.8).isEmpty)
+        _ = c.handle(.assistantSpeechEnded, now: 14.0)
+        guard case .awaitingReady(let confirmAfterNoise) = c.state else {
+            Issue.record("Expected to remain awaitingReady after ambient noise turn")
+            return
+        }
+        #expect(!confirmAfterNoise.readyPending)
+
+        // 轮次 2：短词「好」先触发 userSpeechEnded，100ms 后 Vision 才补报 mouthActivity(true) → 仍放行
+        _ = c.handle(.userSpeechStarted, now: 15.0)
+        _ = c.handle(.userSpeechEnded, now: 15.2)
+        _ = c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 15.3)
+        _ = c.handle(.command(.photoReady), now: 15.6)
+        let eStart = c.handle(.assistantSpeechEnded, now: 15.8)
+        #expect(c.state == .countingDown(beat: .three, beatStartedAt: 15.8, audioDone: false))
+        #expect(eStart.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
+    }
+
+    @Test("倒数期无口型背景误命中被忽略后，监听保持活跃，后续有口型命中仍可停倒数")
+    func countdownRemainsResponsiveAfterRejectedKeywordMatch() {
+        var c = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c, startTime: 10)
+
+        // 背景电视喊「等一下」但无口型 → 忽略且不关闭关键词监听
+        let eIgnored = c.handle(.countdownVoiceIntent(.pause), now: 14.3)
+        #expect(eIgnored.isEmpty)
+        guard case .countingDown(beat: .three, _, _) = c.state else {
+            Issue.record("Expected to remain countingDown after ambient keyword")
+            return
+        }
+
+        // 0.5s 后用户本人开口喊「等一下」→ 正常停倒数
+        _ = c.handle(.mouthActivity(isAnyoneSpeaking: true), now: 14.7)
+        let eStop = c.handle(.countdownVoiceIntent(.pause), now: 14.8)
+        #expect(eStop.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eStop.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        guard case .awaitingReady = c.state else {
+            Issue.record("Expected awaitingReady after user mouth+keyword")
+            return
+        }
+    }
+
+    @Test("CountdownKeywordCatalog 准确区分暂停词与取消词，忽略无关短语")
+    func countdownKeywordCatalogMapsPauseAndCancelIntents() {
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "等一下") == .pause)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "先别拍") == .pause)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "暂停") == .pause)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "不拍了") == .cancel)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "取消拍照") == .cancel)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "算了") == .cancel)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "茄子") == nil)
+        #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "讲个笑话") == nil)
     }
 }

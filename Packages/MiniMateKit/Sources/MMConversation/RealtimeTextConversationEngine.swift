@@ -17,6 +17,8 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
     public var bargeInParams: BargeInParams
     public var voiceCommandParams: VoiceCommandParams
     public var fillerPolicy: FillerPolicy
+    public var mouthVoiceGateEnabled: Bool
+    public var mouthVoiceGateGraceDuration: TimeInterval
 
     public init(
         driverID: String = "",
@@ -29,7 +31,9 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         outputLevelHoldDuration: TimeInterval = OutputLevelSmoother.defaultHoldDuration,
         bargeInParams: BargeInParams = BargeInParams(),
         voiceCommandParams: VoiceCommandParams = VoiceCommandParams(),
-        fillerPolicy: FillerPolicy = FillerPolicy()
+        fillerPolicy: FillerPolicy = FillerPolicy(),
+        mouthVoiceGateEnabled: Bool = true,
+        mouthVoiceGateGraceDuration: TimeInterval = 0.45
     ) {
         self.driverID = driverID
         self.reconnectDelays = reconnectDelays
@@ -44,6 +48,10 @@ public struct RealtimeTextConversationEngineConfig: Sendable, Equatable {
         self.bargeInParams = bargeInParams
         self.voiceCommandParams = voiceCommandParams
         self.fillerPolicy = fillerPolicy
+        self.mouthVoiceGateEnabled = mouthVoiceGateEnabled
+        self.mouthVoiceGateGraceDuration = mouthVoiceGateGraceDuration.isFinite
+            ? max(0.0, mouthVoiceGateGraceDuration)
+            : 0.45
     }
 }
 
@@ -123,6 +131,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     private let diagnosticsContinuation: AsyncStream<ConversationDiagnosticsSnapshot>.Continuation
     private let actor: EngineActor
     private let replyHoldTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    private let mouthSpeakingSequenceLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
     public convenience init(
         audioIO: any AudioIO,
@@ -204,6 +213,18 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
 
     public func setUserLookingAtScreen(_ isLooking: Bool?) {
         Task { await actor.setUserLookingAtScreen(isLooking) }
+    }
+
+    public func setUserMouthSpeaking(_ isSpeaking: Bool?) {
+        let seq = mouthSpeakingSequenceLock.withLock { s -> UInt64 in
+            s &+= 1
+            return s
+        }
+        Task { await actor.setUserMouthSpeaking(isSpeaking, sequence: seq) }
+    }
+
+    public func setCloudVoiceSuspended(_ suspended: Bool) async {
+        await actor.setCloudVoiceSuspended(suspended)
     }
 
     public func setMuted(_ muted: Bool) {
@@ -325,6 +346,18 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     public func playDebugPreset(category: String) async -> PresetPlayback? {
         await actor.playDebugPreset(category: category)
     }
+
+    public func setMouthVoiceGateEnabled(_ enabled: Bool) async {
+        await actor.setMouthVoiceGateEnabled(enabled)
+    }
+
+    func setUserMouthSpeakingForTesting(_ isSpeaking: Bool?) async {
+        let seq = mouthSpeakingSequenceLock.withLock { s -> UInt64 in
+            s &+= 1
+            return s
+        }
+        await actor.setUserMouthSpeaking(isSpeaking, sequence: seq)
+    }
 }
 
 private actor EngineActor {
@@ -378,6 +411,10 @@ private actor EngineActor {
         var isPlayingFiller = false
         var userSpeechStartedAt: TimeInterval = 0
         var suppressedByHold = false
+        var hasEmittedDiscardExit = false
+        var isReplayingHeldSentences = false
+        var deferredReplaySentences: [Sentence] = []
+        var finishPendingAfterReplay = false
 
         init(turnID: UUID) {
             self.splitter = SentenceSplitter(turnID: turnID)
@@ -481,6 +518,10 @@ private actor EngineActor {
     private var gateState: GateState = .closed(threshold: .normal)
     private var gazeDecision: GazeGateDecision = .normal
     private var isMuted = false
+    private var isCloudVoiceSuspended = false
+    private var latestMouthSpeaking: Bool? = nil
+    private var latestMouthSpeakingSequence: UInt64 = 0
+    private var lastMouthSpeakingTrueAt: TimeInterval? = nil
     private var repliesHeld = false
     private var heldTurns: [HeldTurn] = []
 
@@ -846,6 +887,66 @@ private actor EngineActor {
         emitCurrentDiagnostics(force: true)
     }
 
+    func setUserMouthSpeaking(_ isSpeaking: Bool?, sequence: UInt64) {
+        guard sequence >= latestMouthSpeakingSequence else { return }
+        latestMouthSpeakingSequence = sequence
+        let now = clock.now.timeIntervalSince1970
+        let wasSpeaking = (latestMouthSpeaking == true)
+        latestMouthSpeaking = isSpeaking
+        if isSpeaking == true || (wasSpeaking && isSpeaking == false) {
+            lastMouthSpeakingTrueAt = now
+        } else if isSpeaking == nil {
+            lastMouthSpeakingTrueAt = nil
+        }
+        emitCurrentDiagnostics()
+    }
+
+    func setMouthVoiceGateEnabled(_ enabled: Bool) {
+        guard config.mouthVoiceGateEnabled != enabled else { return }
+        config.mouthVoiceGateEnabled = enabled
+        emitCurrentDiagnostics(force: true)
+    }
+
+    private func isMouthVoiceGateBlocking(at now: TimeInterval) -> Bool {
+        guard config.mouthVoiceGateEnabled else { return false }
+        guard let speaking = latestMouthSpeaking else { return false }
+        if speaking { return false }
+        if let lastTrue = lastMouthSpeakingTrueAt,
+           now - lastTrue <= config.mouthVoiceGateGraceDuration {
+            return false
+        }
+        return true
+    }
+
+    func setCloudVoiceSuspended(_ suspended: Bool) async {
+        guard isCloudVoiceSuspended != suspended else { return }
+        isCloudVoiceSuspended = suspended
+        voiceGate.reset()
+        bargeInDetector.reset()
+        bargeInPreRoll.clear()
+        if suspended {
+            mutedWakeBuffer.clear()
+            commandCheckListeningTurnID = nil
+            commandCheckAllowsPureStop = false
+            await stopStopPhraseWindow()
+            if turnCoordinator.phase == .listening, let turnID = turnCoordinator.activeTurnID {
+                _ = turnCoordinator.cancelActiveTurn()
+                recordingTurns.removeValue(forKey: turnID)
+                let activeSession = session
+                inputDiscardDepth += 1
+                defer { finishInputDiscard() }
+                await activeSession?.clearInputBuffer()
+                await cancelRuntimeAndPlayback(turnID: turnID)
+                archiveTurnIfNeeded(turnID)
+                emit(.assistantReplyDiscarded)
+            }
+        }
+        if !isMuted && gazeDecision != .paused {
+            updateGateState(resolvedClosedGateState())
+        }
+        emitCurrentDiagnostics(force: true)
+    }
+
     func setUserLookingAtScreen(_ isLooking: Bool?) async {
         let now = clock.now.timeIntervalSince1970
         gazeTracker.update(isLooking: isLooking, at: now)
@@ -921,29 +1022,91 @@ private actor EngineActor {
         let pending = heldTurns
         heldTurns.removeAll()
         let qualifying = pending.filter { $0.userSpeechStartedAt >= t && !$0.sentences.isEmpty }
+
+        // 若当前仍有早于截断时间 t 启动的在途轮次（如倒数/茄子期间刚开口、云端回复尚未返回），
+        // 标记为 suppressedByHold，防止其迟到的 textDelta 在解除暂缓后漏播。
+        if let activeID = turnCoordinator.activeTurnID,
+           let activeRuntime = runtimes[activeID],
+           !activeRuntime.hasPlayedAudio,
+           activeRuntime.userSpeechStartedAt < t
+        {
+            runtimes[activeID]?.suppressedByHold = true
+            runtimes[activeID]?.fillerTask?.cancel()
+            runtimes[activeID]?.fillerTask = nil
+            if activeRuntime.isResponseDone {
+                await finishTurnPlayback(turnID: activeID)
+            } else if runtimes[activeID]?.hasEmittedDiscardExit != true {
+                // 云端 responseDone 可能延迟或永不到达，立即通知情绪状态机退出 Thinking/Listening，
+                // 避免拍照结束后卡在仰头歪头状态；finishTurnPlayback 后续不会重复发送。
+                runtimes[activeID]?.hasEmittedDiscardExit = true
+                emit(.assistantReplyDiscarded)
+            }
+        }
+
         guard !qualifying.isEmpty else { return }
         guard isStarted,
               !isStopping,
               !isMuted,
               gazeDecision != .paused,
-              !isInterruptedBySystem
+              !isInterruptedBySystem,
+              !repliesHeld
         else { return }
 
         if let activeID = turnCoordinator.activeTurnID {
-            // 若当前活跃轮仍在流式输出，将本轮暂缓的前半句直接回填到当前队列，与后续流式句子无缝衔接。
+            // 若当前活跃轮仍在流式输出，将本轮暂缓的前半句按严格 FIFO 回填到当前队列，与后续流式句子无缝衔接。
             if let activeHeld = qualifying.first(where: { $0.turnID == activeID }),
                let activeRuntime = runtimes[activeID],
                !activeRuntime.isResponseDone
             {
-                for sentence in activeHeld.sentences {
+                runtimes[activeID]?.suppressedByHold = false
+                runtimes[activeID]?.isReplayingHeldSentences = true
+                var toEnqueue = activeHeld.sentences
+                var cursor = 0
+                while cursor < toEnqueue.count {
+                    let sentence = toEnqueue[cursor]
+                    cursor += 1
                     guard turnCoordinator.isActive(activeID), runtimes[activeID] != nil else { return }
-                    await enqueueSentence(sentence, turnID: activeID)
+                    if repliesHeld {
+                        runtimes[activeID]?.isReplayingHeldSentences = false
+                        let remaining = Array(toEnqueue[(cursor - 1)..<toEnqueue.count])
+                            + (runtimes[activeID]?.deferredReplaySentences ?? [])
+                        runtimes[activeID]?.deferredReplaySentences.removeAll()
+                        runtimes[activeID]?.suppressedByHold = true
+                        for pendingSentence in remaining {
+                            bufferHeldSentence(pendingSentence, turnID: activeID)
+                        }
+                        if !activeHeld.trailingActions.isEmpty,
+                           let idx = heldTurns.firstIndex(where: { $0.turnID == activeID })
+                        {
+                            heldTurns[idx].trailingActions.append(contentsOf: activeHeld.trailingActions)
+                        }
+                        if runtimes[activeID]?.finishPendingAfterReplay == true {
+                            runtimes[activeID]?.finishPendingAfterReplay = false
+                            let queue = runtimes[activeID]?.queue
+                            await queue?.finish()
+                            runtimes[activeID]?.isResponseDone = true
+                        }
+                        return
+                    }
+                    await enqueueSentence(sentence, turnID: activeID, bypassReplayBuffer: true)
+                    if cursor == toEnqueue.count,
+                       let deferred = runtimes[activeID]?.deferredReplaySentences,
+                       !deferred.isEmpty
+                    {
+                        toEnqueue.append(contentsOf: deferred)
+                        runtimes[activeID]?.deferredReplaySentences.removeAll()
+                    }
                 }
-                if !activeHeld.trailingActions.isEmpty,
-                   turnCoordinator.isActive(activeID),
-                   runtimes[activeID] != nil
-                {
+                guard turnCoordinator.isActive(activeID), runtimes[activeID] != nil else { return }
+                runtimes[activeID]?.isReplayingHeldSentences = false
+                if !activeHeld.trailingActions.isEmpty {
                     runtimes[activeID]?.trailingActions.append(contentsOf: activeHeld.trailingActions)
+                }
+                if runtimes[activeID]?.finishPendingAfterReplay == true {
+                    runtimes[activeID]?.finishPendingAfterReplay = false
+                    let queue = runtimes[activeID]?.queue
+                    await queue?.finish()
+                    runtimes[activeID]?.isResponseDone = true
                 }
                 return
             }
@@ -958,6 +1121,7 @@ private actor EngineActor {
                   !isMuted,
                   gazeDecision != .paused,
                   !isInterruptedBySystem,
+                  !repliesHeld,
                   turnCoordinator.activeTurnID == nil
             else { return }
         }
@@ -1454,6 +1618,18 @@ private actor EngineActor {
         latestInputLevelDB = measurement.dbfs
         let now = clock.now.timeIntervalSince1970
 
+        if isCloudVoiceSuspended {
+            if gateState.isUploading {
+                voiceGate.reset()
+                updateGateState(resolvedClosedGateState())
+            }
+            if isStopPhraseListening || isStopPhraseWindowStarting {
+                await stopStopPhraseWindow()
+            }
+            emitCurrentDiagnostics()
+            return
+        }
+
         if isMuted {
             let wakeAllowed = (!isOfflineTransport || offlineStatus == .voice)
                 && !isInterruptedBySystem
@@ -1649,7 +1825,16 @@ private actor EngineActor {
         }
 
         let externalAudioPlaying = await audioIO.isPlaying
-        guard sessionGeneration == inputGeneration, canAcceptTurnInput, !playbackActive else { return }
+        guard sessionGeneration == inputGeneration, canAcceptTurnInput, !playbackActive, !isCloudVoiceSuspended else { return }
+        if !gateState.isUploading && isMouthVoiceGateBlocking(at: now) {
+            voiceGate.reset()
+            let closedState = resolvedClosedGateState()
+            if gateState != closedState {
+                updateGateState(closedState)
+            }
+            emitCurrentDiagnostics()
+            return
+        }
         let threshold: GateThreshold = externalAudioPlaying ? .playback : currentThreshold()
         let decision = voiceGate.process(chunk, threshold: threshold)
         switch decision {
@@ -1798,6 +1983,7 @@ private actor EngineActor {
                 guard isStarted,
                       !isStopping,
                       !isMuted,
+                      !isCloudVoiceSuspended,
                       gazeDecision != .paused,
                       canAcceptTurnInput,
                       inputDiscardDepth == 0,
@@ -1807,6 +1993,12 @@ private actor EngineActor {
                     emitCurrentDiagnostics()
                     return
                 }
+            }
+            if isMouthVoiceGateBlocking(at: now) {
+                bargeInDetector.reset()
+                updateGateState(resolvedClosedGateState())
+                emitCurrentDiagnostics()
+                return
             }
             updateGateState(resolvedClosedGateState())
             let decision = bargeInDetector.process(
@@ -2074,6 +2266,7 @@ private actor EngineActor {
             && isStarted
             && !isStopping
             && !isMuted
+            && !isCloudVoiceSuspended
             && gazeDecision != .paused
             && !isInterruptedBySystem
             && canAcceptTurnInput
@@ -2131,6 +2324,7 @@ private actor EngineActor {
             && isStarted
             && !isStopping
             && !isMuted
+            && !isCloudVoiceSuspended
             && gazeDecision != .paused
             && !isInterruptedBySystem
             && canAcceptTurnInput
@@ -2204,6 +2398,7 @@ private actor EngineActor {
             && isStarted
             && !isStopping
             && !isMuted
+            && !isCloudVoiceSuspended
             && gazeDecision != .paused
             && !isInterruptedBySystem
             && canAcceptTurnInput
@@ -2272,6 +2467,7 @@ private actor EngineActor {
             && isStarted
             && !isStopping
             && isMuted
+            && !isCloudVoiceSuspended
             && gazeDecision != .paused
             && !isInterruptedBySystem
             && gazeTracker.isEffectivelyLooking(
@@ -3101,6 +3297,7 @@ private actor EngineActor {
               !isMuted,
               gazeDecision != .paused,
               !repliesHeld,
+              runtimes[turnID]?.suppressedByHold != true,
               !isInterruptedBySystem,
               turnCoordinator.isActive(turnID),
               turnCoordinator.phase == .thinking,
@@ -3341,7 +3538,9 @@ private actor EngineActor {
                 }
 
             case .command(let command):
-                emit(.assistantCommand(command))
+                if !isCloudVoiceSuspended && runtimes[turnID]?.suppressedByHold != true {
+                    emit(.assistantCommand(command))
+                }
                 if var record = debugRecords[turnID], !record.commandTags.contains(command) {
                     record.commandTags.append(command)
                     debugRecords[turnID] = record
@@ -3390,11 +3589,18 @@ private actor EngineActor {
         }
     }
 
-    private func enqueueSentence(_ sentence: Sentence, turnID: UUID) async {
+    private func enqueueSentence(_ sentence: Sentence, turnID: UUID, bypassReplayBuffer: Bool = false) async {
         guard turnCoordinator.isActive(turnID), let queue = runtimes[turnID]?.queue else { return }
+        if !bypassReplayBuffer, runtimes[turnID]?.isReplayingHeldSentences == true {
+            runtimes[turnID]?.deferredReplaySentences.append(sentence)
+            return
+        }
         if repliesHeld {
             runtimes[turnID]?.suppressedByHold = true
             bufferHeldSentence(sentence, turnID: turnID)
+            return
+        }
+        if runtimes[turnID]?.suppressedByHold == true {
             return
         }
         runtimes[turnID]?.unstartedSentenceEstimates[sentence.index] = .textChars(
@@ -3438,8 +3644,12 @@ private actor EngineActor {
             if !trailingActions.isEmpty, let idx = heldTurns.firstIndex(where: { $0.turnID == turnID }) {
                 heldTurns[idx].trailingActions.append(contentsOf: trailingActions)
             }
-        } else {
-            runtimes[turnID]?.trailingActions = trailingActions
+        } else if runtimes[turnID]?.suppressedByHold != true {
+            runtimes[turnID]?.trailingActions.append(contentsOf: trailingActions)
+        }
+        if runtimes[turnID]?.isReplayingHeldSentences == true {
+            runtimes[turnID]?.finishPendingAfterReplay = true
+            return
         }
         await queue?.finish()
         runtimes[turnID]?.isResponseDone = true
@@ -4203,17 +4413,24 @@ private actor EngineActor {
         discardGreetingContextIfQuestionNotAudible(turnID: turnID)
 
         if runtime?.suppressedByHold == true, runtime?.hasPlayedAudio != true {
+            // 先同步注销当前轮次并归档，再 await stopStopPhraseWindow()，防止并发重入误取消后续新轮次。
             deactivatePlayback(emitZeroIfNeeded: false)
             latestEstimatedRemainingPlaybackDuration = nil
             latestIsResponseTextStreaming = false
             bargeInDetector.reset()
             bargeInPreRoll.clear()
-            await stopStopPhraseWindow()
             _ = turnCoordinator.cancelActiveTurn()
             finishRecordingTurn(turnID, interrupted: false)
             runtimes[turnID]?.playbackTask = nil
             archiveTurnIfNeeded(turnID)
+            // RH-1/RH-2/C-3：被暂缓/抑制的轮次不发 assistantSpeech*，但须通知情绪状态机退出 Listening/Thinking，
+            // 避免拍照结束后卡死在 .thinking（仰头歪头且停止人脸追踪）。
+            if runtime?.hasEmittedDiscardExit != true {
+                runtimes[turnID]?.hasEmittedDiscardExit = true
+                emit(.assistantReplyDiscarded)
+            }
             emitCurrentDiagnostics(force: true)
+            await stopStopPhraseWindow()
             return
         }
 
@@ -4973,7 +5190,10 @@ private actor EngineActor {
             isGreetingContextNoteActive: greetingContextTracker.activeNote != nil,
             fillerPolicy: config.fillerPolicy,
             presetCacheStatus: cachedPresetCacheStatus,
-            preloadedPresetCount: cachedPreloadedPresetCount
+            preloadedPresetCount: cachedPreloadedPresetCount,
+            isMouthVoiceGateEnabled: config.mouthVoiceGateEnabled,
+            isUserMouthSpeaking: latestMouthSpeaking,
+            isCloudVoiceSuspended: isCloudVoiceSuspended
         )
     }
 }

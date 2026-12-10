@@ -27,6 +27,8 @@ public enum ConversationEvent: Sendable, Equatable {
     case assistantCue(AvatarCue)
     /// 005：结束当前保持中的提示。
     case assistantCueEnded
+    /// 005：暂缓回复被静默抑制或丢弃、未进入播报即结束本轮（通知情绪状态机退出 Listening / Thinking，不触发 assistantSpeech* 或 pout）。
+    case assistantReplyDiscarded
     /// 003：实时会话连接状态变化，不属于对话轮次（conversation-engine.md E-4）。
     case connectionStateChanged(ConnectionState)
     /// 003：收音闸门状态变化（驱动静音姿态与调试面板显示，E-4）。

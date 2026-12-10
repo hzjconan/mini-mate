@@ -16,9 +16,12 @@ public actor PhotoFlowRunner {
     private let feedback: any PhotoAudioFeedback
     private let gestures: any GestureSuspending
     private let replies: any ReplyHolding
+    private let countdownKeywords: any CountdownKeywordListening
     private let compositor: PhotoCompositor
     private let enableComposite: Bool
     private let enableMouthListening: Bool
+    private let arkitMouthParams: SpeakingMotionParams
+    private let visionMouthParams: SpeakingMotionParams
     private let tickInterval: Duration
     private let snapshotTimeout: Duration
 
@@ -32,6 +35,7 @@ public actor PhotoFlowRunner {
     private var activePhraseTask: Task<Void, Never>?
     private var tickTask: Task<Void, Never>?
     private var mouthTask: Task<Void, Never>?
+    private var countdownKeywordTask: Task<Void, Never>?
     private var captureTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var permissionTask: Task<Void, Never>?
@@ -40,6 +44,7 @@ public actor PhotoFlowRunner {
     private var lastFacePresence: Bool?
     private var pendingInputs: [PhotoFlowInput] = []
     private var isProcessingInputs = false
+    private var runnerStopLatencies: [Duration] = []
 
     public init(
         script: CountdownScript = .default,
@@ -52,9 +57,12 @@ public actor PhotoFlowRunner {
         feedback: any PhotoAudioFeedback,
         gestures: any GestureSuspending,
         replies: any ReplyHolding,
+        countdownKeywords: any CountdownKeywordListening = NoopCountdownKeywordListener(),
         compositor: PhotoCompositor = PhotoCompositor(),
         enableComposite: Bool = true,
         enableMouthListening: Bool = true,
+        arkitMouthParams: SpeakingMotionParams = .arkitDefault,
+        visionMouthParams: SpeakingMotionParams = .visionDefault,
         tickInterval: Duration = .milliseconds(50),
         snapshotTimeout: Duration = .milliseconds(500)
     ) {
@@ -68,9 +76,12 @@ public actor PhotoFlowRunner {
         self.feedback = feedback
         self.gestures = gestures
         self.replies = replies
+        self.countdownKeywords = countdownKeywords
         self.compositor = compositor
         self.enableComposite = enableComposite
         self.enableMouthListening = enableMouthListening
+        self.arkitMouthParams = arkitMouthParams
+        self.visionMouthParams = visionMouthParams
         self.tickInterval = tickInterval
         self.snapshotTimeout = snapshotTimeout
 
@@ -165,12 +176,26 @@ public actor PhotoFlowRunner {
 
         while !pendingInputs.isEmpty {
             let nextInput = pendingInputs.removeFirst()
+            let wasIdle = (controller.state == .idle)
+            let wasCountingDown: Bool
+            if case .countingDown = controller.state {
+                wasCountingDown = true
+            } else {
+                wasCountingDown = false
+            }
             let now = clock.now.timeIntervalSince1970
             let effects = controller.handle(nextInput, now: now)
+            if wasIdle, controller.state != .idle {
+                runnerStopLatencies.removeAll()
+            }
+            var stopTriggeredAt: TimeInterval?
+            if wasCountingDown, case .awaitingReady = controller.state {
+                stopTriggeredAt = now
+            }
             updateTickLoopIfNeeded()
 
             for effect in effects {
-                await execute(effect)
+                await execute(effect, stopTriggeredAt: &stopTriggeredAt)
             }
         }
     }
@@ -196,7 +221,7 @@ public actor PhotoFlowRunner {
         }
     }
 
-    private func execute(_ effect: PhotoFlowEffect) async {
+    private func execute(_ effect: PhotoFlowEffect, stopTriggeredAt: inout TimeInterval?) async {
         switch effect {
         case .requestPermission:
             permissionTask?.cancel()
@@ -210,8 +235,15 @@ public actor PhotoFlowRunner {
                 await self.processInput(.permission(status))
             }
 
-        case .showPreview, .showPrompt, .showThumbnail, .hideThumbnail, .showSettingsButton, .record:
+        case .showPreview, .showPrompt, .showThumbnail, .hideThumbnail, .showSettingsButton:
             uiContinuation.yield(effect)
+
+        case .record(var attempt):
+            if !runnerStopLatencies.isEmpty, runnerStopLatencies.count == attempt.stopLatency.count {
+                attempt.stopLatency = runnerStopLatencies
+            }
+            runnerStopLatencies.removeAll()
+            uiContinuation.yield(.record(attempt))
 
         case .playPhrase(let phrase, let interruptible):
             await stopActivePhrase()
@@ -225,7 +257,13 @@ public actor PhotoFlowRunner {
             }
 
         case .stopPhrase:
+            let triggeredAt = stopTriggeredAt
+            stopTriggeredAt = nil
             await stopActivePhrase()
+            if let triggeredAt {
+                let elapsed = max(0, clock.now.timeIntervalSince1970 - triggeredAt)
+                runnerStopLatencies.append(.seconds(elapsed))
+            }
 
         case .avatarCue(let cue):
             cueContinuation.yield(.assistantCue(cue))
@@ -237,7 +275,9 @@ public actor PhotoFlowRunner {
             replies.hold()
 
         case .releaseReplies(let cutoff):
-            replies.release(discardingTurnsStartedBefore: cutoff)
+            // 补偿 AsyncStream 事件跨 actor 投递延迟，避免触发喊停/取消的当前轮次因时间戳早几毫秒被误丢弃
+            let adjustedCutoff = cutoff.isFinite ? max(0, cutoff - 0.25) : cutoff
+            replies.release(discardingTurnsStartedBefore: adjustedCutoff)
 
         case .suspendGestures:
             gestures.suspend()
@@ -250,6 +290,13 @@ public actor PhotoFlowRunner {
                 startMouthListeningIfEnabled()
             } else {
                 stopMouthListening()
+            }
+
+        case .countdownKeywordListening(let enabled):
+            if enabled {
+                startCountdownKeywordListening()
+            } else {
+                stopCountdownKeywordListening()
             }
 
         case .capture:
@@ -290,8 +337,10 @@ public actor PhotoFlowRunner {
     private func startMouthListeningIfEnabled() {
         guard enableMouthListening, mouthTask == nil else { return }
         let stream = mouth.mouthActivity()
+        let arkitParams = arkitMouthParams
+        let visionParams = visionMouthParams
         mouthTask = Task { [weak self] in
-            var detector = SpeakingMotionDetector()
+            var detector = SpeakingMotionDetector(arkit: arkitParams, vision: visionParams)
             var lastSpeaking: Bool?
             for await frame in stream {
                 guard !Task.isCancelled, let self else { break }
@@ -307,6 +356,23 @@ public actor PhotoFlowRunner {
     private func stopMouthListening() {
         mouthTask?.cancel()
         mouthTask = nil
+    }
+
+    private func startCountdownKeywordListening() {
+        guard countdownKeywordTask == nil else { return }
+        let stream = countdownKeywords.startListening()
+        countdownKeywordTask = Task { [weak self] in
+            for await intent in stream {
+                guard !Task.isCancelled, let self else { break }
+                await self.processInput(.countdownVoiceIntent(intent))
+            }
+        }
+    }
+
+    private func stopCountdownKeywordListening() {
+        countdownKeywordTask?.cancel()
+        countdownKeywordTask = nil
+        countdownKeywords.stopListening()
     }
 
     private func startCaptureAndSnapshot() {
@@ -473,9 +539,11 @@ public actor PhotoFlowRunner {
 
     private func cleanupAllTasks() async {
         pendingInputs.removeAll()
+        runnerStopLatencies.removeAll()
         tickTask?.cancel()
         tickTask = nil
         stopMouthListening()
+        stopCountdownKeywordListening()
         await stopActivePhrase()
         permissionTask?.cancel()
         permissionTask = nil

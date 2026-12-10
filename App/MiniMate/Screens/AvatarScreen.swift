@@ -200,6 +200,8 @@ final class AvatarScene {
     #endif
     @ObservationIgnored private var mergedConversationMetricTurnIDs: Set<UUID> = []
     @ObservationIgnored private var lastForwardedLookingAtScreen: Bool?
+    @ObservationIgnored private var arkitMouthMotionTracker = ARKitMouthMotionTracker()
+    @ObservationIgnored private var lastForwardedMouthSpeaking: Bool?
     @ObservationIgnored private var gazeGatePolicy = GazeGatePolicy()
     @ObservationIgnored private var lastForwardedGazeDecision: GazeGateDecision?
     @ObservationIgnored private var poutSyncTask: Task<Void, Never>?
@@ -441,6 +443,10 @@ final class AvatarScene {
             onReleaseReplies: { [weak self] cutoff in
                 self?.conversationEngine?.releaseReplies(discardingTurnsStartedBefore: cutoff)
             },
+            onCloudVoiceSuspendedChanged: { [weak self] suspended in
+                let engine = await MainActor.run { self?.conversationEngine }
+                await engine?.setCloudVoiceSuspended(suspended)
+            },
             onFlowActiveChanged: { [weak self] _ in
                 guard let self else { return }
                 self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
@@ -494,6 +500,9 @@ final class AvatarScene {
         isLookingAtScreen = false
         lastForwardedLookingAtScreen = nil
         conversationEngine?.setUserLookingAtScreen(nil)
+        arkitMouthMotionTracker.reset()
+        lastForwardedMouthSpeaking = nil
+        conversationEngine?.setUserMouthSpeaking(nil)
         gazeGatePolicy.reset()
         currentGazeDecision = .normal
         lastForwardedGazeDecision = nil
@@ -556,6 +565,9 @@ final class AvatarScene {
         isLookingAtScreen = false
         lastForwardedLookingAtScreen = nil
         conversationEngine?.setUserLookingAtScreen(nil)
+        arkitMouthMotionTracker.reset()
+        lastForwardedMouthSpeaking = nil
+        conversationEngine?.setUserMouthSpeaking(nil)
         gazeGatePolicy.reset()
         currentGazeDecision = .normal
         lastForwardedGazeDecision = nil
@@ -1166,6 +1178,12 @@ final class AvatarScene {
             conversationEngine?.setUserLookingAtScreen(looking)
         }
 
+        let mouthSpeaking = arkitMouthMotionTracker.ingest(features)
+        if mouthSpeaking != lastForwardedMouthSpeaking {
+            lastForwardedMouthSpeaking = mouthSpeaking
+            conversationEngine?.setUserMouthSpeaking(mouthSpeaking)
+        }
+
         let decision = gazeGatePolicy.update(
             isFaceTracked: features.isFaceTracked,
             isLookingAtScreen: features.isLookingAtScreen,
@@ -1354,7 +1372,8 @@ final class AvatarScene {
                 playbackGain: conversationDiagnostics.playbackGain,
                 outputLevelHoldDuration: conversationDiagnostics.outputLevelHoldDuration,
                 bargeInParams: conversationDiagnostics.bargeInParams,
-                fillerPolicy: fillerPolicy
+                fillerPolicy: fillerPolicy,
+                mouthVoiceGateEnabled: conversationDiagnostics.isMouthVoiceGateEnabled
             )
         } catch {
             _ = composition.conversationLifecycle.release(lease: lease)
@@ -1421,11 +1440,15 @@ final class AvatarScene {
             let currentLooking = lastForwardedLookingAtScreen ?? (isFaceTracked && isLookingAtScreen)
             lastForwardedLookingAtScreen = currentLooking
             engine.setUserLookingAtScreen(currentLooking)
+            engine.setUserMouthSpeaking(lastForwardedMouthSpeaking)
             lastForwardedGazeDecision = currentGazeDecision
             engine.setGazeDecision(currentGazeDecision)
         } else {
             lastForwardedLookingAtScreen = nil
             engine.setUserLookingAtScreen(nil)
+            arkitMouthMotionTracker.reset()
+            lastForwardedMouthSpeaking = nil
+            engine.setUserMouthSpeaking(nil)
             gazeGatePolicy.reset()
             currentGazeDecision = .normal
             lastForwardedGazeDecision = .normal
@@ -1721,6 +1744,12 @@ final class AvatarScene {
         Task { await engine.updateVoiceGateKind(kind) }
     }
 
+    func setMouthVoiceGateEnabled(_ enabled: Bool) {
+        conversationDiagnostics.isMouthVoiceGateEnabled = enabled
+        guard let engine = conversationEngine else { return }
+        Task { await engine.setMouthVoiceGateEnabled(enabled) }
+    }
+
     func updateVoiceGateParams(_ params: VoiceGateParams) {
         conversationDiagnostics.voiceGateParams = params
         guard let engine = conversationEngine else { return }
@@ -1915,6 +1944,11 @@ final class AvatarScene {
             isEventAssistantSpeaking = false
             isEventUserTurnActive = false
             evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+        case .event(.assistantReplyDiscarded):
+            isEventUserTurnActive = false
+            if !isEventAssistantSpeaking {
+                evaluatePresenceTier(at: clock.now.timeIntervalSinceReferenceDate)
+            }
         case .reset:
             isEventAssistantSpeaking = false
             isEventUserTurnActive = false
@@ -1974,6 +2008,8 @@ final class AvatarScene {
             if liveAudioLevel != 0 { liveAudioLevel = 0 }
         case .assistantSpeechEnded, .assistantCueEnded:
             if liveAudioLevel != 0 { liveAudioLevel = 0 }
+        case .assistantReplyDiscarded:
+            if !isEventAssistantSpeaking, liveAudioLevel != 0 { liveAudioLevel = 0 }
         case .assistantAudioLevel(let level):
             if showConversationOverlay {
                 let clamped: Float = level.isFinite ? min(max(level, 0), 1) : 0
