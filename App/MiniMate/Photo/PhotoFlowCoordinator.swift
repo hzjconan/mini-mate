@@ -79,6 +79,8 @@ final class PhotoFlowCoordinator {
     private(set) var isCompositeEnabled = false
     private(set) var recentAttempts: [PhotoAttempt] = []
 
+    private static let settingsBannerAutoDismissDuration: Duration = .seconds(15)
+
     @ObservationIgnored private let clock: any MMCore.Clock
     @ObservationIgnored private var runner: PhotoFlowRunner?
     @ObservationIgnored private var captureSource: (any PhotoCaptureSource)?
@@ -86,6 +88,7 @@ final class PhotoFlowCoordinator {
     @ObservationIgnored private var cueTask: Task<Void, Never>?
     @ObservationIgnored private var uiTask: Task<Void, Never>?
     @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var settingsBannerDismissTask: Task<Void, Never>?
 
     @ObservationIgnored private var conversationCont: AsyncStream<ConversationEvent>.Continuation?
     @ObservationIgnored private var perceptionCont: AsyncStream<PerceptionFeatures>.Continuation?
@@ -222,7 +225,7 @@ final class PhotoFlowCoordinator {
     func feedConversationEvent(_ event: ConversationEvent) {
         if case .assistantCommand(.photo) = event, !isPhotoFlowActive {
             setPhotoFlowActive(true)
-            showSettingsButton = false
+            dismissSettingsButton()
         }
         if case .gateStateChanged(.muted) = event {
             sendControl(.muted)
@@ -255,6 +258,8 @@ final class PhotoFlowCoordinator {
     }
 
     func dismissSettingsButton() {
+        settingsBannerDismissTask?.cancel()
+        settingsBannerDismissTask = nil
         showSettingsButton = false
     }
 
@@ -274,6 +279,7 @@ final class PhotoFlowCoordinator {
         uiTask?.cancel()
         uiTask = nil
         stopPreviewStream()
+        dismissSettingsButton()
 
         runner = nil
         isMouthListeningEnabled = false
@@ -281,7 +287,6 @@ final class PhotoFlowCoordinator {
         isPreviewVisible = false
         promptText = nil
         thumbnailResult = nil
-        showSettingsButton = false
         setPhotoFlowActive(false)
     }
 
@@ -309,7 +314,7 @@ final class PhotoFlowCoordinator {
             thumbnailResult = nil
 
         case .showSettingsButton:
-            showSettingsButton = true
+            presentSettingsBanner()
 
         case .record(let attempt):
             recentAttempts.insert(attempt, at: 0)
@@ -344,5 +349,21 @@ final class PhotoFlowCoordinator {
         previewTask?.cancel()
         previewTask = nil
         latestPreviewImage = nil
+    }
+
+    private func presentSettingsBanner() {
+        settingsBannerDismissTask?.cancel()
+        showSettingsButton = true
+        let clock = self.clock
+        settingsBannerDismissTask = Task { [weak self] in
+            do {
+                try await clock.sleep(for: Self.settingsBannerAutoDismissDuration)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.showSettingsButton = false
+            self.settingsBannerDismissTask = nil
+        }
     }
 }

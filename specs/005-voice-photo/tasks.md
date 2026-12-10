@@ -138,10 +138,10 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第七节。
 
-- [ ] T045 [P] [US5] `PhotoFlowControllerTests` 增加：`waitingForFace(confirmed: false / true)` 的进入、超时、取消、恢复；倒数中人脸丢失（`faceLostTolerance`）；权限拒绝
-- [ ] T046 [US5] App `PhotoPermissionBanner`（`UIApplication.openSettingsURLString`）
-- [ ] T047 [US5] 若 R11 结论为需要兜底：Runner 在 `waitingForFace` 期间用 Vision 人脸数合成 `facePresence`（RN-4，同时让出手势）
-- [ ] T048 [US5] 真机执行 quickstart 第七节，记录 SC-008
+- [x] T045 [P] [US5] `PhotoFlowControllerTests` 增加：`waitingForFace(confirmed: false / true)` 的进入、超时、取消、恢复；倒数中人脸丢失（`faceLostTolerance`）；权限拒绝
+- [x] T046 [US5] App `PhotoPermissionBanner`（`UIApplication.openSettingsURLString`）
+- [x] T047 [US5] 若 R11 结论为需要兜底：Runner 在 `waitingForFace` 期间用 Vision 人脸数合成 `facePresence`（RN-4，同时让出手势）—— 按 R11 / D12 实测结论当前单人不启用 Vision 兜底，免做
+- [x] T048 [US5] 真机执行 quickstart 第七节，记录 SC-008
 
 ---
 

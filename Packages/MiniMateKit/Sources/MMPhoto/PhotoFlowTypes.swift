@@ -36,6 +36,7 @@ public struct ConfirmState: Sendable, Equatable {
     public var readyPending: Bool
     public var currentTurnHadUserSpeech: Bool
     public var currentTurnHadMouthActivity: Bool
+    public var currentTurnHadFaceDuringSpeech: Bool
     public var enteredAt: TimeInterval
 
     public init(
@@ -45,6 +46,7 @@ public struct ConfirmState: Sendable, Equatable {
         readyPending: Bool = false,
         currentTurnHadUserSpeech: Bool = false,
         currentTurnHadMouthActivity: Bool = false,
+        currentTurnHadFaceDuringSpeech: Bool = false,
         enteredAt: TimeInterval
     ) {
         self.asks = asks
@@ -53,6 +55,7 @@ public struct ConfirmState: Sendable, Equatable {
         self.readyPending = readyPending
         self.currentTurnHadUserSpeech = currentTurnHadUserSpeech
         self.currentTurnHadMouthActivity = currentTurnHadMouthActivity
+        self.currentTurnHadFaceDuringSpeech = currentTurnHadFaceDuringSpeech
         self.enteredAt = enteredAt
     }
 }

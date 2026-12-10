@@ -172,6 +172,7 @@ public struct PhotoFlowController: Sendable {
                 attempt?.markFaceWaitStarted(at: now)
                 state = .waitingForFace(deadline: now + script.faceWaitTimeout, confirmed: false)
                 effects.append(.playPhrase(.whereAreYou, interruptible: true))
+                effects.append(.showPrompt("你在哪呀？"))
                 effects.append(emitAvatarCue(script.askCue))
             }
             return effects
@@ -236,6 +237,7 @@ public struct PhotoFlowController: Sendable {
                 confirm.nextAskAt = now + script.reaskInterval
                 confirm.currentTurnHadUserSpeech = false
                 confirm.currentTurnHadMouthActivity = false
+                confirm.currentTurnHadFaceDuringSpeech = false
                 state = .awaitingReady(confirm)
             }
             return []
@@ -245,12 +247,20 @@ public struct PhotoFlowController: Sendable {
             confirm.replyDeadline = nil
             confirm.readyPending = false
             confirm.currentTurnHadUserSpeech = true
+            confirm.currentTurnHadFaceDuringSpeech = isFacePresent
             let mouthRecentlyActive = context.lastMouthSpeakingAt.map {
                 $0 >= now - script.preSpeechMouthWindow
             } ?? false
             confirm.currentTurnHadMouthActivity = isMouthSpeaking || mouthRecentlyActive
             state = .awaitingReady(confirm)
             return [.stopPhrase]
+
+        case .facePresence(true):
+            if context.isUserSpeaking {
+                confirm.currentTurnHadFaceDuringSpeech = true
+                state = .awaitingReady(confirm)
+            }
+            return []
 
         case .mouthActivity(true):
             let withinPostSpeechGrace = context.userSpeechEndedAt.map {
@@ -274,8 +284,11 @@ public struct PhotoFlowController: Sendable {
             return []
 
         case .command(.photoReady), .command(.photo):
-            // C5：准备阶段防环境杂音/电视人声误触发确认倒数，收音轮次须伴随镜头内嘴部说话动作。
+            // C5：若本轮说话期间画面内有人脸，防环境杂音/电视人声误触发确认倒数，收音轮次须伴随镜头内嘴部说话动作；
+            // 若本轮说话期间全程无人脸，放行（无人时进 waitingForFace(confirmed: true) 等 10s 自动放弃；
+            // 若说完后回到画面则直接倒数，避免命令延迟导致离画确认被误吞或画面内杂音因低头绕过守卫）。
             if script.requireMouthForReadyConfirm,
+               confirm.currentTurnHadFaceDuringSpeech,
                confirm.currentTurnHadUserSpeech,
                !confirm.currentTurnHadMouthActivity
             {
@@ -304,6 +317,7 @@ public struct PhotoFlowController: Sendable {
                     state = .waitingForFace(deadline: now + script.faceWaitTimeout, confirmed: true)
                     var effects = leaveConfirmIfNeeded()
                     effects.append(.playPhrase(.whereAreYou, interruptible: true))
+                    effects.append(.showPrompt("你在哪呀？"))
                     effects.append(emitAvatarCue(script.askCue))
                     return effects
                 }
@@ -312,6 +326,7 @@ public struct PhotoFlowController: Sendable {
                 confirm.replyDeadline = nil
                 confirm.currentTurnHadUserSpeech = false
                 confirm.currentTurnHadMouthActivity = false
+                confirm.currentTurnHadFaceDuringSpeech = false
                 state = .awaitingReady(confirm)
                 return []
             }
@@ -368,6 +383,7 @@ public struct PhotoFlowController: Sendable {
                 }
                 effects.append(contentsOf: leaveConfirmIfNeeded())
                 effects.append(.playPhrase(.whereAreYou, interruptible: true))
+                effects.append(.showPrompt("你在哪呀？"))
                 effects.append(emitAvatarCue(script.askCue))
                 return effects
             }
@@ -533,6 +549,7 @@ public struct PhotoFlowController: Sendable {
         confirm.nextAskAt = nil
         confirm.currentTurnHadUserSpeech = false
         confirm.currentTurnHadMouthActivity = false
+        confirm.currentTurnHadFaceDuringSpeech = false
         attempt?.asks += 1
         return [
             .stopPhrase,

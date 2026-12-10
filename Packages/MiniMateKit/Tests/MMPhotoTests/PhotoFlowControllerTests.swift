@@ -720,4 +720,196 @@ struct PhotoFlowControllerTests {
         #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "茄子") == nil)
         #expect(CountdownKeywordCatalog.intent(forMatchedPhrase: "讲个笑话") == nil)
     }
+
+    // MARK: - US5 不在画面与权限被拒（T045 / SC-008）
+
+    @Test("US5: waitingForFace(confirmed:true) 超时 10s 播 giveUp + 关预览；取消不补播 App 短句")
+    func waitingForFaceConfirmedTrueTimeoutAndCancel() {
+        // 路径 1：超时 10s → faceTimeout + giveUp + 关预览 + 清提示
+        var c1 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c1, facePresent: true, startTime: 10)
+        _ = c1.handle(.facePresence(false), now: 13)
+        _ = c1.handle(.command(.photoReady), now: 13.5)
+        let eWait1 = c1.handle(.assistantSpeechEnded, now: 14)
+        #expect(c1.state == .waitingForFace(deadline: 24, confirmed: true))
+        #expect(eWait1.contains { if case .showPrompt("你在哪呀？") = $0 { return true }; return false })
+
+        #expect(c1.handle(.tick, now: 24.0).isEmpty)
+        let eTimeout = c1.handle(.tick, now: 24.1)
+        #expect(c1.state == .idle)
+        #expect(eTimeout.contains { if case .showPreview(false) = $0 { return true }; return false })
+        #expect(eTimeout.contains { if case .showPrompt(nil) = $0 { return true }; return false })
+        #expect(eTimeout.contains { if case .playPhrase(.giveUp, interruptible: true) = $0 { return true }; return false })
+        #expect(eTimeout.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.faceTimeout) }; return false })
+
+        // 路径 2：waitingForFace(confirmed:true) 取消 → userCancelled + 关预览 + 不补播短句
+        var c2 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c2, facePresent: true, startTime: 10)
+        _ = c2.handle(.facePresence(false), now: 13)
+        _ = c2.handle(.command(.photoReady), now: 13.5)
+        _ = c2.handle(.assistantSpeechEnded, now: 14)
+        let eCancel = c2.handle(.command(.photoCancel), now: 16)
+        #expect(c2.state == .idle)
+        #expect(eCancel.contains { if case .showPreview(false) = $0 { return true }; return false })
+        #expect(eCancel.contains { if case .showPrompt(nil) = $0 { return true }; return false })
+        #expect(!eCancel.contains { if case .playPhrase = $0 { return true }; return false })
+        #expect(eCancel.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.userCancelled) }; return false })
+    }
+
+    @Test("US5 Quickstart 7.4: 确认环节离开画面后说「好了」（无口型）仍放行进 waitingForFace(confirmed:true)，回来直接倒数")
+    func readyAfterLeavingFrameWithSpeechEntersWaitingForFace() {
+        var c = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c, facePresent: true, startTime: 10)
+
+        // 用户离开画面后再说「好了」，镜头里无人脸因此不会产生 mouthActivity
+        _ = c.handle(.facePresence(false), now: 13.0)
+        _ = c.handle(.userSpeechStarted, now: 13.2)
+        _ = c.handle(.userSpeechEnded, now: 13.6)
+        _ = c.handle(.command(.photoReady), now: 13.8)
+        let eWait = c.handle(.assistantSpeechEnded, now: 14.0)
+
+        #expect(c.state == .waitingForFace(deadline: 24.0, confirmed: true))
+        #expect(eWait.contains { if case .mouthDetection(false) = $0 { return true }; return false })
+        #expect(eWait.contains { if case .resumeGestures = $0 { return true }; return false })
+        #expect(eWait.contains { if case .playPhrase(.whereAreYou, interruptible: true) = $0 { return true }; return false })
+        #expect(eWait.contains { if case .showPrompt("你在哪呀？") = $0 { return true }; return false })
+
+        // 回到画面后直接进入倒数 3
+        let eBack = c.handle(.facePresence(true), now: 16.5)
+        #expect(c.state == .countingDown(beat: .three, beatStartedAt: 16.5, audioDone: false))
+        #expect(eBack.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
+        #expect(eBack.contains { if case .showPrompt("3") = $0 { return true }; return false })
+    }
+
+    @Test("US5: 倒数中短暂丢脸（< 0.5s）后人脸恢复，清零丢失计时并继续正常倒数")
+    func countdownBriefFaceLossUnderToleranceContinues() {
+        var c = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c, startTime: 10) // beat3 at t=14
+
+        // 14.2 丢脸，14.45（0.25s < 0.5s）恢复
+        _ = c.handle(.facePresence(false), now: 14.2)
+        #expect(c.handle(.tick, now: 14.4).isEmpty)
+        #expect(c.handle(.facePresence(true), now: 14.45).isEmpty)
+
+        // 即使到达 14.8（原丢脸时刻 + 0.6s > 0.5s）也不得误回退 waitingForFace
+        _ = c.handle(.phraseFinished(.beat3), now: 14.6)
+        #expect(c.handle(.tick, now: 14.8).isEmpty)
+        #expect(c.state == .countingDown(beat: .three, beatStartedAt: 14, audioDone: true))
+
+        // 满 1s 正常推进到 beat2
+        let eNext = c.handle(.tick, now: 15.0)
+        #expect(c.state == .countingDown(beat: .two, beatStartedAt: 15.0, audioDone: false))
+        #expect(eNext.contains { if case .playPhrase(.beat2, interruptible: false) = $0 { return true }; return false })
+    }
+
+    @Test("US5 Quickstart 7.3: 倒数中丢脸超过 0.5s 完整清理并提示「你在哪呀？」，回来后重新问「准备好了吗？」")
+    func countdownFaceLossOverToleranceWaitsAndReasksOnReturn() {
+        var c = PhotoFlowController()
+        _ = advanceToCountingDown(controller: &c, startTime: 10) // beat3 at t=14
+
+        _ = c.handle(.facePresence(false), now: 14.2)
+        let eLost = c.handle(.tick, now: 14.8) // 0.6s > 0.5s
+        #expect(c.state == .waitingForFace(deadline: 24.8, confirmed: false))
+        #expect(eLost.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eLost.contains { if case .countdownKeywordListening(false) = $0 { return true }; return false })
+        #expect(eLost.contains { if case .releaseReplies(let t) = $0 { return t == .infinity }; return false })
+        #expect(eLost.contains { if case .mouthDetection(false) = $0 { return true }; return false })
+        #expect(eLost.contains { if case .resumeGestures = $0 { return true }; return false })
+        #expect(eLost.contains { if case .playPhrase(.whereAreYou, interruptible: true) = $0 { return true }; return false })
+        #expect(eLost.contains { if case .showPrompt("你在哪呀？") = $0 { return true }; return false })
+
+        // 人脸回来 → 重新进入 awaitingReady(asks: 1) 并问「准备好了吗？」
+        let eReturn = c.handle(.facePresence(true), now: 17.0)
+        guard case .awaitingReady(let confirm) = c.state else {
+            Issue.record("Expected awaitingReady after face returns from countdown loss, got \(c.state)")
+            return
+        }
+        #expect(confirm.asks == 1)
+        #expect(eReturn.contains { if case .mouthDetection(true) = $0 { return true }; return false })
+        #expect(eReturn.contains { if case .suspendGestures = $0 { return true }; return false })
+        #expect(eReturn.contains { if case .playPhrase(.askReady, interruptible: true) = $0 { return true }; return false })
+        #expect(eReturn.contains { if case .showPrompt("准备好了吗？") = $0 { return true }; return false })
+    }
+
+    @Test("US5 SC-008: 相册权限被拒时无论是否有人脸均 0 次进入确认环节或开启预览")
+    func permissionDeniedNeverEntersConfirmOrPreview() {
+        for facePresent in [true, false] {
+            var c = PhotoFlowController()
+            _ = c.handle(.facePresence(facePresent), now: 10)
+            _ = c.handle(.command(.photo), now: 10)
+            _ = c.handle(.assistantSpeechEnded, now: 11)
+            let effects = c.handle(.permission(.denied), now: 12)
+
+            #expect(c.state == .idle)
+            #expect(effects.contains { if case .playPhrase(.noPermission, interruptible: true) = $0 { return true }; return false })
+            #expect(effects.contains { if case .showSettingsButton = $0 { return true }; return false })
+            #expect(effects.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.permissionDenied) && a.asks == 0 }; return false })
+
+            // SC-008 核心断言：0 次进入确认或取景
+            #expect(!effects.contains { if case .showPreview(true) = $0 { return true }; return false })
+            #expect(!effects.contains { if case .mouthDetection(true) = $0 { return true }; return false })
+            #expect(!effects.contains { if case .suspendGestures = $0 { return true }; return false })
+            #expect(!effects.contains { if case .playPhrase(.askReady, interruptible: true) = $0 { return true }; return false })
+            #expect(!effects.contains { if case .playPhrase(.whereAreYou, interruptible: true) = $0 { return true }; return false })
+        }
+    }
+
+    @Test("US5 PF-6: waitingForFace(confirmed:false/true) 收到 muted 与 interrupted 成对清理预览、提示与形象动作")
+    func waitingForFaceInterruptedAndMutedCleanup() {
+        // 1) waitingForFace(confirmed: false) + muted
+        var c1 = PhotoFlowController()
+        let eWait1 = advanceToAwaitingReady(controller: &c1, facePresent: false, startTime: 10)
+        #expect(eWait1.contains { if case .showPrompt("你在哪呀？") = $0 { return true }; return false })
+        let eMuted = c1.handle(.muted, now: 15)
+        #expect(c1.state == .idle)
+        #expect(eMuted.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eMuted.contains { if case .showPreview(false) = $0 { return true }; return false })
+        #expect(eMuted.contains { if case .showPrompt(nil) = $0 { return true }; return false })
+        #expect(eMuted.contains { if case .endAvatarCue = $0 { return true }; return false })
+        #expect(eMuted.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.muted) }; return false })
+
+        // 2) waitingForFace(confirmed: true) + interrupted
+        var c2 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c2, facePresent: true, startTime: 10)
+        _ = c2.handle(.facePresence(false), now: 13)
+        _ = c2.handle(.command(.photoReady), now: 13.5)
+        _ = c2.handle(.assistantSpeechEnded, now: 14)
+        let eInterrupted = c2.handle(.interrupted, now: 16)
+        #expect(c2.state == .idle)
+        #expect(eInterrupted.contains { if case .stopPhrase = $0 { return true }; return false })
+        #expect(eInterrupted.contains { if case .showPreview(false) = $0 { return true }; return false })
+        #expect(eInterrupted.contains { if case .showPrompt(nil) = $0 { return true }; return false })
+        #expect(eInterrupted.contains { if case .endAvatarCue = $0 { return true }; return false })
+        #expect(eInterrupted.contains { if case .record(let a) = $0 { return a.outcome == .cancelled(.interrupted) }; return false })
+    }
+
+    @Test("US5 C5 竞态回归：离画说完「好了」在命令到达前回画仍放行；在画内遇无口型杂音后低头离画仍拦截")
+    func readyFaceTransitionRaceDuringSpeechAndCommand() {
+        // 1) 离画说完「好了」→ 命令到达前走回画面 → 说话期间无人脸，放行并直接倒数
+        var c1 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c1, facePresent: true, startTime: 10)
+        _ = c1.handle(.facePresence(false), now: 13.0)
+        _ = c1.handle(.userSpeechStarted, now: 13.2)
+        _ = c1.handle(.userSpeechEnded, now: 13.5)
+        // 模型返回 <cmd:photoReady> 前用户已走回画面
+        _ = c1.handle(.facePresence(true), now: 13.7)
+        _ = c1.handle(.command(.photoReady), now: 13.8)
+        let eStart = c1.handle(.assistantSpeechEnded, now: 14.0)
+        #expect(c1.state == .countingDown(beat: .three, beatStartedAt: 14.0, audioDone: false))
+        #expect(eStart.contains { if case .playPhrase(.beat3, interruptible: false) = $0 { return true }; return false })
+
+        // 2) 人在画面内时电视杂音触发（无口型）→ 命令到达前用户恰好低头离画 → 说话期间有人脸，C5 仍拦截
+        var c2 = PhotoFlowController()
+        _ = advanceToAwaitingReady(controller: &c2, facePresent: true, startTime: 10)
+        _ = c2.handle(.userSpeechStarted, now: 13.2)
+        _ = c2.handle(.userSpeechEnded, now: 13.5)
+        _ = c2.handle(.facePresence(false), now: 13.7)
+        #expect(c2.handle(.command(.photoReady), now: 13.8).isEmpty)
+        _ = c2.handle(.assistantSpeechEnded, now: 14.0)
+        guard case .awaitingReady(let confirm) = c2.state else {
+            Issue.record("Expected to remain awaitingReady when ambient voice occurred while face was present")
+            return
+        }
+        #expect(!confirm.readyPending)
+    }
 }

@@ -74,35 +74,20 @@ struct PhotoFlowOverlaysView: View {
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
-            // 4. 无相册权限时的设置引导条
+            // 4. 无相册权限时的设置引导条（T046）
             if coordinator.showSettingsButton {
                 VStack {
                     Spacer()
-                    HStack(spacing: 12) {
-                        Image(systemName: "photo.badge.exclamationmark")
-                            .foregroundStyle(.yellow)
-                        Text("未获得相册写入权限")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white)
-                        Button("前往设置") {
+                    PhotoPermissionBanner(
+                        onOpenSettings: {
                             openSystemSettings()
                             coordinator.dismissSettingsButton()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        Button {
+                        },
+                        onDismiss: {
                             coordinator.dismissSettingsButton()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.white.opacity(0.8))
                         }
-                        .buttonStyle(.plain)
-                    }
+                    )
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
                     .padding(.bottom, 112)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
