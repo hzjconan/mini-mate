@@ -171,16 +171,28 @@
 | R5 方向 | 通过 | 修正后预览为镜像，拍照结果为竖屏正向不镜像；带文字纸可正向阅读 |
 | R9 冒烟（US1） / 精调阈值（US3 / US6） | US1 冒烟通过。初值会在微笑时误判；调参后单人近/远说话、安静、微笑、只张嘴复测通过。离线重放调参后 per-frame 触发占比：说话近 0.696 / 远 0.880；安静、微笑、只张嘴在 8 份样本中均为 0 | 当前默认：ARKit `0.4s/12/0.04/0.12 + reversal≥1`；Vision `0.5s/3/0.15/0.35 + reversal≥1`，epsilon 0.01。US3/US6 多人每类 20 次精调仍待做 |
 | R10 Vision 关键点负载 | 用户确认口型检测 + 取景预览连续运行约 3–5 分钟且期间间歇说话：预览 13 fps / 渲染 60 fps / 感知 60 fps / thermal nominal / CPU 65% | 感知与渲染未受影响；相较只开预览 CPU 56%，口型 Vision 负载约增加 9 个 CPU 百分点。US1 冒烟口径暂不需要降到 8 Hz；后续正式场景仍按 quickstart 完整时长复测 |
-| R11 远距 ARKit 追踪稳定性 | 1–1.5 m 正对 1 分钟丢失 0 次；侧身 1 分钟丢失 1 次 | 单人冒烟中 ARKit 足够稳定；多人场景仍待 US6 实测 |
-| D1 / D3 / D12 兜底最终方案 | D1 采用方案 B（`currentFrame` 兜底）；D3 采用方案 A（离屏影子实体）；D12 当前不启用 Vision 兜底判断“人在画面中” | D1/D3 已有真机数据支撑；D12 基于 US1 单人 R11，US6 多人若出现异常再重新评估 Vision 兜底 |
-| SC-002 触发正确数 / 10 | 待填 | |
-| SC-003 误触发数 / 20 | 待填 | |
-| SC-004 \|M_shutter\| p50 / p90 | 待填 | |
-| SC-005 追踪中断最大值 | 待填 | |
-| SC-006 取消正确数 / 10；"等一下"回到确认 / 5；"茄子"跟喊照常拍照 / 10 | 待填 | |
-| SC-007 合影重叠次数 | 待填 | |
-| SC-010 M_photoStart p50 | 待填 | |
-| SC-011 "准备好了"开始倒数 / 10；"还没好"误开始 / 10 | 待填 | |
-| SC-012 再问间隔与放弃时机 | 待填 | |
-| SC-013 画面内喊停停止 / 10；环境声误停 / 10 | 待填 | |
-| SC-014 多人合影重叠次数；"你在哪呀"误提示次数 | 待填 | |
+| R11 远距 ARKit 追踪稳定性 | 1–1.5 m 正对 1 分钟丢失 0 次；侧身 1 分钟丢失 1 次；US6 多人场景在确认/倒数期融合已开启的 Vision 口型流人脸数 | 单人冒烟中 ARKit 足够稳定；US6 不改动 ARKit `maximumNumberOfTrackedFaces = 1`，由 `PhotoFlowRunner` 融合 `arkitFaceTracked \|\| (mouthTask != nil && visionFaceCount > 0)` 防止主脸离画误停倒数（`waitingForFace` 仍仅用 ARKit，零额外 Vision 算力） |
+| D1 / D3 / D12 兜底最终方案 | D1 采用方案 B（`currentFrame`，`1080×1440`）；D3 采用方案 A（离屏影子实体 + 程序化工作室 IBL）；D12 保持 ARKit 单脸 + 倒数/确认期复用 12 Hz（`serious` 8 Hz / `critical` 0 Hz）Vision 口型与多人存在融合 | D1/D3 已有真机量化数据支撑；D3 在 US4 实测发现 `RealityRenderer` 不带 `RealityView` 默认 IBL 后补挂程序化工作室 IBL 解决暗淡；D12 已在 US6 验收通过 |
+| SC-002 触发正确数 / 10 | US2 真机功能验收通过（未另存量化分布 CSV） | 涵盖多种自然说法触发 `<cmd:photo>`；Persona 明确禁止模型自数或自说“咔嚓” |
+| SC-003 误触发数 / 20 | US2 真机功能验收通过（未另存量化分布 CSV） | 仅提到“拍照”相关词汇时不误触发 `<cmd:photo>` |
+| SC-004 \|M_shutter\| p50 / p90 | US2 真机实测 `\|M_shutter\|` 范围 `35–58 ms`（未另存完整分位数 CSV） | 落盘前已将 `CapturedPhoto.timestamp` 从 `referenceDate`（2001）规范为 Unix（1970）基准 |
+| SC-005 追踪中断最大值 | US1–US6 真机全程未观察到拍照导致的 ARSession 中断（未另存量化分布 CSV） | `currentFrame` 取帧不暂停/不重配 `ARSession`，符合 FR-010 |
+| SC-006 取消正确数 / 10；"等一下"回到确认 / 5；"茄子"跟喊照常拍照 / 10 | US2 / US3 真机功能验收通过（未另存量化分布 CSV） | 倒数期采用端侧 `OnDeviceCountdownKeywordListener`（离线模式）+ 口型双门槛喊停，并暂挂云端拾音防串话 |
+| SC-007 合影重叠次数 | US4 真机功能验收通过（未另存量化分布 CSV） | `CornerPlacement` 按 30% 四角避让、四角全占缩至 20% 最小重叠角；原图与合影版同事务落盘相册并支持大图切换 |
+| SC-010 M_photoStart p50 | US2 真机功能验收通过（未另存量化分布 CSV） | `PhotoFlowRunner` 指标与 `PhotoDebugPanel` 导出链路均已落地 |
+| SC-011 "准备好了"开始倒数 / 10；"还没好"误开始 / 10 | US3 / US5 真机功能验收通过（未另存量化分布 CSV） | 覆盖 C5/C7–C11；US5 补齐 `currentTurnHadFaceDuringSpeech` 守卫离画说“好了”及命令延迟竞态 |
+| SC-012 再问间隔与放弃时机 | US3 / US5 真机功能验收通过（未另存量化分布 CSV） | 5 s 再问、最多 5 次、无人脸等待与超时放弃均经单测与真机验收 |
+| SC-013 画面内喊停停止 / 10；环境声误停 / 10 | US3 真机功能验收通过（未另存量化分布 CSV） | 覆盖倒数期口型 + 端侧关键词双门槛喊停，并补齐注视期 `ARKitMouthMotionTracker`（0.45 s 宽限）挡电视人声 |
+| SC-014 多人合影重叠次数；"你在哪呀"误提示次数 | US6 真机功能验收通过（未另存量化分布 CSV） | 2–3 人同框单人离画不误停、非主脸人员喊停生效、多人脸避让与 `maxFaceCount` 全程峰值统计均经 T049 集成测试与 T050 真机验收 |
+
+## Phase 4–9 实测与收尾补充（2026-12-10）
+
+- **US2–US6 关键真机修正（均已回写代码并验收）**：
+  - **时间基准对齐**：`CapturedPhoto.timestamp` 为 `referenceDate`（2001），进入 `PhotoFlowRunner` 与相册 `creationDate` 前统一转为 Unix（1970）基准，避免落盘年份与耗时指标偏差。
+  - **外放回声防护**：共享 `AudioIO` 播放外部预置倒数语音时，`RealtimeTextConversationEngine` 检查 `audioIO.isPlaying` 自动将 `voiceGate` 抬升至 `.playback`，阻断倒数语音触发回声自答。
+  - **离屏快照光照**：`RealityRenderer` 不继承 `RealityView` 默认环境光，离屏 `shadowRoot` 补充程序化工作室 `ImageBasedLightComponent` + `sRGB` 输出，消除合影版小瓜暗淡发黑；比心锚点微调至 `0.37` 对齐胸前双手。
+  - **权限与人脸边界**：系统相册权限被拒后由独立 `PhotoPermissionBanner` 展示去设置入口并在 `15 s` 后自动收起；`.onChange(of: scenePhase)` 仅在 `.background` 时中断流程，系统授权弹窗触发的 `.inactive` 不取消拍照（RN-6 / D9）。
+  - **多人存在融合**：保持 `ARFaceTrackingConfiguration.maximumNumberOfTrackedFaces = 1` 不动（零影响 002 视线与热预算），在确认与倒数期复用已开启的 Vision 口型流做双源人脸存在融合，并维护 `mouthGeneration` 重入保护与流 EOF 清理。
+- **T052 隐私日志审计（FR-019 / RN-7）**：静态扫描 `MMPhoto`、`App/MiniMate/Photo`、`PhotoDebugPanel` 与 `ARKitPerceptionSource+PhotoCapture/+MouthActivity`，无图像日志输出，调试面板 3 个导出方法仅含数值、分辨率、耗时、状态与错误文本，零像素/图像数据。
+- **T051 边界情况验收（2026-12-10）**：倒数中途断网（切飞行模式）与首次系统相册授权弹窗（`.inactive` 停留后点允许）均已真机实测通过；热态降频因 Xcode 27 Devices 窗口移除 Thermal State 条件模拟入口未做强注热态真机演练，以 `MouthVisionRatePolicyTests` 单测（`12 / 12 / 8 / 0 Hz`）与 `PhotoCaptureRuntime.isSubscriberDue`（`serious`/`critical` 钳制 `10 fps`）代码路径核查确认。
+

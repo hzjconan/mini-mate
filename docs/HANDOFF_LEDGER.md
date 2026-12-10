@@ -64,6 +64,7 @@
 
 ## 3. 近期关键契约变更（滚动保留最近 5–8 项）
 
+- `[005-phase9-polish]` 完成 `005-voice-photo` 最终收尾 Phase 9（T051–T053）全量完结：T052 全链路静态审计零图像日志/导出（FR-019/RN-7）；T051 倒数中断网与首次系统授权弹窗（`.inactive`）真机实测通过，热态降频（预览 `10 fps`、Vision 口型 `12/8/0 Hz`）因 Xcode 27 移除 Thermal State 条件入口以单测与代码核查确认；T053 回写 `specs/005-voice-photo/research.md` 全阶段实测与 `docs/tech-selection.md` `v3.13`（§4.12 保留前置自拍不属于“看图”并回写 D1/D3/D12 实测结论）；2 轮独立复审 `Approved`。
 - `[005-phase8-us6-multiperson]` 完成 005 Phase 8 / US6 多人（T049–T050，SC-014）并获本地测试与真机验收：保持 `ARKitPerceptionSource` 单脸追踪不变，`PhotoFlowRunner` 融合 `arkitFaceTracked || (mouthTask != nil && visionFaceCount > 0)` 并维护 `mouthGeneration` 重入复核与流 EOF 兜底清理（1A）；全程统计并回写 `PhotoAttempt.maxFaceCount`（2A）；补齐 T049 4 组多人端到端集成测试（一人离画继续、全员离画停倒数、Vision 次要人脸喊停含闭嘴负向对照、3/4 角人脸像素级避让与 20% 缩放）；Round 2 独立复审 `Approved`。
 - `[005-phase7-us5-face-permission]` 完成 005 Phase 7 / US5 不在画面与权限被拒（T045–T048，T047 按 R11/D12 结论免做）并获真机验收：`ConfirmState` 新增 `currentTurnHadFaceDuringSpeech` 按本轮说话期间是否有人脸界定 C5 防误触边界（修复离画说「好了」及命令延迟竞态）；3 条进入 `waitingForFace` 路径统一发 `.showPrompt("你在哪呀？")`；抽离独立 `PhotoPermissionBanner` 并在 `PhotoFlowCoordinator` 增 15 s 自动收起（手动关闭/去设置/新拍照/`stop()` 取消）；补齐 T045 7 组确定性单测；Round 2 独立复审 `Approved`。
 - `[003-conversation-length]` 修复笑话/故事/编内容概率性被“日常简短”规则截断：`persona.md` 明确日常闲聊 1–3 句且“完整讲完优先于简短”，覆盖用户明确要求与小瓜主动提议被接受；`Persona` 拍照 command 的“短/简短”显式限定不外溢；`GreetingContextTracker` 将固定问候后接受讲笑话/故事提议视同明确要求；同步 003/005/009 契约、产品口径与验收 quickstart；Round 3 独立复审零阻断，全量 `swift test` 10 个 bundle 共 840 tests 通过。

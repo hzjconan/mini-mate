@@ -158,9 +158,9 @@ description: "语音拍照的任务列表"
 
 ## Phase 9: Polish
 
-- [ ] T051 [P] 边界情况手测：热状态 `serious` / `critical` 下小窗与口型检测降频；倒数中断网；授权弹窗期间流程不被取消
-- [ ] T052 [P] 日志检查：不含图像数据（FR-019、RN-7）
-- [ ] T053 实测结论写入 `research.md`；`docs/tech-selection.md` 4.12 注明前置自拍不属于"看图"，并回写取帧方式结论
+- [x] T051 [P] 边界情况手测：热状态 `serious` / `critical` 下小窗与口型检测降频；倒数中断网；授权弹窗期间流程不被取消
+- [x] T052 [P] 日志检查：不含图像数据（FR-019、RN-7）
+- [x] T053 实测结论写入 `research.md`；`docs/tech-selection.md` 4.12 注明前置自拍不属于"看图"，并回写取帧方式结论
 
 ---
 
