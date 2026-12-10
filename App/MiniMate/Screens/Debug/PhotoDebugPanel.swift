@@ -528,13 +528,14 @@ private final class PhotoDebugPanelModel {
         return lines.joined(separator: "\n")
     }
 
-    /// 拍照流程指标导出（US2 / US3，严守 RN-7 零图像数据）。
+    /// 拍照流程指标导出（US2 / US3 / US4，严守 RN-7 零图像数据）。
     private func exportPhotoAttemptLines() -> [String] {
         let attempts = scene.photoFlowCoordinator.recentAttempts
         var lines: [String] = [
             "",
             "## 拍照流程指标（PhotoAttempt，最多 20 条，不含图像）",
             "- 口型监听开关：\(scene.photoFlowCoordinator.isMouthListeningEnabled ? "已开启" : "已关闭")",
+            "- 合影版开关：\(scene.photoFlowCoordinator.isCompositeEnabled ? "已开启" : "已关闭")",
         ]
         guard !attempts.isEmpty else {
             lines.append("- 暂无拍照流程记录")
@@ -542,16 +543,17 @@ private final class PhotoDebugPanelModel {
         }
         lines += [
             "",
-            "| # | outcome | asks | confirm | stops | stopLatency(R7) | ambientIgnored | photoStart | shutter |",
-            "|---:|---|---:|---:|---:|---|---:|---:|---:|",
+            "| # | outcome | composite | asks | confirm | stops | stopLatency(R7) | ambientIgnored | photoStart | shutter |",
+            "|---:|---|---|---:|---:|---:|---|---:|---:|---:|",
         ]
         for (index, attempt) in attempts.enumerated() {
             let outcome = PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)
+            let compositeText = compositeLabel(attempt.compositeOK)
             let confirmText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.confirmDuration)
             let stopLatencies = PhotoAttemptMetricsFormatter.formatStopLatencies(attempt.stopLatency)
             let photoStartText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)
             let shutterText = PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs)
-            lines.append("| \(index + 1) | \(outcome) | \(attempt.asks) | \(confirmText) | \(attempt.countdownStops) | \(stopLatencies) | \(attempt.ambientVoiceIgnored) | \(photoStartText) | \(shutterText) |")
+            lines.append("| \(index + 1) | \(outcome) | \(compositeText) | \(attempt.asks) | \(confirmText) | \(attempt.countdownStops) | \(stopLatencies) | \(attempt.ambientVoiceIgnored) | \(photoStartText) | \(shutterText) |")
         }
         return lines
     }
@@ -613,6 +615,14 @@ private func formatSeconds(_ value: TimeInterval) -> String {
     String(format: "%.2f s", value)
 }
 
+private func compositeLabel(_ value: Bool?) -> String {
+    switch value {
+    case true: return "ok"
+    case false: return "no"
+    case nil: return "—"
+    }
+}
+
 private func thermalLabel(_ state: ProcessInfo.ThermalState) -> String {
     switch state {
     case .nominal: return "nominal"
@@ -635,9 +645,10 @@ struct PhotoDebugPanel: View {
 
     var body: some View {
         List {
-            Section("语音拍照流程（US2 / US3）") {
+            Section("语音拍照流程（US2 / US3 / US4）") {
                 LabeledContent("流程活跃", value: scene.photoFlowCoordinator.isPhotoFlowActive ? "是" : "否")
                 LabeledContent("口型监听", value: scene.photoFlowCoordinator.isMouthListeningEnabled ? "已开启" : "已关闭")
+                LabeledContent("合影版", value: scene.photoFlowCoordinator.isCompositeEnabled ? "已开启" : "已关闭")
                 LabeledContent("当前提示", value: scene.photoFlowCoordinator.promptText ?? "—")
                 LabeledContent("预览浮窗", value: scene.photoFlowCoordinator.isPreviewVisible ? "显示" : "隐藏")
 
@@ -666,7 +677,7 @@ struct PhotoDebugPanel: View {
                     DisclosureGroup("PhotoAttempt 指标（\(scene.photoFlowCoordinator.recentAttempts.count)）") {
                         ForEach(scene.photoFlowCoordinator.recentAttempts, id: \.id) { attempt in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)) · asks \(attempt.asks) · stops \(attempt.countdownStops) · ambient \(attempt.ambientVoiceIgnored)")
+                                Text("\(PhotoAttemptMetricsFormatter.outcomeLabel(attempt.outcome)) · composite \(compositeLabel(attempt.compositeOK)) · asks \(attempt.asks) · stops \(attempt.countdownStops) · ambient \(attempt.ambientVoiceIgnored)")
                                     .font(.caption.monospaced())
                                 Text("confirm \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.confirmDuration)) · photoStart \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.photoStart)) · shutter \(PhotoAttemptMetricsFormatter.formatMilliseconds(attempt.shutterAbs))")
                                     .font(.caption2.monospaced())
@@ -692,7 +703,7 @@ struct PhotoDebugPanel: View {
                 DisclosureGroup("全部格式（\(model.videoFormats.count)）") {
                     ForEach(Array(model.videoFormats.enumerated()), id: \.offset) { pair in
                         let format = pair.element
-                        Text("\(pair.offset): \(format.width)×\(format.height) @ \(format.framesPerSecond) fps · hires \(format.isRecommendedForHighResolutionFrameCapturing) · HDR \(format.isVideoHDRSupported) · current \(format.isCurrent)")
+                        Text(verbatim: "\(pair.offset): \(format.width)×\(format.height) @ \(format.framesPerSecond) fps · hires \(format.isRecommendedForHighResolutionFrameCapturing) · HDR \(format.isVideoHDRSupported) · current \(format.isCurrent)")
                             .font(.caption.monospaced())
                     }
                 }
@@ -776,7 +787,7 @@ struct PhotoDebugPanel: View {
                 if !model.snapshotRecords.isEmpty {
                     DisclosureGroup("快照记录（\(model.snapshotRecords.count)）") {
                         ForEach(model.snapshotRecords) { record in
-                            Text("\(record.outputWidth)×\(record.outputHeight) · \(formatMilliseconds(record.durationMilliseconds)) ms · entities \(record.synchronizedEntityCount) · skel \(record.copiedSkeletalPoseCount) · blend \(record.copiedBlendShapeCount) · heart \(record.includedHeartEffect)\(record.error.map { " · \($0)" } ?? "")")
+                            Text(verbatim: "\(record.outputWidth)×\(record.outputHeight) · \(formatMilliseconds(record.durationMilliseconds)) ms · entities \(record.synchronizedEntityCount) · skel \(record.copiedSkeletalPoseCount) · blend \(record.copiedBlendShapeCount) · heart \(record.includedHeartEffect)\(record.error.map { " · \($0)" } ?? "")")
                                 .font(.caption.monospaced())
                         }
                     }

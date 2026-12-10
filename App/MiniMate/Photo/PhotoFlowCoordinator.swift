@@ -62,9 +62,9 @@ private struct UnavailableMouthActivitySource: MouthActivitySource {
     }
 }
 
-/// App 层语音拍照流程协调器（005 Phase 5 / US2 + US3）。
-/// Phase 5 开启 `enableMouthListening: true`（倒数期口型 + 人声双门槛喊停），
-/// 保持 `enableComposite: false`（合影版留给 Phase 6 / US4）。
+/// App 层语音拍照流程协调器（005 Phase 6 / US2 + US3 + US4）。
+/// 开启 `enableMouthListening: true`（倒数期口型 + 人声双门槛喊停），
+/// 接入真实离屏快照器时开启 `enableComposite: true`（合影版同事务保存与大图切换）。
 @MainActor
 @Observable
 final class PhotoFlowCoordinator {
@@ -76,6 +76,7 @@ final class PhotoFlowCoordinator {
     private(set) var showSettingsButton = false
     private(set) var isPhotoFlowActive = false
     private(set) var isMouthListeningEnabled = false
+    private(set) var isCompositeEnabled = false
     private(set) var recentAttempts: [PhotoAttempt] = []
 
     @ObservationIgnored private let clock: any MMCore.Clock
@@ -105,6 +106,7 @@ final class PhotoFlowCoordinator {
     func configure(
         captureSource: (any PhotoCaptureSource)?,
         mouthSource: (any MouthActivitySource)?,
+        snapshotter: (any AvatarSnapshotter)? = nil,
         onCueEvent: @escaping (ConversationEvent) -> Void,
         onGestureSuspendChanged: @escaping (Bool) -> Void,
         onHoldReplies: @escaping () -> Void,
@@ -123,6 +125,8 @@ final class PhotoFlowCoordinator {
 
         let resolvedCapture: any PhotoCaptureSource = captureSource ?? UnavailablePhotoCaptureSource()
         let resolvedMouth: any MouthActivitySource = mouthSource ?? UnavailableMouthActivitySource()
+        let compositeEnabled = snapshotter != nil
+        let resolvedSnapshotter: any AvatarSnapshotter = snapshotter ?? FakeAvatarSnapshotter()
 
         #if os(iOS)
         let library: any PhotoLibraryWriter = PhotosLibraryWriter()
@@ -166,18 +170,19 @@ final class PhotoFlowCoordinator {
             clock: clock,
             capture: resolvedCapture,
             mouth: resolvedMouth,
-            snapshotter: FakeAvatarSnapshotter(),
+            snapshotter: resolvedSnapshotter,
             library: library,
             voice: voice,
             feedback: feedback,
             gestures: gestures,
             replies: replies,
             countdownKeywords: countdownKeywords,
-            enableComposite: false,
+            enableComposite: compositeEnabled,
             enableMouthListening: true
         )
         self.runner = runner
         self.isMouthListeningEnabled = true
+        self.isCompositeEnabled = compositeEnabled
 
         let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
         let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
@@ -272,6 +277,7 @@ final class PhotoFlowCoordinator {
 
         runner = nil
         isMouthListeningEnabled = false
+        isCompositeEnabled = false
         isPreviewVisible = false
         promptText = nil
         thumbnailResult = nil

@@ -96,6 +96,8 @@ public final class AvatarOffscreenSnapshotter {
     private let device: MTLDevice
     private let shadowRoot: Entity
     private let shadowCamera: PerspectiveCamera
+    private let iblEntity = Entity()
+    private var hasConfiguredEnvironmentLight = false
     private var dynamicHeartClone: Entity?
 
     public init(avatarRenderer: RealityKitAvatarRenderer, framing: AvatarFraming) throws {
@@ -129,6 +131,7 @@ public final class AvatarOffscreenSnapshotter {
             }
         }
 
+        renderer.entities.append(iblEntity)
         renderer.entities.append(shadowRoot)
         renderer.entities.append(shadowCamera)
         renderer.activeCamera = shadowCamera
@@ -143,6 +146,11 @@ public final class AvatarOffscreenSnapshotter {
         }
 
         let startedAt = ProcessInfo.processInfo.systemUptime
+        await ensureStudioEnvironmentLightIfNeeded()
+        if Task.isCancelled {
+            throw CancellationError()
+        }
+
         // 500 ms 预算从 snapshot 入口开始；completion、timeout、cancel 通过 gate 单次生效。
         let gate = RenderCompletionGate()
         Task.detached(priority: .userInitiated) {
@@ -284,9 +292,96 @@ public final class AvatarOffscreenSnapshotter {
         }
     }
 
+    /// `RealityView` 默认自带中性工作室环境光（IBL），而 `RealityRenderer` 默认无 IBL，
+    /// 仅靠克隆过来的顶光会导致下巴、眼底与衣服暗部发黑发灰。首次快照时一次性生成柔和工作室 IBL 并挂到影子树。
+    private func ensureStudioEnvironmentLightIfNeeded() async {
+        guard !hasConfiguredEnvironmentLight else { return }
+        hasConfiguredEnvironmentLight = true
+
+        if let studioImage = Self.makeStudioEquirectangularImage() {
+            do {
+                let cube = try await TextureResource(
+                    cubeFromEquirectangular: studioImage,
+                    quality: .fast,
+                    faceSize: 32,
+                    options: TextureResource.CreateOptions(semantic: .color)
+                )
+                let environment = try await EnvironmentResource(
+                    cube: cube,
+                    options: EnvironmentResource.CreateOptions()
+                )
+                var ibl = ImageBasedLightComponent(source: .single(environment), intensityExponent: 0.45)
+                ibl.inheritsRotation = true
+                iblEntity.components.set(ibl)
+                shadowRoot.components.set(ImageBasedLightReceiverComponent(imageBasedLight: iblEntity))
+                return
+            } catch {
+                // 回退到柔和无阴影补光，保证离屏快照不因 IBL 生成失败而中断
+            }
+        }
+
+        installFallbackFillLights()
+    }
+
+    private func installFallbackFillLights() {
+        let frontFill = DirectionalLight()
+        frontFill.light.intensity = 1100
+        frontFill.shadow = nil
+        frontFill.transform.rotation = simd_quatf(angle: .pi / 9, axis: [1, 0, 0])
+        iblEntity.addChild(frontFill)
+
+        let leftFill = DirectionalLight()
+        leftFill.light.intensity = 650
+        leftFill.shadow = nil
+        leftFill.transform.rotation = simd_quatf(angle: .pi / 3, axis: [0, 1, 0])
+        iblEntity.addChild(leftFill)
+
+        let rightFill = DirectionalLight()
+        rightFill.light.intensity = 650
+        rightFill.shadow = nil
+        rightFill.transform.rotation = simd_quatf(angle: -.pi / 3, axis: [0, 1, 0])
+        iblEntity.addChild(rightFill)
+    }
+
+    /// 程序生成 64×32 中性柔光工作室等距柱状环境贴图（顶光偏亮、地坪柔和反射，不引入额外资源文件）。
+    private static func makeStudioEquirectangularImage() -> CGImage? {
+        let width = 64
+        let height = 32
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ),
+        let gradient = CGGradient(
+            colorsSpace: colorSpace,
+            colors: [
+                CGColor(colorSpace: colorSpace, components: [0.98, 0.98, 0.99, 1.0])!,
+                CGColor(colorSpace: colorSpace, components: [0.90, 0.91, 0.93, 1.0])!,
+                CGColor(colorSpace: colorSpace, components: [0.78, 0.80, 0.84, 1.0])!,
+            ] as CFArray,
+            locations: [0.0, 0.52, 1.0]
+        ) else {
+            return nil
+        }
+
+        context.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: 0, y: CGFloat(height)),
+            end: CGPoint(x: 0, y: 0),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+        )
+        return context.makeImage()
+    }
+
     private func makeCGImage(fromBGRATexture texture: MTLTexture) -> CGImage? {
         let width = texture.width
         let height = texture.height
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard width > 0, height > 0,
               let context = CGContext(
                   data: nil,
@@ -294,7 +389,7 @@ public final class AvatarOffscreenSnapshotter {
                   height: height,
                   bitsPerComponent: 8,
                   bytesPerRow: width * 4,
-                  space: CGColorSpaceCreateDeviceRGB(),
+                  space: colorSpace,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ),
               let data = context.data

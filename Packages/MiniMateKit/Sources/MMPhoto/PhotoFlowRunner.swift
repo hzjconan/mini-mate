@@ -24,6 +24,7 @@ public actor PhotoFlowRunner {
     private let visionMouthParams: SpeakingMotionParams
     private let tickInterval: Duration
     private let snapshotTimeout: Duration
+    private let snapshotPixelHeight: Int
 
     public nonisolated let cueEvents: AsyncStream<ConversationEvent>
     private let cueContinuation: AsyncStream<ConversationEvent>.Continuation
@@ -64,7 +65,8 @@ public actor PhotoFlowRunner {
         arkitMouthParams: SpeakingMotionParams = .arkitDefault,
         visionMouthParams: SpeakingMotionParams = .visionDefault,
         tickInterval: Duration = .milliseconds(50),
-        snapshotTimeout: Duration = .milliseconds(500)
+        snapshotTimeout: Duration = .milliseconds(500),
+        snapshotPixelHeight: Int = 768
     ) {
         self.controller = PhotoFlowController(script: script)
         self.clock = clock
@@ -84,6 +86,7 @@ public actor PhotoFlowRunner {
         self.visionMouthParams = visionMouthParams
         self.tickInterval = tickInterval
         self.snapshotTimeout = snapshotTimeout
+        self.snapshotPixelHeight = snapshotPixelHeight
 
         let (cueStream, cueCont) = AsyncStream<ConversationEvent>.makeStream()
         self.cueEvents = cueStream
@@ -384,6 +387,7 @@ public actor PhotoFlowRunner {
         let snapshotter = snapshotter
         let enableComposite = enableComposite
         let snapshotTimeout = snapshotTimeout
+        let snapshotPixelHeight = snapshotPixelHeight
         let clock = clock
 
         captureTask = Task { [weak self] in
@@ -400,7 +404,7 @@ public actor PhotoFlowRunner {
                 guard enableComposite else { return (nil, nil) }
                 return await Self.captureSnapshotWithTimeout(
                     snapshotter: snapshotter,
-                    pixelHeight: 512,
+                    pixelHeight: snapshotPixelHeight,
                     timeout: snapshotTimeout,
                     clock: clock
                 )

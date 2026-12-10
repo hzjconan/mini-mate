@@ -174,7 +174,7 @@ final class AvatarScene {
     #endif
 
     @ObservationIgnored private let renderer: RealityKitAvatarRenderer
-    @ObservationIgnored private var photoSnapshotterForDebug: AvatarOffscreenSnapshotter?
+    @ObservationIgnored private var photoSnapshotter: AvatarOffscreenSnapshotter?
     let photoFlowCoordinator = PhotoFlowCoordinator()
     @ObservationIgnored private var isPhotoProbeGestureSuspended = false
     @ObservationIgnored private var isPhotoFlowGestureSuspended = false
@@ -350,9 +350,12 @@ final class AvatarScene {
 
     func load() async {
         do {
-            photoSnapshotterForDebug = nil
+            photoSnapshotter = nil
+            capabilities = nil
+            avatarFraming = nil
             capabilities = try await renderer.load(named: "minimate")
             frameCamera()
+            photoSnapshotter = nil
             #if DEBUG
             if let tag = debugPoseTag {
                 renderer.debugPoseAction(tag, at: debugPoseFraction)
@@ -428,9 +431,14 @@ final class AvatarScene {
             refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
             applyPowerProfileIfNeeded()
         }
+        let snapshotterAdapter = AvatarSnapshotAdapter { [weak self] in
+            guard let self else { throw AvatarOffscreenSnapshotError.rendererUnavailable }
+            return try self.makeOrReusePhotoSnapshotter()
+        }
         photoFlowCoordinator.configure(
             captureSource: source as? PhotoCaptureSource,
             mouthSource: source as? MouthActivitySource,
+            snapshotter: snapshotterAdapter,
             onCueEvent: { [weak self] event in
                 self?.injectConversationEvent(event)
             },
@@ -784,18 +792,22 @@ final class AvatarScene {
         powerDiagnosticsTask = nil
     }
 
-    // MARK: - 005 US1 拍照技术探针 seam
+    // MARK: - 005 离屏快照复用与拍照探针 seam
 
-    func makePhotoSnapshotterForDebug() throws -> AvatarOffscreenSnapshotter {
-        if let photoSnapshotterForDebug {
-            return photoSnapshotterForDebug
+    func makeOrReusePhotoSnapshotter() throws -> AvatarOffscreenSnapshotter {
+        if let photoSnapshotter {
+            return photoSnapshotter
         }
         guard capabilities != nil, let avatarFraming else {
             throw AvatarOffscreenSnapshotError.rendererUnavailable
         }
         let snapshotter = try AvatarOffscreenSnapshotter(avatarRenderer: renderer, framing: avatarFraming)
-        photoSnapshotterForDebug = snapshotter
+        photoSnapshotter = snapshotter
         return snapshotter
+    }
+
+    func makePhotoSnapshotterForDebug() throws -> AvatarOffscreenSnapshotter {
+        try makeOrReusePhotoSnapshotter()
     }
 
     /// 口型探针开启期间按正式拍照口径让出手势 Vision；关闭时必须立即恢复当前能耗档案。

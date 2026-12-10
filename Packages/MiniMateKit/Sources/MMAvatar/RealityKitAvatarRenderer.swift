@@ -381,9 +381,11 @@ public final class RealityKitAvatarRenderer: AvatarRenderer {
     private func updateHeartEffectAnchor(for model: Entity) {
         let bounds = model.visualBounds(recursive: true, relativeTo: root)
         guard bounds.extents.y > 0 else { return }
+        // Q 版小瓜含头顶呆毛总高 1.0：下巴约在 0.50、双手与胸口约在 0.35–0.40；
+        // 锚点取 0.37，配合 HeartEffect 上浮 +0.02 后峰值正好停在双手捧心的胸前位置，不遮挡嘴部。
         heartEffectAnchor = SIMD3<Float>(
             (bounds.min.x + bounds.max.x) / 2,
-            bounds.min.y + bounds.extents.y * 0.565,
+            bounds.min.y + bounds.extents.y * 0.37,
             bounds.max.z + 0.12
         )
     }

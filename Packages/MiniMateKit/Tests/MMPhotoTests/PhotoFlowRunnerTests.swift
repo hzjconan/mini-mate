@@ -3,15 +3,20 @@ import Foundation
 import MMCore
 import MMPerception
 import Testing
+import UniformTypeIdentifiers
 @testable import MMPhoto
 
 private actor StubCaptureSource: PhotoCaptureSource {
     let captureMethod: CaptureMethod = .highResolution
     private let result: Result<CapturedPhoto, any Error>
+    private let delay: Duration
     private(set) var captureCount = 0
+    private(set) var startedAt: Date?
+    private(set) var finishedAt: Date?
 
-    init(result: Result<CapturedPhoto, any Error>) {
+    init(result: Result<CapturedPhoto, any Error>, delay: Duration = .zero) {
         self.result = result
+        self.delay = delay
     }
 
     nonisolated func previewFrames(maxFPS: Double) -> AsyncStream<PreviewFrame> {
@@ -20,7 +25,43 @@ private actor StubCaptureSource: PhotoCaptureSource {
 
     func capture() async throws -> CapturedPhoto {
         captureCount += 1
+        startedAt = Date()
+        if delay > .zero {
+            try await Task.sleep(for: delay)
+        }
+        finishedAt = Date()
         return try result.get()
+    }
+}
+
+private actor DelayedAvatarSnapshotter: AvatarSnapshotter {
+    enum StubError: Error, Sendable {
+        case renderFailed
+    }
+
+    private let delay: Duration
+    private let shouldFail: Bool
+    private let base = FakeAvatarSnapshotter()
+    private(set) var requestedPixelHeights: [Int] = []
+    private(set) var startedAt: Date?
+    private(set) var finishedAt: Date?
+
+    init(delay: Duration = .zero, shouldFail: Bool = false) {
+        self.delay = delay
+        self.shouldFail = shouldFail
+    }
+
+    func snapshot(pixelHeight: Int) async throws -> AvatarSnapshot {
+        requestedPixelHeights.append(pixelHeight)
+        startedAt = Date()
+        if delay > .zero {
+            try await Task.sleep(for: delay)
+        }
+        finishedAt = Date()
+        if shouldFail {
+            throw StubError.renderFailed
+        }
+        return try await base.snapshot(pixelHeight: pixelHeight)
     }
 }
 
@@ -250,11 +291,12 @@ struct PhotoFlowRunnerTests {
         }
     }
 
-    @Test("enableComposite: true 时原图与合影版在同一事务内写入")
+    @Test("US4/T042: enableComposite: true 时原图与合影版在同一事务内写入，格式随数据传递且默认请求 768px 快照")
     func compositeEnabledWritesBothOriginalAndComposite() async throws {
+        let captureDate = Date()
         let photo = CapturedPhoto(
             image: makeTestImage(),
-            timestamp: Date().timeIntervalSinceReferenceDate,
+            timestamp: captureDate.timeIntervalSinceReferenceDate,
             method: .highResolution,
             faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
         )
@@ -312,11 +354,291 @@ struct PhotoFlowRunnerTests {
         ctrlCont.finish()
         await runTask.value
 
+        #expect(await snapshotter.requestedPixelHeights == [768])
         #expect(library.writes.count == 1)
-        #expect(library.writes[0].composite != nil)
+        let write = library.writes[0]
+        #expect(!write.original.data.isEmpty)
+        #expect(write.original.uti == .heic || write.original.uti == .jpeg)
+        guard let composite = write.composite else {
+            Issue.record("expected composite image to be written in same transaction")
+            return
+        }
+        #expect(!composite.data.isEmpty)
+        #expect(composite.uti == .heic || composite.uti == .jpeg)
+        #expect(write.original.uti == composite.uti)
+        #expect(abs(write.creationDate.timeIntervalSince(captureDate)) < 2)
+
+        let thumbnail = effects.compactMap { if case .showThumbnail(let r) = $0 { return r }; return nil }.first
+        #expect(thumbnail?.composite != nil)
+        #expect(thumbnail?.compositeFailure == nil)
+
         let record = effects.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
         #expect(record?.outcome == .saved)
         #expect(record?.compositeOK == true)
+    }
+
+    @Test("US4/T042: 快照超时（AS-4）时优雅降级只写原图，记录 compositeFailure 且流程正常完成")
+    func compositeSnapshotTimeoutFallsBackToOriginalOnly() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let slowSnapshotter = DelayedAvatarSnapshotter(delay: .seconds(5))
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: slowSnapshotter,
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: true,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20),
+            snapshotTimeout: .milliseconds(40)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task {
+            var list: [PhotoFlowEffect] = []
+            for await effect in runner.uiEffects {
+                list.append(effect)
+                if case .record = effect { break }
+            }
+            return list
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(80))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+
+        let effects = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+
+        #expect(library.writes.count == 1)
+        #expect(library.writes[0].composite == nil)
+        let thumbnail = effects.compactMap { if case .showThumbnail(let r) = $0 { return r }; return nil }.first
+        #expect(thumbnail?.composite == nil)
+        #expect(thumbnail?.compositeFailure == "snapshot_timeout")
+        let record = effects.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
+        #expect(record?.outcome == .saved)
+        #expect(record?.compositeOK == false)
+    }
+
+    @Test("US4/T042: 快照抛错时优雅降级只写原图，记录 compositeFailure 且流程正常完成")
+    func compositeSnapshotFailureFallsBackToOriginalOnly() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+        let failingSnapshotter = DelayedAvatarSnapshotter(shouldFail: true)
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: failingSnapshotter,
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: true,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task {
+            var list: [PhotoFlowEffect] = []
+            for await effect in runner.uiEffects {
+                list.append(effect)
+                if case .record = effect { break }
+            }
+            return list
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(80))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+
+        let effects = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+
+        #expect(library.writes.count == 1)
+        #expect(library.writes[0].composite == nil)
+        let thumbnail = effects.compactMap { if case .showThumbnail(let r) = $0 { return r }; return nil }.first
+        #expect(thumbnail?.composite == nil)
+        #expect(thumbnail?.compositeFailure != nil)
+        let record = effects.compactMap { if case .record(let a) = $0 { return a }; return nil }.first
+        #expect(record?.outcome == .saved)
+        #expect(record?.compositeOK == false)
+    }
+
+    @Test("US4/T042: enableComposite: true 下相册写入失败时两张均不写入并落入 saveFailed")
+    func compositeSaveFailureEmitsSaveFailed() async throws {
+        enum DiskError: Error { case writeFailed }
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo))
+        let library = InMemoryLibraryWriter(authorization: .authorized, saveError: DiskError.writeFailed)
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: FakeAvatarSnapshotter(),
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: true,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(80))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .failed(.saveFailed))
+        #expect(library.writes.isEmpty)
+    }
+
+    @Test("US4/T042 (RN-3/AS-1): capture 与 snapshot 同一时刻并行启动而非串行等待")
+    func captureAndSnapshotRunInParallel() async throws {
+        let photo = CapturedPhoto(
+            image: makeTestImage(),
+            timestamp: Date().timeIntervalSinceReferenceDate,
+            method: .highResolution,
+            faceRects: [CGRect(x: 0.25, y: 0.25, width: 0.3, height: 0.3)]
+        )
+        let capture = StubCaptureSource(result: .success(photo), delay: .milliseconds(120))
+        let snapshotter = DelayedAvatarSnapshotter(delay: .milliseconds(120))
+        let library = InMemoryLibraryWriter(authorization: .authorized)
+
+        let runner = PhotoFlowRunner(
+            script: CountdownScript(beatInterval: 0.05, thumbnailDuration: 0.08),
+            clock: SystemClock(),
+            capture: capture,
+            mouth: StubMouthSource(),
+            snapshotter: snapshotter,
+            library: library,
+            voice: SilentCountdownVoice(),
+            feedback: FakeAudioFeedback(),
+            gestures: FakeGestureSuspending(),
+            replies: FakeReplyHolding(),
+            enableComposite: true,
+            enableMouthListening: false,
+            tickInterval: .milliseconds(20)
+        )
+
+        let (convStream, convCont) = AsyncStream<ConversationEvent>.makeStream()
+        let (percStream, percCont) = AsyncStream<PerceptionFeatures>.makeStream()
+        let (ctrlStream, ctrlCont) = AsyncStream<PhotoControlEvent>.makeStream()
+
+        let uiTask = Task<PhotoAttempt?, Never> {
+            for await effect in runner.uiEffects {
+                if case .record(let attempt) = effect { return attempt }
+            }
+            return nil
+        }
+        let runTask = Task {
+            await runner.run(conversation: convStream, perception: percStream, controls: ctrlStream)
+        }
+
+        percCont.yield(makeFaceFeatures(tracked: true))
+        try await Task.sleep(for: .milliseconds(30))
+        convCont.yield(.assistantCommand(.photo))
+        convCont.yield(.assistantSpeechEnded)
+        try await Task.sleep(for: .milliseconds(80))
+        convCont.yield(.assistantCommand(.photoReady))
+        convCont.yield(.assistantSpeechEnded)
+
+        let attempt = await uiTask.value
+        convCont.finish()
+        percCont.finish()
+        ctrlCont.finish()
+        await runTask.value
+
+        #expect(attempt?.outcome == .saved)
+        #expect(attempt?.compositeOK == true)
+        let captureStart = try #require(await capture.startedAt)
+        let captureFinish = try #require(await capture.finishedAt)
+        let snapshotStart = try #require(await snapshotter.startedAt)
+        let snapshotFinish = try #require(await snapshotter.finishedAt)
+        // 并行执行时，两者的时间区间必定重叠（彼此都在对方结束前已启动）
+        #expect(captureStart < snapshotFinish)
+        #expect(snapshotStart < captureFinish)
     }
 
     @Test("captureFailed 与 saveFailed 正确落入失败终态")

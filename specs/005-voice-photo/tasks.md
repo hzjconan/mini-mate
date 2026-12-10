@@ -114,9 +114,9 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第五节。
 
-- [ ] T039 [P] [US3] `PhotoFlowControllerTests` 增加：确认环节各行；PF-2、PF-4、PF-5、PF-9–PF-14；photo-flow.md 测试要求中的全部竞态与组合场景
-- [ ] T040 [US3] `PhotoFlowController` / Runner 实现确认环节与倒数停止（research D6、D11）；Runner 接入 `MouthActivitySource` + `SpeakingMotionDetector`（RN-5）、`GestureSuspending`、`ReplyHolding`
-- [ ] T041 [US3] 真机执行 quickstart 第五节：记录 SC-006、SC-011（"还没好"部分）、SC-012、SC-013 与 R7；单人 R9 精调，阈值写回 `SpeakingMotionParams` 默认值
+- [x] T039 [P] [US3] `PhotoFlowControllerTests` 增加：确认环节各行；PF-2、PF-4、PF-5、PF-9–PF-14；photo-flow.md 测试要求中的全部竞态与组合场景
+- [x] T040 [US3] `PhotoFlowController` / Runner 实现确认环节与倒数停止（research D6、D11）；Runner 接入 `MouthActivitySource` + `SpeakingMotionDetector`（RN-5）、`GestureSuspending`、`ReplyHolding`
+- [x] T041 [US3] 真机执行 quickstart 第五节：记录 SC-006、SC-011（"还没好"部分）、SC-012、SC-013 与 R7；单人 R9 精调，阈值写回 `SpeakingMotionParams` 默认值
 
 ---
 
@@ -126,9 +126,9 @@ description: "语音拍照的任务列表"
 
 **Independent Test**：quickstart 第六节。
 
-- [ ] T042 [P] [US4] `PhotoFlowRunnerTests` 增加：快照超时 / 失败时只写原图；成功时两张同一事务写入，格式随数据传递
-- [ ] T043 [US4] App `AvatarSnapshotAdapter`；Runner 在 `capture` 时并行快照（RN-3），`saving` 中合成并写入两张；`PhotoViewer` 支持真实 / 合影切换
-- [ ] T044 [US4] 真机执行 quickstart 第六节，记录 SC-007
+- [x] T042 [P] [US4] `PhotoFlowRunnerTests` 增加：快照超时 / 失败时只写原图；成功时两张同一事务写入，格式随数据传递
+- [x] T043 [US4] App `AvatarSnapshotAdapter`；Runner 在 `capture` 时并行快照（RN-3），`saving` 中合成并写入两张；`PhotoViewer` 支持真实 / 合影切换
+- [x] T044 [US4] 真机执行 quickstart 第六节，记录 SC-007
 
 ---
 

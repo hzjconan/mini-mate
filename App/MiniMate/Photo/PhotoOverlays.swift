@@ -45,7 +45,7 @@ struct PhotoFlowOverlaysView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
 
-            // 3. 右下角成片缩略图（独立于大图，4 秒后自动消失）
+            // 3. 右下角成片缩略图（独立于大图，4 秒后自动消失；有合影版时优先展示合影版）
             if let thumbnail = coordinator.thumbnailResult {
                 VStack {
                     Spacer()
@@ -54,7 +54,7 @@ struct PhotoFlowOverlaysView: View {
                         Button {
                             coordinator.openFullScreen()
                         } label: {
-                            Image(decorative: thumbnail.original, scale: 1)
+                            Image(decorative: thumbnail.composite ?? thumbnail.original, scale: 1)
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: 76, height: 102)
@@ -112,16 +112,15 @@ struct PhotoFlowOverlaysView: View {
         .animation(.easeInOut(duration: 0.22), value: coordinator.thumbnailResult != nil)
         .animation(.easeInOut(duration: 0.22), value: coordinator.showSettingsButton)
         .fullScreenCover(
-            isPresented: Binding(
-                get: { coordinator.fullScreenResult != nil },
-                set: { if !$0 { coordinator.dismissFullScreen() } }
+            item: Binding<PresentedPhoto?>(
+                get: { coordinator.fullScreenResult.map(PresentedPhoto.init) },
+                set: { if $0 == nil { coordinator.dismissFullScreen() } }
             )
-        ) {
-            if let result = coordinator.fullScreenResult {
-                PhotoFullScreenViewer(result: result) {
-                    coordinator.dismissFullScreen()
-                }
+        ) { presented in
+            PhotoFullScreenViewer(result: presented.result) {
+                coordinator.dismissFullScreen()
             }
+            .id(presented.id)
         }
     }
 
@@ -165,27 +164,85 @@ private struct PhotoPreviewFloatingCard: View {
     }
 }
 
+private struct PresentedPhoto: Identifiable {
+    let id: ObjectIdentifier
+    let result: PhotoSaveResult
+
+    init(result: PhotoSaveResult) {
+        self.id = ObjectIdentifier(result.original)
+        self.result = result
+    }
+}
+
 private struct PhotoFullScreenViewer: View {
+    private enum PhotoVariant: Int, Hashable {
+        case composite = 0
+        case original = 1
+    }
+
     let result: PhotoSaveResult
     let onDismiss: () -> Void
+    @State private var selectedVariant: PhotoVariant
+
+    init(result: PhotoSaveResult, onDismiss: @escaping () -> Void) {
+        self.result = result
+        self.onDismiss = onDismiss
+        _selectedVariant = State(initialValue: result.composite != nil ? .composite : .original)
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             Color.black.ignoresSafeArea()
 
-            Image(decorative: result.original, scale: 1)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 30))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.white)
-                    .padding(20)
+            if let composite = result.composite {
+                TabView(selection: $selectedVariant) {
+                    photoPage(image: composite)
+                        .tag(PhotoVariant.composite)
+                    photoPage(image: result.original)
+                        .tag(PhotoVariant.original)
+                }
+                #if os(iOS)
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                #endif
+            } else {
+                photoPage(image: result.original)
             }
-            .accessibilityLabel("关闭大图")
+
+            VStack {
+                HStack {
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 30))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(.white)
+                            .padding(20)
+                    }
+                    .accessibilityLabel("关闭大图")
+                }
+                Spacer()
+                if result.composite != nil {
+                    Picker("照片版本", selection: $selectedVariant) {
+                        Text("合影版").tag(PhotoVariant.composite)
+                        Text("真实版").tag(PhotoVariant.original)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 220)
+                    .padding(6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 32)
+                }
+            }
         }
+        .onChange(of: result.composite != nil) { _, hasComposite in
+            selectedVariant = hasComposite ? .composite : .original
+        }
+    }
+
+    private func photoPage(image: CGImage) -> some View {
+        Image(decorative: image, scale: 1)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
