@@ -147,6 +147,18 @@ struct FoundationalTests {
         #expect(full.contains("严禁输出任何 </...> 闭合标签"))
         #expect(full.contains("<user:calm><emo:gentle>今天辛苦啦。<act:nod>先歇会儿吧。"))
         #expect(full.contains("用户偏好简短回答。"))
+        #expect(full.contains("日常闲聊时话不多"))
+        #expect(full.contains("完整讲完优先于简短"))
+        #expect(full.contains("你主动提议这些内容且用户接受时"))
+        #expect(full.contains("一次性讲完整个内容"))
+        #expect(full.contains("只适用于拍照流程"))
+        if let storyRuleIndex = full.range(of: "完整讲完优先于简短")?.lowerBound,
+           let photoScopeIndex = full.range(of: "只适用于拍照流程")?.lowerBound
+        {
+            #expect(photoScopeIndex > storyRuleIndex)
+        } else {
+            Issue.record("故事长度规则或拍照简短规则作用域说明缺失")
+        }
 
         for u in UserEmotion.allCases {
             #expect(full.contains(u.rawValue))

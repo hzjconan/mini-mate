@@ -36,6 +36,10 @@ struct GreetingContextTrackerTests {
         #expect(suffix?.contains("直接顺着该问题继续互动") == true)
         #expect(suffix?.contains("不要只泛泛确认") == true)
         #expect(suffix?.contains("知道啦") == true)
+        #expect(suffix?.contains("如果末尾问题是在提议讲笑话、讲故事或编内容") == true)
+        #expect(suffix?.contains("视同用户明确要求该内容") == true)
+        #expect(suffix?.contains("必须一次性完整讲完") == true)
+        #expect(suffix?.contains("不受日常闲聊 1–3 句限制") == true)
         #expect(suffix?.contains("表示否定") == true)
     }
 

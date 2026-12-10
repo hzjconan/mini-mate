@@ -98,7 +98,7 @@ public struct Persona: Sendable, Equatable {
         return try parse(markdown: content)
     }
 
-    /// 标签协议说明（逐字对齐 `contracts/tag-protocol.md:60-80`；枚举列表从 `MMCore` `allCases` 动态拼接防漂移）。
+    /// 标签协议说明（逐字对齐 `contracts/tag-protocol.md`；枚举列表从 `MMCore` `allCases` 动态拼接防漂移）。
     public static func tagProtocolInstructions(includeCommandInstructions: Bool = true) -> String {
         let userEmotions = UserEmotion.allCases.map(\.rawValue).joined(separator: ", ")
         let emotions = EmotionTag.allCases.map(\.rawValue).joined(separator: ", ")
@@ -129,6 +129,7 @@ public struct Persona: Sendable, Equatable {
                 "   - 用户只是喊\"茄子\"、笑出声或说了无关的话，既不是\"准备好了\"也不是\"取消\"：绝对不要插入任何指令（包括 <cmd:photoReady>、<cmd:photo> 和 <cmd:photoCancel>），也绝对不要说\"咔嚓\"\"拍好了\"\"茄子\"，只轻松简短回应一句即可；",
                 "   - 用户明确表示不拍了（\"不拍了\"\"不想拍了\"\"先不拍了\"\"不用拍了\"\"算了\"\"不要了\"\"取消\"\"退出拍照\"），无论之前暂停或重问过几次，都必须插入 <cmd:photoCancel>，并且一定要说一句简短的确认（如\"好，不拍啦\"）。",
                 "   拍照由 App 完成，你看不到照片，不要描述或评价照片内容。",
+                "   以上第 6 条里的“短”“简短”只适用于拍照流程；与拍照无关的回答仍按前文长度规则，讲笑话、讲故事或编内容必须完整讲完。",
             ])
         }
 

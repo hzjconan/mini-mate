@@ -54,7 +54,7 @@
 | `name` | `String` | "小瓜" |
 | `description` | `String` | 性格与说话风格 |
 | `addressUserAs` | `String` | 对用户的称呼 |
-| `rules` | `[String]` | 如"每次回答 1–3 句""不使用表情符号" |
+| `rules` | `[String]` | 如"日常闲聊每次回答 1–3 句，故事/笑话完整讲完""不使用表情符号" |
 
 源文件 `Resources/persona.md`；与标签协议说明一起组成会话 instructions。
 
