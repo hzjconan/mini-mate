@@ -199,10 +199,12 @@ extension MemoryStore {
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
     public func moodSessions() throws -> [MoodSessionSnapshot] {
-        try context.fetch(FetchDescriptor<ConversationSession>()).map {
-            MoodSessionSnapshot(id: $0.id, startedAt: $0.startedAt, endedAt: $0.endedAt,
-                                userEmotions: $0.turns.sorted { $0.index < $1.index }.map(\.userEmotion))
-        }
+        try context.fetch(FetchDescriptor<ConversationSession>())
+            .filter { $0.mode != "imported" }
+            .map {
+                MoodSessionSnapshot(id: $0.id, startedAt: $0.startedAt, endedAt: $0.endedAt,
+                                    userEmotions: $0.turns.sorted { $0.index < $1.index }.map(\.userEmotion))
+            }
     }
     public func memorySession(id: UUID) throws -> MemorySessionSnapshot? {
         guard let session = try findSession(id) else { return nil }
@@ -252,9 +254,243 @@ extension MemoryStore {
                     }
                 }
                 session.isSummarized = true
+                _ = try applyRetentionInTransaction()
             }
             committed = true
         }
         return MaintenanceResult(sessionID: sessionID, kind: kind, coveredTurns: coveredTurns, committed: committed)
+    }
+
+    private func retentionSnapshots() throws -> [RetentionSessionSnapshot] {
+        let sessions = try context.fetch(FetchDescriptor<ConversationSession>())
+        let summaries = try context.fetch(FetchDescriptor<SessionSummary>())
+        var summariesBySessionID: [UUID: [RetentionSummarySnapshot]] = [:]
+        for summary in summaries {
+            guard let sessionID = summary.session?.id else { continue }
+            summariesBySessionID[sessionID, default: []].append(
+                RetentionSummarySnapshot(id: summary.id, kind: summary.kind, createdAt: summary.createdAt)
+            )
+        }
+        return sessions.map { session in
+            RetentionSessionSnapshot(
+                id: session.id,
+                startedAt: session.startedAt,
+                endedAt: session.endedAt,
+                mode: session.mode,
+                isSummarized: session.isSummarized,
+                turnCount: session.turns.count,
+                summaries: summariesBySessionID[session.id] ?? []
+            )
+        }
+    }
+
+    @discardableResult
+    func applyRetentionInTransaction() throws -> RetentionPlan {
+        let plan = MemoryRetentionPolicy().plan(sessions: try retentionSnapshots())
+        guard !plan.isEmpty else { return plan }
+
+        if !plan.deletedSummaryIDs.isEmpty {
+            let deletedSummarySet = Set(plan.deletedSummaryIDs)
+            for summary in try context.fetch(FetchDescriptor<SessionSummary>())
+                where deletedSummarySet.contains(summary.id)
+            {
+                context.delete(summary)
+            }
+        }
+
+        if !plan.deletedSessionIDs.isEmpty {
+            let deletedSessionSet = Set(plan.deletedSessionIDs)
+            for session in try context.fetch(FetchDescriptor<ConversationSession>())
+                where deletedSessionSet.contains(session.id)
+            {
+                context.delete(session)
+            }
+        }
+
+        return plan
+    }
+
+    @discardableResult
+    public func applyRetention() throws -> RetentionPlan {
+        var plan = RetentionPlan(deletedSessionIDs: [], deletedSummaryIDs: [])
+        try write {
+            plan = try applyRetentionInTransaction()
+        }
+        return plan
+    }
+
+    public func exportArchive(now: Date) throws -> MemoryArchive {
+        let categoryRank = Dictionary(
+            uniqueKeysWithValues: MemoryFactCategory.allCases.enumerated().map { ($0.element.rawValue, $0.offset) }
+        )
+        let exportedFacts = try memoryFacts()
+            .filter { !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map { fact in
+                ArchivedFact(
+                    category: MemoryFactCategory(rawCategory: fact.category).rawValue,
+                    key: fact.key,
+                    content: fact.content,
+                    createdAt: fact.createdAt,
+                    lastConfirmedAt: fact.lastConfirmedAt
+                )
+            }
+            .sorted { lhs, rhs in
+                let rankA = categoryRank[lhs.category] ?? categoryRank.count
+                let rankB = categoryRank[rhs.category] ?? categoryRank.count
+                if rankA != rankB { return rankA < rankB }
+                let keyA = FactMerger.normalizeExistingKey(lhs.key)
+                let keyB = FactMerger.normalizeExistingKey(rhs.key)
+                if keyA != keyB { return keyA < keyB }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.content < rhs.content
+            }
+
+        let exportedSummaries = try memorySummaries()
+            .filter { $0.kind == "final" }
+            .map { ArchivedSummary(text: $0.text, createdAt: $0.createdAt) }
+            .sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+                return lhs.text < rhs.text
+            }
+
+        return MemoryArchive(
+            exportedAt: now,
+            facts: exportedFacts,
+            summaries: exportedSummaries
+        )
+    }
+
+    public func importArchive(_ archive: MemoryArchive, at now: Date) throws -> MemoryImportResult {
+        _ = now
+        var result = MemoryImportResult()
+        try write {
+            let batchID = UUID()
+
+            // IM-1..IM-4: 长期事实合并
+            let existingFacts = try context.fetch(FetchDescriptor<MemoryFact>())
+            var activeByKey: [String: [MemoryFact]] = [:]
+            for fact in existingFacts where !fact.isObsolete {
+                activeByKey[FactMerger.normalizeExistingKey(fact.key), default: []].append(fact)
+            }
+
+            for archived in archive.facts {
+                let normalizedKey = FactMerger.normalizeExistingKey(archived.key)
+                let normalizedCategory = FactMerger.normalizeCategory(archived.category)
+                let normalizedContent = FactMerger.normalizeContent(archived.content)
+                let locals = activeByKey[normalizedKey] ?? []
+
+                if locals.isEmpty {
+                    // IM-1
+                    let inserted = MemoryFact(StoredFact(
+                        id: UUID(),
+                        category: normalizedCategory,
+                        key: normalizedKey,
+                        content: normalizedContent,
+                        sourceSessionID: batchID,
+                        createdAt: archived.createdAt,
+                        lastConfirmedAt: archived.lastConfirmedAt,
+                        isObsolete: false
+                    ))
+                    context.insert(inserted)
+                    activeByKey[normalizedKey] = [inserted]
+                    result.factsInserted += 1
+                } else if let sameContent = locals.first(where: { $0.content == normalizedContent }) {
+                    // IM-2
+                    if archived.lastConfirmedAt > sameContent.lastConfirmedAt {
+                        sameContent.lastConfirmedAt = archived.lastConfirmedAt
+                        result.factsUpdated += 1
+                    } else {
+                        result.factsSkipped += 1
+                    }
+                } else {
+                    // IM-3 vs IM-4
+                    let localMaxConfirmed = locals.map(\.lastConfirmedAt).max() ?? .distantPast
+                    if archived.lastConfirmedAt > localMaxConfirmed {
+                        for old in locals {
+                            old.isObsolete = true
+                        }
+                        let inserted = MemoryFact(StoredFact(
+                            id: UUID(),
+                            category: normalizedCategory,
+                            key: normalizedKey,
+                            content: normalizedContent,
+                            sourceSessionID: batchID,
+                            createdAt: archived.createdAt,
+                            lastConfirmedAt: archived.lastConfirmedAt,
+                            isObsolete: false
+                        ))
+                        context.insert(inserted)
+                        activeByKey[normalizedKey] = [inserted]
+                        result.factsUpdated += 1
+                    } else {
+                        result.factsSkipped += 1
+                    }
+                }
+            }
+
+            // IM-5 & IM-6: 会话摘要合并（整秒对齐去重，符合 1A 决议）
+            struct SummaryDedupKey: Hashable {
+                let text: String
+                let epochSecond: Int64
+            }
+            func dedupKey(text: String, createdAt: Date) -> SummaryDedupKey {
+                SummaryDedupKey(
+                    text: text,
+                    epochSecond: Int64(createdAt.timeIntervalSince1970.rounded(.towardZero))
+                )
+            }
+
+            var existingFinalKeys = Set(
+                try context.fetch(FetchDescriptor<SessionSummary>())
+                    .filter { $0.kind == "final" }
+                    .map { dedupKey(text: $0.text, createdAt: $0.createdAt) }
+            )
+
+            var insertedSummaries: [(summaryID: UUID, sessionID: UUID)] = []
+            for archived in archive.summaries {
+                let text = archived.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let key = dedupKey(text: text, createdAt: archived.createdAt)
+                if existingFinalKeys.contains(key) {
+                    result.summariesSkipped += 1
+                    continue
+                }
+                let placeholderSessionID = UUID()
+                let placeholderSession = ConversationSession(StoredSession(
+                    id: placeholderSessionID,
+                    startedAt: archived.createdAt,
+                    endedAt: archived.createdAt,
+                    vendor: "import",
+                    mode: "imported",
+                    isSummarized: true
+                ))
+                context.insert(placeholderSession)
+
+                let summaryID = UUID()
+                let summaryModel = SessionSummary(StoredSummary(
+                    id: summaryID,
+                    kind: "final",
+                    text: text,
+                    firstTurn: 0,
+                    lastTurn: 0,
+                    createdAt: archived.createdAt
+                ), session: placeholderSession)
+                context.insert(summaryModel)
+
+                existingFinalKeys.insert(key)
+                insertedSummaries.append((summaryID: summaryID, sessionID: placeholderSessionID))
+                result.summariesInserted += 1
+            }
+
+            // IM-7: 同一事务内执行保留策略；被删除摘要含随占位会话级联删除者
+            let plan = try applyRetentionInTransaction()
+            let deletedSummarySet = Set(plan.deletedSummaryIDs)
+            let deletedSessionSet = Set(plan.deletedSessionIDs)
+            let notRetained = insertedSummaries.filter {
+                deletedSummarySet.contains($0.summaryID) || deletedSessionSet.contains($0.sessionID)
+            }.count
+            result.summariesInserted -= notRetained
+            result.summariesNotRetained = notRetained
+        }
+        return result
     }
 }

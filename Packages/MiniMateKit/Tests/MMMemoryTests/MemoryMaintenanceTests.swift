@@ -467,4 +467,112 @@ extension MemoryMaintenanceTests {
             #expect(try s.pendingMemorySessionIDs().count == 1)
         }
     }
+
+    @Test func finalCommitAppliesRetentionAndRollsBackAllDeletionsOnFailure() throws {
+        let s = try MemoryStore(inMemory: true)
+        var sessionIDs: [UUID] = []
+
+        // Create 3 ended sessions chronologically first
+        for idx in 1...3 {
+            let sid = UUID()
+            sessionIDs.append(sid)
+            let start = fixtureDate.addingTimeInterval(Double(idx * 100))
+            let end = start.addingTimeInterval(50)
+            try s.start(sid, at: start, vendor: "fixture", mode: "online")
+            try s.append(fixtureTurn(idx), to: sid)
+            try s.end(sid, at: end)
+        }
+
+        // Rolling commit on session 1 does NOT trigger retention cleanup
+        #expect(try s.commitMemory(
+            sessionID: sessionIDs[0],
+            kind: "rolling",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "阶段1", facts: [], obsolete: []),
+            at: fixtureDate.addingTimeInterval(120)
+        ).committed)
+        #expect(try s.memorySummaries().map(\.kind) == ["rolling"])
+
+        // Final commit on session 1 removes its own rolling summary in the same transaction
+        #expect(try s.commitMemory(
+            sessionID: sessionIDs[0],
+            kind: "final",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "总结1", facts: [ExtractedFact(category: "profile", key: "k1", content: "v1")], obsolete: []),
+            at: fixtureDate.addingTimeInterval(150)
+        ).committed)
+        #expect(try s.memorySummaries().map(\.text) == ["总结1"])
+
+        // Commit final on session 2 -> 2 finals total
+        #expect(try s.commitMemory(
+            sessionID: sessionIDs[1],
+            kind: "final",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "总结2", facts: [], obsolete: []),
+            at: fixtureDate.addingTimeInterval(250)
+        ).committed)
+        #expect(try s.memorySummaries().count == 2)
+
+        // Commit final on session 3 -> evicts oldest final ("总结1"), keeping 2 finals; session 1 still kept (3 total sessions)
+        #expect(try s.commitMemory(
+            sessionID: sessionIDs[2],
+            kind: "final",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "总结3", facts: [], obsolete: []),
+            at: fixtureDate.addingTimeInterval(350)
+        ).committed)
+        #expect(try s.memorySummaries().map(\.text).sorted() == ["总结2", "总结3"])
+        #expect(try s.memorySession(id: sessionIDs[0]) != nil)
+
+        // Now create session 4 chronologically and commit a rolling summary
+        let s4 = UUID()
+        sessionIDs.append(s4)
+        try s.start(s4, at: fixtureDate.addingTimeInterval(400), vendor: "fixture", mode: "online")
+        try s.append(fixtureTurn(4), to: s4)
+        try s.end(s4, at: fixtureDate.addingTimeInterval(450))
+        #expect(try s.commitMemory(
+            sessionID: s4,
+            kind: "rolling",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "阶段4", facts: [], obsolete: []),
+            at: fixtureDate.addingTimeInterval(420)
+        ).committed)
+        #expect(try s.memorySession(id: sessionIDs[0]) != nil)
+
+        // Inject beforeSave failure on 4th final -> summary, facts, isSummarized, rolling deletion, and session 1 cascade deletion ALL roll back
+        let countsBeforeFail = try s.tableCounts()
+        let summariesBeforeFail = try s.memorySummaries()
+        let factsBeforeFail = try s.memoryFacts()
+        s.beforeSave = { throw TurnRecorderTests.Injected.failed }
+        #expect(throws: TurnRecorderTests.Injected.self) {
+            _ = try s.commitMemory(
+                sessionID: s4,
+                kind: "final",
+                coveredTurns: 1,
+                extraction: MemoryExtraction(summary: "总结4", facts: [ExtractedFact(category: "profile", key: "k4", content: "v4")], obsolete: []),
+                at: fixtureDate.addingTimeInterval(450)
+            )
+        }
+        #expect(try s.tableCounts() == countsBeforeFail)
+        #expect(try s.memorySummaries() == summariesBeforeFail)
+        #expect(try s.memoryFacts() == factsBeforeFail)
+        #expect(try s.memorySession(id: sessionIDs[0]) != nil)
+        #expect(try s.memorySession(id: s4)?.isSummarized == false)
+        s.beforeSave = nil
+
+        // Real 4th final commit -> session 1 (4th oldest summarized) is cascade-deleted; session 4's rolling is deleted; only finals 3 & 4 remain; facts preserved
+        #expect(try s.commitMemory(
+            sessionID: s4,
+            kind: "final",
+            coveredTurns: 1,
+            extraction: MemoryExtraction(summary: "总结4", facts: [ExtractedFact(category: "profile", key: "k4", content: "v4")], obsolete: []),
+            at: fixtureDate.addingTimeInterval(450)
+        ).committed)
+        #expect(try s.memorySession(id: sessionIDs[0]) == nil)
+        #expect(try s.memorySession(id: sessionIDs[1]) != nil)
+        #expect(try s.memorySession(id: sessionIDs[2]) != nil)
+        #expect(try s.memorySession(id: s4) != nil)
+        #expect(try s.memorySummaries().map(\.text).sorted() == ["总结3", "总结4"])
+        #expect(try s.memoryFacts().map(\.key).sorted() == ["k1", "k4"])
+    }
 }

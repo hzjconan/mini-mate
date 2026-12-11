@@ -2,6 +2,7 @@ import MMConversation
 import MMMemory
 import MMSecurity
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MemoryView: View {
     @Environment(AppComposition.self) private var composition
@@ -9,7 +10,23 @@ struct MemoryView: View {
     @State private var snapshot: MemoryManagementSnapshot?
     @State private var loadError: String?
     @State private var actionError: String?
+    @State private var noticeTitle: String?
+    @State private var noticeMessage: String?
     @State private var isConfirmingClearAll = false
+    @State private var isConfirmingExport = false
+    @State private var isPresentingExporter = false
+    @State private var exportDocument: MemoryArchiveDocument?
+    @State private var exportFilename = "MiniMate-Memory.json"
+    @State private var isPresentingImporter = false
+    @State private var pendingImportArchive: MemoryArchive?
+
+    private var canUseStore: Bool {
+        composition.isMemoryStoreAvailable && loadError == nil
+    }
+
+    private var canExport: Bool {
+        canUseStore && (snapshot?.hasExportableMemory ?? false)
+    }
 
     var body: some View {
         List {
@@ -53,27 +70,117 @@ struct MemoryView: View {
                     } header: {
                         Text("近期会话摘要")
                     } footer: {
-                        Text("最近 2 次会话摘要会参与新会话上下文；若删除某条事实后其来源会话摘要仍提及该内容，可在此单独左滑删除。")
+                        Text("只保留最近 2 次会话摘要，用于新会话衔接；若删除某条事实后摘要仍提及该内容，可在此单独左滑删除。")
                     }
                 }
             }
 
             Section("数据与管理") {
-                if let counts = snapshot?.tableCounts, composition.isMemoryStoreAvailable, loadError == nil {
+                if let counts = snapshot?.tableCounts, canUseStore {
                     LabeledContent(
                         "本地记录",
                         value: "会话 \(counts.sessions) · 轮次 \(counts.turns) · 摘要 \(counts.summaries) · 事实 \(counts.facts)"
                     )
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Button("导出记忆") {
+                        isConfirmingExport = true
+                    }
+                    .disabled(!canExport)
+                    if canUseStore && snapshot != nil && !canExport {
+                        Text("暂无可导出的记忆")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Button("导入记忆") {
+                    isPresentingImporter = true
+                }
+                .disabled(!canUseStore)
                 Button("清空全部记忆与对话", role: .destructive) {
                     isConfirmingClearAll = true
                 }
-                .disabled(!composition.isMemoryStoreAvailable || loadError != nil || (snapshot?.tableCounts.isEmpty ?? true))
+                .disabled(!canUseStore || (snapshot?.tableCounts.isEmpty ?? true))
             }
         }
         .navigationTitle("记忆")
         .task(id: composition.memoryRevision) {
             reload()
+        }
+        .alert("导出记忆", isPresented: $isConfirmingExport) {
+            Button("继续导出") {
+                prepareExport()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("导出的文件是明文，包含小瓜记住的个人信息。请妥善保管，不要发给他人。")
+        }
+        .fileExporter(
+            isPresented: $isPresentingExporter,
+            document: exportDocument,
+            contentType: .json,
+            defaultFilename: exportFilename
+        ) { result in
+            exportDocument = nil
+            switch result {
+            case .success:
+                noticeTitle = "导出成功"
+                noticeMessage = "已保存记忆备份文件。"
+            case .failure(let error):
+                if !isUserCancelledError(error) {
+                    actionError = SecretRedactor.sanitizedErrorMessage(error)
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $isPresentingImporter,
+            allowedContentTypes: [.json]
+        ) { result in
+            switch result {
+            case .success(let url):
+                handleImportSelection(url)
+            case .failure(let error):
+                if !isUserCancelledError(error) {
+                    actionError = SecretRedactor.sanitizedErrorMessage(error)
+                }
+            }
+        }
+        .alert(
+            "导入记忆",
+            isPresented: Binding(
+                get: { pendingImportArchive != nil },
+                set: { if !$0 { pendingImportArchive = nil } }
+            ),
+            presenting: pendingImportArchive
+        ) { archive in
+            Button("确认导入") {
+                pendingImportArchive = nil
+                confirmImport(archive)
+            }
+            Button("取消", role: .cancel) {
+                pendingImportArchive = nil
+            }
+        } message: { archive in
+            Text("文件包含 \(archive.facts.count) 条记忆事实、\(archive.summaries.count) 条会话摘要，将与现有记忆合并。")
+        }
+        .alert(
+            noticeTitle ?? "",
+            isPresented: Binding(
+                get: { noticeMessage != nil },
+                set: {
+                    if !$0 {
+                        noticeTitle = nil
+                        noticeMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("好") {
+                noticeTitle = nil
+                noticeMessage = nil
+            }
+        } message: {
+            Text(noticeMessage ?? "")
         }
         .alert("清空全部记忆与对话？", isPresented: $isConfirmingClearAll) {
             Button("确认清空", role: .destructive) {
@@ -173,6 +280,60 @@ struct MemoryView: View {
             snapshot = nil
             loadError = SecretRedactor.sanitizedErrorMessage(error)
         }
+    }
+
+    private func prepareExport() {
+        do {
+            let exported = try composition.exportMemoryArchive()
+            exportDocument = MemoryArchiveDocument(data: exported.data)
+            exportFilename = exported.filename
+            isPresentingExporter = true
+        } catch {
+            actionError = SecretRedactor.sanitizedErrorMessage(error)
+        }
+    }
+
+    private func handleImportSelection(_ url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           fileSize > MemoryArchiveCodec.maxBytes
+        {
+            actionError = MemoryManagementError.archive(.tooLarge).localizedDescription
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let archive = try MemoryArchiveCodec.decode(data, now: composition.clock.now)
+            pendingImportArchive = archive
+        } catch let archiveError as MemoryArchiveError {
+            actionError = MemoryManagementError.archive(archiveError).localizedDescription
+        } catch {
+            actionError = MemoryManagementError.archive(.malformed).localizedDescription
+        }
+    }
+
+    private func confirmImport(_ archive: MemoryArchive) {
+        do {
+            let result = try composition.importMemoryArchive(archive)
+            var message = "新增 \(result.factsInserted) 条、更新 \(result.factsUpdated) 条、跳过 \(result.factsSkipped) 条事实；摘要新增 \(result.summariesInserted) 条"
+            if result.summariesNotRetained > 0 {
+                message += "，\(result.summariesNotRetained) 条较旧的摘要因只保留最近 2 条未保存"
+            }
+            noticeTitle = "导入完成"
+            noticeMessage = message
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func isUserCancelledError(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
     }
 
     private func deleteFacts(at offsets: IndexSet, in facts: [MemoryFactSnapshot]) {

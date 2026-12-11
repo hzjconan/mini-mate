@@ -72,3 +72,5 @@ summary非空且≤200 Character；三字段缺失/类型错误/超长均视结�
 ## 生产运行与降级边界
 
 Debug 与 Release 统一使用生产 SwiftData 磁盘库 `MemoryStore()`，已移除第一阶段 Mock 记忆实现与 `MemoryMock-v1`。未配置 `memoryModelName`、驱动不支持或凭证缺失时，`AppComposition` 降级为 `memoryMaintenance = nil`（仅记录对话，不阻断语音交互）；设置页编辑/切换/删除 `.realtimeBrain` 后热重载维护器并自动补齐 pending 会话。`#if os(iOS)` 退后台使用 `beginBackgroundTask` 保活叠加 20 s 限时取消与世代守卫；`#if DEBUG` 在对话调试面板展示分段估算、只读事实/摘要与脱敏调用遥测（`L / T / L-T / C / ms / reasoning`）。
+
+> **保留策略联动（012）**：`commitMemory(kind: "final")` 在置 `isSummarized = true` 后、同一 `write` 事务内执行 `MemoryRetentionPolicy`（`specs/012-memory-retention-portability/contracts/memory-retention.md`），任一步失败整体回滚；冷启动在 `recoverOpenSessions()` 之后独立事务执行一次 `applyRetention()`，失败仅记诊断不阻断启动。

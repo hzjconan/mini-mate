@@ -1,36 +1,45 @@
 import Foundation
 
 public struct FactMerger: Sendable {
+    static let allowedCategories: Set<String> = ["profile", "relationship", "preference", "event", "other"]
+
+    static func normalizeExistingKey(_ key: String) -> String {
+        key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func normalizeValidKey(_ raw: String) -> String? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        let hasInvalidScalar = key.unicodeScalars.contains {
+            CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }
+        return hasInvalidScalar ? nil : key
+    }
+
+    static func normalizeContent(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func normalizeCategory(_ raw: String) -> String {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allowedCategories.contains(normalized) ? normalized : "other"
+    }
+
     public init() {}
+
     public func merge(existing: [MemoryFactSnapshot], extracted: [ExtractedFact], obsolete: [String],
                       sourceSessionID: UUID, now: Date, makeID: @Sendable () -> UUID = { UUID() }) -> FactMergePlan {
-        let allowedCategories: Set<String> = ["profile", "relationship", "preference", "event", "other"]
-        func normalizeExistingKey(_ key: String) -> String {
-            key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
-        func normalizeValidKey(_ raw: String) -> String? {
-            let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard !key.isEmpty else { return nil }
-            let hasInvalidScalar = key.unicodeScalars.contains {
-                CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0)
-            }
-            return hasInvalidScalar ? nil : key
-        }
-        func normalizeContent(_ raw: String) -> String {
-            raw
-                .replacingOccurrences(of: "\r\n", with: " ")
-                .replacingOccurrences(of: "\r", with: " ")
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let obsoleteKeys = Set(obsolete.compactMap(normalizeValidKey))
+        let obsoleteKeys = Set(obsolete.compactMap(Self.normalizeValidKey))
         var latest: [String: ExtractedFact] = [:]
         for fact in extracted {
-            guard let key = normalizeValidKey(fact.key) else { continue }
-            let content = normalizeContent(fact.content)
+            guard let key = Self.normalizeValidKey(fact.key) else { continue }
+            let content = Self.normalizeContent(fact.content)
             guard !content.isEmpty else { continue }
-            let rawCategory = fact.category.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let category = allowedCategories.contains(rawCategory) ? rawCategory : "other"
+            let category = Self.normalizeCategory(fact.category)
             latest[key] = ExtractedFact(category: category, key: key, content: content)
         }
         var result = existing
@@ -39,12 +48,12 @@ public struct FactMerger: Sendable {
                 sourceSessionID: fact.sourceSessionID, createdAt: fact.createdAt,
                 lastConfirmedAt: fact.lastConfirmedAt, isObsolete: true)
         }
-        for index in result.indices where !result[index].isObsolete && obsoleteKeys.contains(normalizeExistingKey(result[index].key)) {
+        for index in result.indices where !result[index].isObsolete && obsoleteKeys.contains(Self.normalizeExistingKey(result[index].key)) {
             result[index] = obsoleteVersion(result[index])
         }
         for key in latest.keys.sorted() where !obsoleteKeys.contains(key) {
             let fact = latest[key]!
-            let active = result.indices.filter { !result[$0].isObsolete && normalizeExistingKey(result[$0].key) == key }
+            let active = result.indices.filter { !result[$0].isObsolete && Self.normalizeExistingKey(result[$0].key) == key }
             if let match = active.first(where: { result[$0].content == fact.content }) {
                 let old = result[match]
                 result[match] = MemoryFactSnapshot(id: old.id, category: old.category, key: old.key, content: old.content,

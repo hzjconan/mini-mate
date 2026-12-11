@@ -21,14 +21,32 @@ enum ConversationSetupError: Error, Equatable {
 
 enum MemoryManagementError: LocalizedError, Equatable {
     case storeUnavailable
+    case archive(MemoryArchiveError)
+    case importFailed
 
-    var errorDescription: String? { "记忆存储不可用" }
+    var errorDescription: String? {
+        switch self {
+        case .storeUnavailable:
+            "记忆存储不可用"
+        case .archive(.tooLarge):
+            "文件过大，不是有效的记忆备份"
+        case .archive(.malformed), .archive(.unsupportedFormat):
+            "不是小瓜的记忆备份文件"
+        case .archive(.unsupportedVersion):
+            "这个备份来自更新版本的 App，请先更新 App"
+        case .archive(.tooManyItems), .archive(.invalidFact), .archive(.duplicateFactKey), .archive(.invalidSummary):
+            "备份文件内容不完整或已损坏"
+        case .importFailed:
+            "导入失败，现有记忆未改变"
+        }
+    }
 }
 
 struct MemoryManagementSnapshot: Equatable {
     let factGroups: [MemoryFactGroup]
     let summaries: [SummarySnapshot]
     let tableCounts: MemoryTableCounts
+    let hasExportableMemory: Bool
 }
 
 /// Composition root: creates and holds module implementations, injected into the view tree.
@@ -119,11 +137,41 @@ final class AppComposition {
         let facts = try memoryStore.memoryFacts()
         let summaries = try memoryStore.memorySummaries()
         let counts = try memoryStore.tableCounts()
+        let hasExportableMemory = facts.contains {
+            !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        } || summaries.contains { $0.kind == "final" }
         return MemoryManagementSnapshot(
             factGroups: MemoryFactGrouping.group(facts),
             summaries: MemoryFactGrouping.sortSummaries(summaries),
-            tableCounts: counts
+            tableCounts: counts,
+            hasExportableMemory: hasExportableMemory
         )
+    }
+
+    @MainActor
+    func exportMemoryArchive() throws -> (data: Data, filename: String) {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let now = clock.now
+        let archive = try memoryStore.exportArchive(now: now)
+        let data = try MemoryArchiveCodec.encode(archive)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        let filename = "MiniMate-Memory-\(formatter.string(from: now)).json"
+        return (data: data, filename: filename)
+    }
+
+    @MainActor
+    func importMemoryArchive(_ archive: MemoryArchive) throws -> MemoryImportResult {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        do {
+            let result = try memoryStore.importArchive(archive, at: clock.now)
+            memoryRevision &+= 1
+            return result
+        } catch {
+            throw MemoryManagementError.importFailed
+        }
     }
 
     @MainActor
@@ -215,12 +263,18 @@ final class AppComposition {
             return
         }
         #endif
+        var retentionFailedOnLaunch = false
         if let memoryStore {
             self.memoryStore = memoryStore
         } else {
             do {
                 let store = try MemoryStore()
                 try store.recoverOpenSessions()
+                do {
+                    try store.applyRetention()
+                } catch {
+                    retentionFailedOnLaunch = true
+                }
                 self.memoryStore = store
             } catch {
                 self.memoryStore = nil
@@ -240,6 +294,9 @@ final class AppComposition {
             }
         }
         reloadMemoryProvider()
+        if retentionFailedOnLaunch {
+            memoryMaintenanceStatus = "\(memoryMaintenanceStatus)（启动清理失败，下次整理重试）"
+        }
         recoverMemory()
         refreshPresetCacheStatus(preloadIfReady: true, autoSynthesizeIfNeeded: true)
     }

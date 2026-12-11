@@ -114,3 +114,5 @@
 | `replyCategory` | `String` | 对应 `PresetPhrase.category` |
 
 持久schema保持不变。公开快照均值拷贝，不暴露SwiftData对象；recentTurns独立300本地估算预算。固定尾注计入第一个存在的记忆段。
+
+> **保留策略与导入占位增补（012）**：见 `specs/012-memory-retention-portability/contracts/memory-retention.md` 与 `contracts/memory-archive.md`。`ConversationSession.mode` 新增取值 `"imported"` 仅用于挂载导入的 `final` 摘要（`moodSessions()` 排除该取值，且不占近期本地会话名额）；`final` 提交、导入与冷启动均执行保留策略（清已整理 `rolling`、全局留 2 条 `final`、留 active/pending/近 3 个本地会话/持保留 `final` 会话，不动 `MemoryFact`）。

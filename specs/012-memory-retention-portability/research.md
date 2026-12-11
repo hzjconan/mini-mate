@@ -62,6 +62,7 @@
 - 首次升级的冷启动清理不可逆；quickstart 提示升级前可先导出（导出不含原文）。
 - 导入的 `final` 若比本地新，会挤掉本地较旧的 `final`；这是“最新 2 条”口径的直接结果。
 
-## 待实测
+## 真机验收记录（2026-12-10）
 
-无设备相关不确定项。`.fileExporter` / `.fileImporter` 在真机上的保存位置（文件 App、iCloud Drive）与 security-scoped 读取按 quickstart 验证。
+- 用户于 2026-12-10 完成 `quickstart.md` §2–§6 实机验收（SC-002–SC-006），确认保留策略、明文导出（`.fileExporter` 内存文档）、合并导入（`.fileImporter` security-scoped 读取、去重幂等与错误拦截）全部通过。
+- 实测中另发现云端实时语音 WebSocket close code `1007`（内容安全审核断开）后的既有重连死循环问题，确认与 012 改动无关，已另起专项修复。
