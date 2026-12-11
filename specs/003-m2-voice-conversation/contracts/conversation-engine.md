@@ -32,6 +32,12 @@ public protocol ConversationEngine: Sendable {
     /// `.firstSetup` 在播放期间仅豁免语音类打断，UI interrupt、静音/暂停、系统中断与 stop 仍生效。
     func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
 
+    /// 011 增补：演唱入口族（来源：`specs/011-singing/contracts/song-performance.md`）；默认扩展返回 `.rejected(.unsupported)` / `nil` / 空操作。
+    func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult
+    func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome?
+    func setSongComposing(_ composing: Bool)
+    func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult
+
     func stop() async
 }
 
@@ -104,3 +110,10 @@ userSpeechEnded
 | G-3 | `.firstSetup` 播放期间语音层面不可打断（不上传、不开新轮、不启动识别窗口，也不记录 M_bargein）；`.userRequest` 与 `.debugPreview` 遵循既有打断规则 |
 | G-4 | 播放前经 `RealtimeTextSession.updateInstructions` best-effort 同步固定问候上下文；同步失败不阻断播放。第三句问题出声后上下文保留到第一轮后续回应 finalize，随后 best-effort 清除 |
 | G-5 | 诊断新增 `turnPhase`、`lastGreetingTrigger`、`lastGreetingQuestionID`、`greetingContextSyncStatus`、`lastGreetingFirstAudioLatencyMs`、`isGreetingContextNoteActive`，均为 additive 默认值字段；`ConversationEngineDiagnostics.performGreetingDebugPreview(questionID:)` 是仅 DEBUG 验收使用的定向 preview 入口，`nil` 保持普通随机 `.debugPreview`，非法 ID 在任何副作用前返回 `.rejected(.unsupported)` |
+
+## 演唱入口族（011 增补，additive，来源 `specs/011-singing/contracts/song-performance.md`）
+
+| 编号 | 约定 |
+|---|---|
+| S-1 | `performSong` / `waitForSongEnd` / `setSongComposing` / `performSongNotice` 泛化 009 脚本化伪轮（不伪造用户事件、不写 M_answer / M_feedback 与长期记忆、首块入队才 `.started`），并经 `ScriptedContextTracker` 互斥同步唱后上下文；详细规则见 011 `contracts/song-performance.md` SP-1–SP-10 与 CX-S1–CX-S5 |
+| S-2 | 诊断新增 `SongDiagnostics` 相关 additive 默认值字段（仅用于 DEBUG，不含密钥与原始语音） |

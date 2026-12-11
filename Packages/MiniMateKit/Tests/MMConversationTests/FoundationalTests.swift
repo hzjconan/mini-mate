@@ -169,9 +169,12 @@ struct FoundationalTests {
         for a in ActionTag.allCases {
             #expect(full.contains(a.rawValue))
         }
-        for c in AssistantCommand.allCases {
+        // 第 6 条默认只包含拍照控制命令；唱歌命令（sing / singAgain）由 SongInstructions.text 按能力条件追加
+        for c in [AssistantCommand.photo, .photoReady, .photoCancel] {
             #expect(full.contains("<cmd:\(c.rawValue)>"))
         }
+        #expect(!full.contains("<cmd:sing>"))
+        #expect(!full.contains("<cmd:singAgain>"))
 
         // includeCommandInstructions == false 时不包含 <cmd:
         let withoutCmd = persona.makeInstructions(extraInstructions: "   \n  ", includeCommandInstructions: false)

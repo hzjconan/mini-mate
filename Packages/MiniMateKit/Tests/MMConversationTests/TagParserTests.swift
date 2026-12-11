@@ -185,25 +185,30 @@ struct TagParserTests {
         #expect(pLeadingWS.warnings.isEmpty)
     }
 
-    @Test("T-8 / T-10：三种 <cmd> 精确产出且同轮多指令按原序全量保留")
+    @Test("T-8 / T-10：全部 <cmd>（含 011 sing/singAgain）精确产出且同轮多指令按原序全量保留")
     func commandTagsAndMultiCommandOrder() {
         var pSingle = TagParser()
-        #expect(pSingle.feed("<cmd:photo><cmd:photoReady><cmd:photoCancel>") + pSingle.finish() == [
+        #expect(pSingle.feed("<cmd:photo><cmd:photoReady><cmd:photoCancel><cmd:sing><cmd:singAgain>") + pSingle.finish() == [
             .command(.photo),
             .command(.photoReady),
             .command(.photoCancel),
+            .command(.sing),
+            .command(.singAgain),
         ])
         #expect(pSingle.warnings.isEmpty)
 
         // T-10：重复与冲突指令按原序全量产出
         var pMulti = TagParser()
-        let out = pMulti.feed("好呀<cmd:photo>等一下<cmd:photo><cmd:photoCancel>") + pMulti.finish()
+        let out = pMulti.feed("好呀<cmd:photo>等一下<cmd:photo><cmd:photoCancel><cmd:sing>再来<cmd:singAgain>") + pMulti.finish()
         #expect(out == [
             .text("好呀"),
             .command(.photo),
             .text("等一下"),
             .command(.photo),
             .command(.photoCancel),
+            .command(.sing),
+            .text("再来"),
+            .command(.singAgain),
         ])
     }
 
@@ -233,7 +238,7 @@ struct TagParserTests {
         let sample =
             "<user:tired><emo:gentle>今天1<2 and 3>2累坏了吧？<act:nod>"
             + "<emo:excited><user:happy><cmd:photo>先歇会儿<foo:bar>1<2<emo:happy>哇！"
-            + "<act:spin><cmd:photoReady><cmd:video>好的<cmd:photoCancel>尾<unclosed"
+            + "<act:spin><cmd:photoReady><cmd:video>好的<cmd:photoCancel><cmd:sing><cmd:singAgain>尾<unclosed"
 
         var ref = TagParser()
         let expectedSegments = coalescingText(ref.feed(sample) + ref.finish())

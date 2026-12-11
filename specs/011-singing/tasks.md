@@ -19,9 +19,9 @@ description: "011 小瓜唱歌的任务列表"
 ## Phase 1: Setup（口径冻结与契约同步）
 
 - [x] T001 [P] 向用户确认 spec 顶部默认产品决策中的高风险口径：(a) `<cmd:sing>` 由对话大脑语义触发、不做端侧拦截；(b) 创作复用记忆模型配置、未配置即关闭唱歌；(c) 被打断的歌也进歌本；(d) 演唱使用普通打断规则。用户改口径则先修订 spec / plan / tasks
-- [ ] T002 [P] 在 003 `contracts/tag-protocol.md` 与 `contracts/conversation-engine.md` 增补 `sing` / `singAgain`、`performSong` 族与诊断字段的 additive 契约，注明 011 为来源
+- [x] T002 [P] 在 003 `contracts/tag-protocol.md` 与 `contracts/conversation-engine.md` 增补 `sing` / `singAgain`、`performSong` 族与诊断字段的 additive 契约，注明 011 为来源
 - [x] T003 [P] `.gitignore` 增加 `Assets/song-probes/`
-- [ ] T004 [P] 与用户确认 `SongNotice` 三句文案、唱歌说明文案（contracts/song-performance.md）与内置温和主题池初稿
+- [x] T004 [P] 与用户确认 `SongNotice` 三句文案、唱歌说明文案（contracts/song-performance.md）与内置温和主题池初稿
 
 **Checkpoint**：产品口径冻结
 
@@ -44,20 +44,20 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 3: Foundational（纯逻辑、创作、歌本存储，测试先行）
 
-- [ ] T013 [P] `Kit/Tests/MMCoreTests/`：`AssistantCommand` 新增 `sing` / `singAgain` 的 rawValue 与 CaseIterable 回归；`Kit/Tests/MMConversationTests/TagParserTests.swift` 增补两值的 T-8–T-10 与随机切分用例（先写）
-- [ ] T014 `Kit/Sources/MMCore/AssistantCommand.swift`：新增两个取值；确认 005 拍照消费方对未知命令无副作用
-- [ ] T015 [P] `SensitiveTopicFilterTests.swift`：SF 正 / 负例、主题键前缀、文本检查（先写）
-- [ ] T016 `Kit/Sources/MMConversation/Song/SensitiveTopicFilter.swift`
-- [ ] T017 [P] `SongBriefBuilderTests.swift`：BR-1–BR-11、优先级冲突矩阵、ExplicitThemeDetector 正负例、SC-M 6 行、节日 / 生日 / 深夜、排除主题、随机源与时钟注入（先写）
-- [ ] T018 `Kit/Sources/MMConversation/Song/SongTypes.swift`、`SongMoodDirection.swift`、`SongBriefBuilder.swift`：实现类型、对症映射表、简报编排与固定节日表
-- [ ] T019 [P] `SongDraftValidatorTests.swift`：每种违规 + 合规样例（先写）
-- [ ] T020 `Kit/Sources/MMConversation/Song/SongDraftValidator.swift`
-- [ ] T021 [P] `TextLLMSongComposerTests.swift`：fake `TextLLMProvider` 覆盖 CM-1–CM-4（非法 JSON 重试成功、两次违规失败、超时、取消、共享 deadline、请求不含禁止数据）（先写）
-- [ ] T022 `Kit/Sources/MMConversation/Song/TextLLMSongComposer.swift`：system prompt `song-compose-v1`、JSON Schema、重试与 deadline
-- [ ] T023 [P] `SongBookStoreTests.swift`：SB-1–SB-6、SB-9、跨实例持久化、InMemory 与文件实现共享参数化用例（先写）
-- [ ] T024 `Kit/Sources/MMConversation/Song/SongBookStore.swift`：协议、`FileSongBookStore`（CryptoKit SHA-256、staging + 原子 rename、启动清理、损坏备份）、`InMemorySongBookStore`
-- [ ] T025 `Kit/Sources/MMConversation/Song/SongInstructions.swift`：唱歌说明、`SongNotice` 文案、song context note 模板（单源）；对应文本快照测试
-- [ ] T026 `mm-probe song-compose`：用固定简报夹具跑 20 次创作，统计合规率 / 细节织入 / 来源正确，结果写入 `research.md` R4
+- [x] T013 [P] `Kit/Tests/MMCoreTests/`：`AssistantCommand` 新增 `sing` / `singAgain` 的 rawValue 与 CaseIterable 回归；`Kit/Tests/MMConversationTests/TagParserTests.swift` 增补两值的 T-8–T-10 与随机切分用例（先写）
+- [x] T014 `Kit/Sources/MMCore/AssistantCommand.swift`：新增两个取值；确认 005 拍照消费方对未知命令无副作用
+- [x] T015 [P] `SensitiveTopicFilterTests.swift`：SF 正 / 负例、主题键前缀、文本检查（先写）
+- [x] T016 `Kit/Sources/MMConversation/Song/SensitiveTopicFilter.swift`
+- [x] T017 [P] `SongBriefBuilderTests.swift`：BR-1–BR-11、优先级冲突矩阵、ExplicitThemeDetector 正负例、SC-M 6 行、节日 / 生日 / 深夜、排除主题、随机源与时钟注入（先写）
+- [x] T018 `Kit/Sources/MMConversation/Song/SongTypes.swift`、`SongMoodDirection.swift`、`SongBriefBuilder.swift`：实现类型、对症映射表、简报编排与固定节日表
+- [x] T019 [P] `SongDraftValidatorTests.swift`：每种违规 + 合规样例（先写）
+- [x] T020 `Kit/Sources/MMConversation/Song/SongDraftValidator.swift`
+- [x] T021 [P] `TextLLMSongComposerTests.swift`：fake `TextLLMProvider` 覆盖 CM-1–CM-4（非法 JSON 重试成功、两次违规失败、超时、取消、共享 deadline、请求不含禁止数据）（先写）
+- [x] T022 `Kit/Sources/MMConversation/Song/TextLLMSongComposer.swift`：system prompt `song-compose-v1`、JSON Schema、重试与 deadline
+- [x] T023 [P] `SongBookStoreTests.swift`：SB-1–SB-6、SB-9、跨实例持久化、InMemory 与文件实现共享参数化用例（先写）
+- [x] T024 `Kit/Sources/MMConversation/Song/SongBookStore.swift`：协议、`FileSongBookStore`（CryptoKit SHA-256、staging + 原子 rename、启动清理、损坏备份）、`InMemorySongBookStore`
+- [x] T025 `Kit/Sources/MMConversation/Song/SongInstructions.swift`：唱歌说明、`SongNotice` 文案、song context note 模板（单源）；对应文本快照测试
+- [x] T026 `mm-probe song-compose`：用固定简报夹具跑 20 次创作，统计合规率 / 细节织入 / 来源正确，结果写入 `research.md` R4
 
 **Checkpoint**：`swift test` 新增纯逻辑与创作 / 存储测试全绿；App 行为未改变
 

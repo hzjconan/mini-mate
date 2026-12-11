@@ -1,6 +1,8 @@
-/// 模型输出的 App 指令。rawValue 即 `<cmd:...>` 标签值（005 `contracts/command-tag.md`）。
+/// 模型输出的 App 指令。rawValue 即 `<cmd:...>` 标签值（005 `contracts/command-tag.md`、011 `contracts/song-performance.md`）。
 public enum AssistantCommand: String, CaseIterable, Codable, Sendable {
     case photo
     case photoReady
     case photoCancel
+    case sing
+    case singAgain
 }

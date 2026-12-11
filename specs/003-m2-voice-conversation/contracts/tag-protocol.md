@@ -18,7 +18,7 @@ text        := 任意不含 "<" 的字符序列
 - `<user:…>` 每轮最多一个，且 MUST 位于回答最前面。
 - `<emo:…>` 作用于其后直到下一个 `<emo:…>` 为止的文字。
 - `<act:…>` 是位置标记，在其后第一个字的音频播放时触发。
-- `<cmd:…>`（005）是 App 指令，取值 `photo` / `photoReady` / `photoCancel`；可出现在任何位置，不是位置标记，不进入 TTS，详见 `specs/005-voice-photo/contracts/command-tag.md`。
+- `<cmd:…>`（005，011 增补）是 App 指令，取值 `photo` / `photoReady` / `photoCancel`（005）与 `sing` / `singAgain`（011）；可出现在任何位置，不是位置标记，不进入 TTS，详见 `specs/005-voice-photo/contracts/command-tag.md` 与 `specs/011-singing/contracts/song-performance.md`。
 
 ## 示例
 
@@ -83,4 +83,4 @@ text        := 任意不含 "<" 的字符序列
 
 ## 测试要求
 
-- T-1 至 T-10、S-1 至 S-7 每条至少一个用例（T-8 覆盖三个指令值）；以参数化测试覆盖随机切分（同一输出按任意位置切成增量，解析结果必须一致）。
+- T-1 至 T-10、S-1 至 S-7 每条至少一个用例（T-8 覆盖 005 三个与 011 两个共五个指令值）；以参数化测试覆盖随机切分（同一输出按任意位置切成增量，解析结果必须一致）。

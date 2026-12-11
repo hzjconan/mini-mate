@@ -358,4 +358,51 @@ public enum ProbeReport {
         lines.append("Raw model content, request bodies, Authorization headers, and key material are intentionally omitted.")
         return lines.joined(separator: "\n")
     }
+
+    public static func renderSongComposeReport(_ report: SongComposeProbeReport) -> String {
+        func escapeCell(_ value: String) -> String {
+            value.replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: " ")
+        }
+        func pct(_ num: Int, _ den: Int) -> String {
+            guard den > 0 else { return "N/A" }
+            let ratio = (Double(num) / Double(den)) * 100.0
+            return String(format: "%d/%d (%.1f%%)", num, den, ratio)
+        }
+
+        var lines: [String] = [
+            "### Song Compose Probe (`\(escapeCell(report.model))`)",
+            "",
+            "- **Model**: `\(escapeCell(report.model))`",
+            "- **Base URL**: `\(escapeCell(report.baseURL))`",
+            "- **Endpoint**: `\(escapeCell(report.endpointURL))`",
+            "- **Key Env**: `\(escapeCell(report.keyEnv))`",
+            "- **Cases**: planned \(report.plannedCount), executed \(report.executedCount)",
+            "",
+            "| Case | Label | Required | Actual | Pass | Lines | Title Chars | Detail | Elapsed (ms) | Error |",
+            "| :--- | :--- | :--- | :--- | :--- | ---: | ---: | :--- | ---: | :--- |",
+        ]
+
+        for r in report.results {
+            let actual = r.actualSource?.rawValue ?? "-"
+            let passText = r.passed ? "pass" : "fail"
+            let linesText = r.lineCount.map(String.init) ?? "-"
+            let titleText = r.titleCharacterCount.map(String.init) ?? "-"
+            let detailText = r.detailApplicable ? (r.detailHit ? "hit" : "miss") : "n/a"
+            let errText = r.errorSummary.map(escapeCell) ?? "-"
+            lines.append(
+                "| \(r.caseID) | `\(escapeCell(r.label))` | `\(r.requiredSource.rawValue)` | `\(actual)` | \(passText) | \(linesText) | \(titleText) | \(detailText) | \(String(format: "%.1f", r.elapsedMs)) | \(errText) |"
+            )
+        }
+
+        let p50Text = report.latencyP50Ms.map { String(format: "%.1f ms", $0) } ?? "N/A"
+        lines.append("")
+        lines.append("#### Summary")
+        lines.append("- **Compliance Rate**: \(pct(report.passedCount, report.executedCount))")
+        lines.append("- **Required Source Match**: \(pct(report.requiredSourceHitCount, report.passedCount))")
+        lines.append("- **Detail Weaving Hit Rate**: \(pct(report.detailHitCount, report.detailApplicableCount))")
+        lines.append("- **Latency p50**: \(p50Text)")
+        lines.append("")
+        lines.append("Raw lyrics, memory contents, Authorization headers, and key material are intentionally omitted.")
+        return lines.joined(separator: "\n")
+    }
 }

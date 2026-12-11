@@ -34,24 +34,33 @@ public struct ProbeRunner: Sendable {
     private let clock: any MMCore.Clock
     private let memoryTextTransport: (any MemoryTextHTTPTransport)?
     private let singHTTPTransport: (any HTTPDataTransport)?
+    private let songComposeTransport: (any HTTPDataTransport)?
 
     public init(
         registry: ProviderRegistry = .makeDefault(),
         clock: any MMCore.Clock = SystemClock()
     ) {
-        self.init(registry: registry, clock: clock, memoryTextTransport: nil, singHTTPTransport: nil)
+        self.init(
+            registry: registry,
+            clock: clock,
+            memoryTextTransport: nil,
+            singHTTPTransport: nil,
+            songComposeTransport: nil
+        )
     }
 
     init(
         registry: ProviderRegistry = .makeDefault(),
         clock: any MMCore.Clock = SystemClock(),
         memoryTextTransport: (any MemoryTextHTTPTransport)? = nil,
-        singHTTPTransport: (any HTTPDataTransport)? = nil
+        singHTTPTransport: (any HTTPDataTransport)? = nil,
+        songComposeTransport: (any HTTPDataTransport)? = nil
     ) {
         self.registry = registry
         self.clock = clock
         self.memoryTextTransport = memoryTextTransport
         self.singHTTPTransport = singHTTPTransport
+        self.songComposeTransport = songComposeTransport
     }
 
     public func run(
@@ -85,6 +94,8 @@ public struct ProbeRunner: Sendable {
             return await runSing(options, environment: environment)
         case .singBlind(let options):
             return runSingBlind(options)
+        case .songCompose(let options):
+            return await runSongCompose(options, environment: environment)
         }
     }
 
@@ -964,6 +975,36 @@ public struct ProbeRunner: Sendable {
             return ProbeExecutionResult(
                 exitCode: 1,
                 stderr: "\(error)\n"
+            )
+        }
+    }
+
+    private func runSongCompose(
+        _ options: SongComposeProbeOptions,
+        environment: [String: String]
+    ) async -> ProbeExecutionResult {
+        guard let apiKey = environment[options.keyEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !apiKey.isEmpty
+        else {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: "Missing required credential environment variable '\(options.keyEnv)'.\n"
+            )
+        }
+
+        let transport = songComposeTransport ?? URLSessionHTTPDataTransport()
+        do {
+            let report = try await SongComposeProbeRunner(transport: transport, clock: clock).run(
+                options: options,
+                apiKey: apiKey
+            )
+            let rendered = ProbeReport.renderSongComposeReport(report)
+            let exitCode: Int32 = report.passedCount == report.executedCount ? 0 : 1
+            return ProbeExecutionResult(exitCode: exitCode, stdout: rendered + "\n")
+        } catch {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: [apiKey]) + "\n"
             )
         }
     }

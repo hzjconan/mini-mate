@@ -206,6 +206,7 @@ public enum ProbeCommand: Sendable, Equatable {
     case memoryText(MemoryTextProbeOptions)
     case sing(SingProbeOptions)
     case singBlind(SingBlindOptions)
+    case songCompose(SongComposeProbeOptions)
 }
 
 public enum ProbeArguments {
@@ -232,11 +233,13 @@ public enum ProbeArguments {
                     [--mood <csv>] [--instrument <csv>] [--scene <csv>] [--music-key <A..G>] [--kmode <Major|Minor|"">] [--tempo <name>]
                     [--poll-interval-s <3>] [--timeout-s <120>]  # route volc-music only
       mm-probe sing-blind --in <dir> --out <dir> [--seed <uint64>]
+      mm-probe song-compose [--base-url <url>] [--model <id>] [--key-env <VAR>]
+                            [--max-calls <1-20>] [--timeout-s <seconds>] [--only <SC01[,SC02,...]>]
 
     Default credential environment variables:
       Realtime / tone-suite / record-fixture: MM_REALTIME_KEY (optional: MM_REALTIME_SECONDARY_SECRET)
       TTS:                                    MM_TTS_KEY      (optional: MM_TTS_SECONDARY_SECRET)
-      Memory text:                            MM_MEMORY_TEXT_KEY
+      Memory text / song-compose:             MM_MEMORY_TEXT_KEY
       Sing route b:                           MM_SING_KEY
       Sing route volc-music:                  MM_VOLC_MUSIC_AK / MM_VOLC_MUSIC_SK
     """
@@ -268,6 +271,8 @@ public enum ProbeArguments {
             return try parseSing(rest)
         case "sing-blind":
             return try parseSingBlind(rest)
+        case "song-compose":
+            return try parseSongCompose(rest)
         default:
             throw ProbeArgumentError.unknownSubcommand(first)
         }
@@ -1163,6 +1168,96 @@ public enum ProbeArguments {
             inputDir: inputDir,
             outputDir: outputDir,
             seed: seed
+        ))
+    }
+
+    private static func parseSongCompose(_ args: [String]) throws -> ProbeCommand {
+        var baseURL = MemoryTextProbePlan.defaultBaseURL
+        var model = MemoryTextProbePlan.defaultModel
+        var keyEnv = "MM_MEMORY_TEXT_KEY"
+        var maxCalls = SongComposeProbeFixtures.allCases.count
+        var timeoutSeconds = 20.0
+        var selectedIDs = Set<String>()
+
+        let validIDs = Set(SongComposeProbeFixtures.allCases.map(\.id))
+        let maxAllowed = SongComposeProbeFixtures.allCases.count
+
+        var index = 0
+        while index < args.count {
+            let token = args[index]
+            switch token {
+            case "--help", "-h":
+                return .help
+            case "--base-url":
+                baseURL = try nextValue(for: token, in: args, index: &index)
+            case "--model":
+                model = try nextValue(for: token, in: args, index: &index)
+            case "--key-env":
+                keyEnv = try nextValue(for: token, in: args, index: &index)
+            case "--max-calls":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let parsed = Int(raw), (1...maxAllowed).contains(parsed) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected integer in 1...\(maxAllowed)"
+                    )
+                }
+                maxCalls = parsed
+            case "--timeout-s":
+                timeoutSeconds = try parsePositiveDouble(for: token, in: args, index: &index)
+            case "--only":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
+                    let id = String(part).uppercased()
+                    guard !id.isEmpty, validIDs.contains(id) else {
+                        throw ProbeArgumentError.invalidValue(
+                            option: token,
+                            value: raw,
+                            reason: "expected case IDs SC01...SC20"
+                        )
+                    }
+                    selectedIDs.insert(id)
+                }
+            default:
+                throw ProbeArgumentError.unknownOption(token)
+            }
+            index += 1
+        }
+
+        guard let normalizedBaseURL = MemoryTextProbeConfigurationValidator.normalizedBaseURL(baseURL) else {
+            throw ProbeArgumentError.invalidValue(
+                option: "--base-url",
+                value: baseURL,
+                reason: "expected an https base URL without credentials, query, fragment, whitespace, or /chat/completions suffix"
+            )
+        }
+        guard let normalizedModel = MemoryTextProbeConfigurationValidator.normalizedModel(model) else {
+            throw ProbeArgumentError.invalidValue(
+                option: "--model",
+                value: model,
+                reason: "expected a non-empty model ID without whitespace or control characters"
+            )
+        }
+        guard let normalizedKeyEnv = MemoryTextProbeConfigurationValidator.normalizedKeyEnvironmentVariableName(keyEnv) else {
+            throw ProbeArgumentError.invalidValue(
+                option: "--key-env",
+                value: keyEnv,
+                reason: "expected a non-empty environment variable name"
+            )
+        }
+
+        let orderedOnly = SongComposeProbeFixtures.allCases
+            .map(\.id)
+            .filter { selectedIDs.contains($0) }
+
+        return .songCompose(SongComposeProbeOptions(
+            baseURL: normalizedBaseURL,
+            model: normalizedModel,
+            keyEnv: normalizedKeyEnv,
+            maxCalls: maxCalls,
+            timeoutSeconds: timeoutSeconds,
+            onlyCaseIDs: orderedOnly
         ))
     }
 

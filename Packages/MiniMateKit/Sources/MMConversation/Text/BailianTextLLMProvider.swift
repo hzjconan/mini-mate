@@ -219,13 +219,32 @@ public enum BailianTextLLMProtocol {
         ]
     }
 
+    public static func responseFormat(from schema: TextLLMJSONSchema) throws -> [String: Any] {
+        let trimmedName = schema.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !containsWhitespaceOrControl(trimmedName) else {
+            throw TextLLMError.invalidResponse
+        }
+        guard let rawObject = try JSONSerialization.jsonObject(with: schema.schemaJSONData, options: []) as? [String: Any] else {
+            throw TextLLMError.invalidResponse
+        }
+        return [
+            "type": "json_schema",
+            "json_schema": [
+                "name": trimmedName,
+                "strict": schema.strict,
+                "schema": rawObject,
+            ],
+        ]
+    }
+
     public static func makeRequest(
         endpointURL: URL,
         modelName: String,
         apiKey: String,
         system: String,
         user: String,
-        timeout: Duration
+        timeout: Duration,
+        responseFormat: [String: Any]? = nil
     ) throws -> URLRequest {
         let normalizedModel = try normalizedModelName(modelName)
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -239,7 +258,7 @@ public enum BailianTextLLMProtocol {
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            "response_format": memoryExtractionResponseFormat(),
+            "response_format": responseFormat ?? memoryExtractionResponseFormat(),
             "enable_thinking": false,
         ]
         let bodyData = try JSONSerialization.data(withJSONObject: body, options: [])
@@ -357,6 +376,15 @@ public struct BailianTextLLMProvider: TextLLMProvider, Sendable {
     }
 
     public func completeJSON(system: String, user: String, timeout: Duration) async throws -> Data {
+        try await completeJSON(system: system, user: user, responseSchema: nil, timeout: timeout)
+    }
+
+    public func completeJSON(
+        system: String,
+        user: String,
+        responseSchema: TextLLMJSONSchema?,
+        timeout: Duration
+    ) async throws -> Data {
         try Task.checkCancellation()
         let clock = self.clock
         let transport = self.transport
@@ -379,13 +407,15 @@ public struct BailianTextLLMProvider: TextLLMProvider, Sendable {
 
         let request: URLRequest
         do {
+            let customFormat = try responseSchema.map { try BailianTextLLMProtocol.responseFormat(from: $0) }
             request = try BailianTextLLMProtocol.makeRequest(
                 endpointURL: endpointURL,
                 modelName: modelName,
                 apiKey: apiKey,
                 system: system,
                 user: user,
-                timeout: timeout
+                timeout: timeout,
+                responseFormat: customFormat
             )
         } catch {
             onTelemetry?(TextLLMCallTelemetry(
