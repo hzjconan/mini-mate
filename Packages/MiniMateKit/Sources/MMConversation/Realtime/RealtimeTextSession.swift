@@ -9,6 +9,7 @@ public enum RealtimeError: Error, Sendable, Equatable {
     case notConnected
     case network(underlying: String)
     case server(code: String, message: String)
+    case contentFiltered(reason: String)
 }
 
 /// 实时语音会话输出事件。

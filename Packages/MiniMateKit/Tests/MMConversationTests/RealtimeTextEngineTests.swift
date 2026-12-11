@@ -6830,4 +6830,179 @@ struct RealtimeTextEngineDiagnosticsThrottleTests {
 
         await offlineEngine.stop()
     }
+
+    @Test("Issue-005: 单次 1007 丢弃被拦截轮次、保留记忆重连，并在下一轮正常回复后自愈诊断错误")
+    func contentFilter1007DiscardsFlaggedTurnReconnectsAndSelfHealsDiagnostics() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session1, session2])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let recorded = RecordedEvents()
+        let refreshCount = OSAllocatedUnfairLock(initialState: 0)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            recorded: recorded,
+            refresh: { _ in
+                refreshCount.withLock { $0 += 1 }
+                return "refreshed-memory-context"
+            }
+        )
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await engine.start(context: SessionContext(persona: makePersona(), extraInstructions: "initial-memory-context"))
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(await spinUntil { session1.finishUserTurnCount == 1 })
+
+        session1.emit(.userTranscript("flagged turn text", isFinal: true))
+        session1.emit(.textDelta("partial reply before filter"))
+        #expect(await spinUntil { recorder.count(of: .userSpeechEnded) == 1 })
+
+        let sleepsBefore1 = clock.sleepRequests.count
+        session1.finishOutput(throwing: RealtimeError.contentFiltered(reason: "Input data may contain inappropriate content."))
+        #expect(await spinUntil { clock.sleepRequests.count > sleepsBefore1 })
+        clock.advance(by: 0.5)
+        #expect(await spinUntil { session2.connectCount == 1 && recorder.count(of: .connectionStateChanged(.connected)) >= 2 })
+
+        // 第 1 道防线：被 1007 拦截的轮次不得写入记忆
+        #expect(recorded.turns.isEmpty)
+        // 单次 1007 尚未触发 1A 熔断，仍走正常记忆刷新
+        #expect(refreshCount.withLock { $0 } == 1)
+        #expect(session2.instructions.first?.contains("refreshed-memory-context") == true)
+        // 重连刚完成时诊断错误仍可见，方便排障
+        let diagAfterReconnect = await engine.currentDiagnostics()
+        #expect(diagAfterReconnect.lastErrorMessage?.contains("contentFiltered") == true)
+
+        // 下一轮正常云端回复完成后，2A 自动清空 lastErrorMessage
+        let speechEndedBeforeCleanTurn = recorder.count(of: .assistantSpeechEnded)
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(await spinUntil { session2.finishUserTurnCount == 1 })
+        session2.emit(.userTranscript("clean followup", isFinal: true))
+        session2.emit(.textDelta("你好呀。"))
+        session2.emit(.responseDone)
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) > speechEndedBeforeCleanTurn })
+
+        #expect(await spinUntil { recorded.turns.count == 1 })
+        #expect(recorded.turns.first?.userText == "clean followup")
+        let diagAfterCleanTurn = await engine.currentDiagnostics()
+        #expect(diagAfterCleanTurn.lastErrorMessage == nil)
+
+        await engine.stop()
+    }
+
+    @Test("Issue-005: 连续 2 次 1007 触发 1A 熔断降级纯人设，正常轮次后重置计数")
+    func consecutiveContentFilter1007TripsCircuitBreakerToPurePersonaAndResetsAfterCleanTurn() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession()
+        let session3 = ControlledRealtimeSession()
+        let session4 = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session1, session2, session3, session4])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let recorded = RecordedEvents()
+        let refreshCount = OSAllocatedUnfairLock(initialState: 0)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            recorded: recorded,
+            refresh: { _ in
+                refreshCount.withLock { $0 += 1 }
+                return "suspect-memory-block"
+            }
+        )
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await engine.start(context: SessionContext(persona: makePersona(), extraInstructions: "suspect-memory-block"))
+        #expect(session1.instructions.first?.contains("suspect-memory-block") == true)
+
+        // 第 1 次 1007：正常记忆重连
+        let sleepsBefore1 = clock.sleepRequests.count
+        session1.finishOutput(throwing: RealtimeError.contentFiltered(reason: "Output data may contain inappropriate content."))
+        #expect(await spinUntil { clock.sleepRequests.count > sleepsBefore1 })
+        clock.advance(by: 0.5)
+        #expect(await spinUntil { session2.connectCount == 1 && recorder.count(of: .connectionStateChanged(.connected)) >= 2 })
+        #expect(refreshCount.withLock { $0 } == 1)
+        #expect(session2.instructions.first?.contains("suspect-memory-block") == true)
+
+        // 第 2 次连续 1007：触发 1A 熔断，跳过记忆刷新，纯人设重连
+        let sleepsBefore2 = clock.sleepRequests.count
+        session2.finishOutput(throwing: RealtimeError.contentFiltered(reason: "Input data may contain inappropriate content."))
+        #expect(await spinUntil { clock.sleepRequests.count > sleepsBefore2 })
+        clock.advance(by: 0.5)
+        #expect(await spinUntil { session3.connectCount == 1 && recorder.count(of: .connectionStateChanged(.connected)) >= 3 })
+        #expect(refreshCount.withLock { $0 } == 1)
+        #expect(session3.instructions.first?.contains("suspect-memory-block") == false)
+
+        // 在纯人设连接上完成 1 轮正常云端回复：重置连续 1007 计数并清空诊断错误
+        await driveUserSpeech(audioIO: audioIO, recorder: recorder)
+        #expect(await spinUntil { session3.finishUserTurnCount == 1 })
+        session3.emit(.userTranscript("你好", isFinal: true))
+        session3.emit(.textDelta("我在呢。"))
+        session3.emit(.responseDone)
+        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 })
+        #expect((await engine.currentDiagnostics()).lastErrorMessage == nil)
+
+        // 重置后再次遇到单次 1007：不应立即熔断，应重新允许记忆刷新
+        let sleepsBefore3 = clock.sleepRequests.count
+        session3.finishOutput(throwing: RealtimeError.contentFiltered(reason: "Input data may contain inappropriate content."))
+        #expect(await spinUntil { clock.sleepRequests.count > sleepsBefore3 })
+        clock.advance(by: 0.5)
+        #expect(await spinUntil { session4.connectCount == 1 && recorder.count(of: .connectionStateChanged(.connected)) >= 4 })
+        #expect(refreshCount.withLock { $0 } == 2)
+        #expect(session4.instructions.first?.contains("suspect-memory-block") == true)
+
+        await engine.stop()
+    }
+
+    @Test("Issue-005: 建连阶段返回 1007 时下一次重试立即剥离 extraInstructions 恢复连接")
+    func connectTimeContentFilter1007StripsExtraInstructionsOnNextRetry() async throws {
+        let clock = EngineManualClock()
+        let audioIO = FakeAudioIO(clock: clock)
+        let session1 = ControlledRealtimeSession()
+        let session2 = ControlledRealtimeSession(
+            connectError: RealtimeError.contentFiltered(reason: "Input data may contain inappropriate content.")
+        )
+        let session3 = ControlledRealtimeSession()
+        let factory = SessionFactoryBox(sessions: [session1, session2, session3])
+        let tts = FakeTTSProvider(millisecondsPerCharacter: 5, clock: clock)
+        let engine = makeEngine(
+            audioIO: audioIO,
+            sessionFactory: factory,
+            tts: tts,
+            clock: clock,
+            reconnectDelays: [.milliseconds(200), .milliseconds(400)]
+        )
+        let recorder = EventRecorder()
+        let eventTask = startEventRecorder(engine: engine, recorder: recorder)
+        defer { eventTask.cancel() }
+
+        try await engine.start(context: SessionContext(persona: makePersona(), extraInstructions: "connect-suspect-memory"))
+        #expect(session1.instructions.first?.contains("connect-suspect-memory") == true)
+
+        // 普通断线触发重连；第 1 次重连建连返回 1007；第 2 次重试应自动降级为纯人设并建连成功
+        session1.finishOutput(throwing: RealtimeError.network(underlying: "temporary drop"))
+        #expect(await spinUntil { clock.sleepRequests.contains { abs($0 - 0.2) < 1e-9 } })
+        clock.advance(by: 0.2)
+        #expect(await spinUntil { session2.connectCount == 1 })
+        #expect(session2.instructions.first?.contains("connect-suspect-memory") == true)
+
+        #expect(await spinUntil { clock.sleepRequests.contains { abs($0 - 0.4) < 1e-9 } })
+        clock.advance(by: 0.4)
+        #expect(await spinUntil { session3.connectCount == 1 && recorder.count(of: .connectionStateChanged(.connected)) >= 2 })
+        #expect(session3.instructions.first?.contains("connect-suspect-memory") == false)
+        #expect((await engine.currentDiagnostics()).connectionState == .connected)
+
+        await engine.stop()
+    }
 }

@@ -1269,6 +1269,8 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         let pendingError: RealtimeError
         if wasClosed || Task.isCancelled || isNormalClosure(error) {
             pendingError = RealtimeError.notConnected
+        } else if let reason = contentFilteredReason(error, secrets: secrets) {
+            pendingError = RealtimeError.contentFiltered(reason: reason)
         } else {
             let sanitized = SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)
             pendingError = RealtimeError.network(underlying: sanitized)
@@ -1280,8 +1282,7 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         if wasClosed || Task.isCancelled || isNormalClosure(error) {
             outputContinuation.finish()
         } else {
-            let sanitized = SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)
-            outputContinuation.finish(throwing: RealtimeError.network(underlying: sanitized))
+            outputContinuation.finish(throwing: pendingError)
         }
     }
 
@@ -1293,9 +1294,20 @@ public final class BailianRealtimeSession: RealtimeTextSession, RealtimeSessionA
         return false
     }
 
+    private static func contentFilteredReason(_ error: any Error, secrets: [String]) -> String? {
+        guard let transportError = error as? WebSocketTransportError,
+              case .connectionClosed(let code, let reason) = transportError,
+              code == 1007
+        else { return nil }
+        return SecretRedactor.redact(reason, secrets: secrets)
+    }
+
     private func mapTransportError(_ error: any Error) -> RealtimeError {
         if let realtimeError = error as? RealtimeError {
             return realtimeError
+        }
+        if let reason = Self.contentFilteredReason(error, secrets: redactionSecrets) {
+            return .contentFiltered(reason: reason)
         }
         if let transportError = error as? WebSocketTransportError,
            case .httpRejected(let statusCode, _) = transportError

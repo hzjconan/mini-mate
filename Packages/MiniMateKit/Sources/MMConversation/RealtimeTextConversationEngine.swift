@@ -539,6 +539,7 @@ private actor EngineActor {
     private var uploadedAudioBytes: Int64 = 0
     private var processedInputChunkCount = 0
     private var lastErrorMessage: String?
+    private var consecutiveContentFilterCount = 0
     private var latencyRecorder = LatencyRecorder()
     private var greetingInFlight = false
     private var greetingContextTracker = GreetingContextTracker()
@@ -675,6 +676,7 @@ private actor EngineActor {
         isInterruptedBySystem = false
         onlineTurnSequence = 0
         lastFillerTurnSequence = nil
+        consecutiveContentFilterCount = 0
         diagnosticsThrottle.reset()
         lastEmittedDiagnosticsKeyState = nil
         updateGateState(resolvedClosedGateState())
@@ -794,6 +796,7 @@ private actor EngineActor {
         heldTurns.removeAll()
         reconnectGeneration &+= 1
         isReconnecting = false
+        consecutiveContentFilterCount = 0
         suppressVoiceGateUntil = nil
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
@@ -3140,7 +3143,7 @@ private actor EngineActor {
         }
         guard let realtimeError = error as? RealtimeError else { return false }
         switch realtimeError {
-        case .notConnected, .network:
+        case .notConnected, .network, .contentFiltered:
             return true
         case .authFailed, .rateLimited, .unsupportedConfiguration, .server:
             return false
@@ -4465,6 +4468,17 @@ private actor EngineActor {
             } else {
                 emit(.assistantSpeechEnded)
                 completeGreetingContextAfterFollowupTurnIfNeeded(turnID: turnID)
+                if runtime?.localTurn != true,
+                   runtime?.greetingTrigger == nil,
+                   runtime?.suppressedByHold != true,
+                   !isMuted,
+                   gazeDecision != .paused
+                {
+                    consecutiveContentFilterCount = 0
+                    if (debugRecords[turnID]?.skippedSentenceCount ?? 0) == 0 {
+                        lastErrorMessage = nil
+                    }
+                }
             }
         }
         mutateMetrics(turnID: turnID) { metrics in
@@ -4616,10 +4630,19 @@ private actor EngineActor {
               gazeDecision != .paused
         else { return }
 
+        let isFirstFailureForGeneration = endedOutputGeneration != generation
         endedOutputGeneration = generation
         endedOutputError = error
+        let isContentFiltered = isContentFilteredError(error)
+        if isContentFiltered && isFirstFailureForGeneration {
+            consecutiveContentFilterCount += 1
+        }
         if let turnID = turnCoordinator.activeTurnID {
-            finishRecordingTurn(turnID, interrupted: true)
+            if isContentFiltered {
+                recordingTurns.removeValue(forKey: turnID)
+            } else {
+                finishRecordingTurn(turnID, interrupted: true)
+            }
         }
         if isReconnecting {
             // A rolling refresh already owns the reconnect task. Remember actual stream loss
@@ -4687,11 +4710,12 @@ private actor EngineActor {
             lastErrorMessage = SecretRedactor.sanitizedErrorMessage(reasonError)
         }
 
+        let discardRecordingTurn = isContentFilteredError(reasonError)
         if !preservePendingWakeTurn {
             // Non-retryable and retryable connection loss are both discard boundaries for the
             // current local turn; do not let the non-retryable early return leave a permanent
             // listening/thinking turn behind.
-            await cleanupTurnAfterConnectionLoss()
+            await cleanupTurnAfterConnectionLoss(discardRecordingTurn: discardRecordingTurn)
             guard reconnectGeneration == myReconnectGen else { return }
         }
 
@@ -4700,14 +4724,18 @@ private actor EngineActor {
                 clearPendingWakeTurnState()
                 voiceGate.reset()
                 updateGateState(resolvedClosedGateState())
-                await cleanupTurnAfterConnectionLoss()
+                await cleanupTurnAfterConnectionLoss(discardRecordingTurn: discardRecordingTurn)
                 guard reconnectGeneration == myReconnectGen else { return }
             }
             await reportTerminalConnectionLoss(retryable: false)
             return
         }
 
-        if let refreshMemoryContext, let logicalSessionID = recordingSessionID {
+        if consecutiveContentFilterCount >= 2 {
+            // 连续 1007 熔断（1A）：跳过记忆刷新并暂时清空 extraInstructions，
+            // 以纯人设指令重连，打破“有害记忆注入 → 1007 → 重连再注入”死循环。
+            context?.extraInstructions = nil
+        } else if let refreshMemoryContext, let logicalSessionID = recordingSessionID {
             do {
                 let extra = try await refreshMemoryContext(MemoryContextRefresh(sessionID: logicalSessionID,
                     completedTurns: completedRecordingTurns, reason: memoryReason))
@@ -4727,9 +4755,14 @@ private actor EngineActor {
         guard reconnectGeneration == myReconnectGen, isStarted, !isStopping, !isMuted,
               gazeDecision != .paused, !isInterruptedBySystem, !Task.isCancelled else { return }
 
-        if memoryReason == .rolling, endedOutputGeneration == sessionGeneration, isNonRetryable(endedOutputError) {
-            await reportTerminalConnectionLoss(retryable: false)
-            return
+        if memoryReason == .rolling, endedOutputGeneration == sessionGeneration {
+            if isNonRetryable(endedOutputError) {
+                await reportTerminalConnectionLoss(retryable: false)
+                return
+            }
+            if isContentFilteredError(endedOutputError), consecutiveContentFilterCount >= 2 {
+                context?.extraInstructions = nil
+            }
         }
 
         if closeExistingSession {
@@ -4800,6 +4833,10 @@ private actor EngineActor {
                 return
             } catch {
                 guard reconnectGeneration == myReconnectGen else { return }
+                if isContentFilteredError(error) {
+                    consecutiveContentFilterCount += 1
+                    context?.extraInstructions = nil
+                }
                 lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
                 emitCurrentDiagnostics(force: true)
                 if isNonRetryable(error) {
@@ -4837,12 +4874,26 @@ private actor EngineActor {
         switch realtimeError {
         case .authFailed, .unsupportedConfiguration:
             return true
-        case .rateLimited, .notConnected, .network, .server:
+        case .rateLimited, .notConnected, .network, .server, .contentFiltered:
             return false
         }
     }
 
-    private func cleanupTurnAfterConnectionLoss() async {
+    private func isContentFilteredError(_ error: (any Error)?) -> Bool {
+        guard let error else { return false }
+        if let realtimeError = error as? RealtimeError, case .contentFiltered = realtimeError {
+            return true
+        }
+        if let transportError = error as? WebSocketTransportError,
+           case .connectionClosed(let code, _) = transportError,
+           code == 1007
+        {
+            return true
+        }
+        return false
+    }
+
+    private func cleanupTurnAfterConnectionLoss(discardRecordingTurn: Bool = false) async {
         inputDiscardDepth += 1
         defer { finishInputDiscard() }
         heldTurns.removeAll()
@@ -4850,7 +4901,11 @@ private actor EngineActor {
         bargeInPreRoll.clear()
         let active = turnCoordinator.cancelActiveTurn()
         if let turnID = active.cancelledTurnID {
-            finishRecordingTurn(turnID, interrupted: true)
+            if discardRecordingTurn {
+                recordingTurns.removeValue(forKey: turnID)
+            } else {
+                finishRecordingTurn(turnID, interrupted: true)
+            }
             cancelActionSchedule(for: turnID)
             runtimes[turnID]?.fillerTask?.cancel()
             runtimes[turnID]?.fillerTask = nil
@@ -5236,6 +5291,7 @@ private extension EngineActor {
         isInterruptedBySystem = false
         onlineTurnSequence = 0
         lastFillerTurnSequence = nil
+        consecutiveContentFilterCount = 0
         offlineStatus = .inactive
         lastRecoveryMilliseconds = nil
         diagnosticsThrottle.reset()

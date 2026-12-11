@@ -3508,4 +3508,77 @@ struct RealtimeDecodingTests {
         await session.close()
     }
 
+    @Test func bailianCloseCode1007MapsToContentFilteredAndRedactsSecret() async throws {
+        let secret = Self.realtimeTestSecret
+        let transport = ScriptedWebSocketTransport(
+            scripts: [[
+                .text(#"{"type":"session.created"}"#),
+                .text(#"{"type":"session.updated"}"#),
+            ]],
+            behavior: .suspend,
+            receiveFailuresByConnectionIndex: [
+                0: [2: .connectionClosed(code: 1007, reason: "Input data may contain inappropriate content. \(secret)")]
+            ]
+        )
+        let session = try makeBailianSession(transport: transport)
+        try await session.connect(instructions: "initial instructions")
+
+        let outputTask = Task { () -> RealtimeError? in
+            do {
+                for try await _ in session.output {}
+                return nil
+            } catch let error as RealtimeError {
+                return error
+            }
+        }
+
+        let caught = try #require(await outputTask.value)
+        guard case .contentFiltered(let reason) = caught else {
+            Issue.record("Expected .contentFiltered, got \(caught)")
+            return
+        }
+        #expect(reason.contains("Input data may contain inappropriate content."))
+        #expect(!reason.contains(secret))
+        await session.close()
+    }
+
+    @Test func bailianConnectHandshakeCloseCode1007MapsToContentFiltered() async throws {
+        let transport = ScriptedWebSocketTransport(
+            scripts: [[]],
+            behavior: .suspend,
+            receiveFailuresByConnectionIndex: [
+                0: [0: .connectionClosed(code: 1007, reason: "Output data may contain inappropriate content.")]
+            ]
+        )
+        let session = try makeBailianSession(transport: transport)
+        do {
+            try await session.connect(instructions: "initial instructions")
+            Issue.record("Expected connect to throw RealtimeError.contentFiltered")
+        } catch let error as RealtimeError {
+            #expect(error == .contentFiltered(reason: "Output data may contain inappropriate content."))
+        }
+        await session.close()
+    }
+
+    @Test func bailianPendingUpdateInstructionsReceivesContentFilteredOn1007() async throws {
+        let (session, connection) = try await connectBailianForUpdateTest()
+        let updateTask = Task { try await session.updateInstructions("update that triggers 1007") }
+        #expect(await waitUntilDecoding {
+            connection.sentMessages.contains { message in
+                guard case .text(let text) = message else { return false }
+                return text.contains("update that triggers 1007")
+            }
+        })
+        try await Task.sleep(nanoseconds: 20_000_000)
+        connection.finishClose(code: 1007, reason: "Input data may contain inappropriate content.")
+
+        do {
+            try await updateTask.value
+            Issue.record("Expected updateInstructions to throw RealtimeError.contentFiltered")
+        } catch let error as RealtimeError {
+            #expect(error == .contentFiltered(reason: "Input data may contain inappropriate content."))
+        }
+        await session.close()
+    }
+
 }
