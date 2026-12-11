@@ -18,9 +18,9 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 1: Setup（口径冻结与契约同步）
 
-- [ ] T001 [P] 向用户确认 spec 顶部默认产品决策中的高风险口径：(a) `<cmd:sing>` 由对话大脑语义触发、不做端侧拦截；(b) 创作复用记忆模型配置、未配置即关闭唱歌；(c) 被打断的歌也进歌本；(d) 演唱使用普通打断规则。用户改口径则先修订 spec / plan / tasks
+- [x] T001 [P] 向用户确认 spec 顶部默认产品决策中的高风险口径：(a) `<cmd:sing>` 由对话大脑语义触发、不做端侧拦截；(b) 创作复用记忆模型配置、未配置即关闭唱歌；(c) 被打断的歌也进歌本；(d) 演唱使用普通打断规则。用户改口径则先修订 spec / plan / tasks
 - [ ] T002 [P] 在 003 `contracts/tag-protocol.md` 与 `contracts/conversation-engine.md` 增补 `sing` / `singAgain`、`performSong` 族与诊断字段的 additive 契约，注明 011 为来源
-- [ ] T003 [P] `.gitignore` 增加 `Assets/song-probes/`
+- [x] T003 [P] `.gitignore` 增加 `Assets/song-probes/`
 - [ ] T004 [P] 与用户确认 `SongNotice` 三句文案、唱歌说明文案（contracts/song-performance.md）与内置温和主题池初稿
 
 **Checkpoint**：产品口径冻结
@@ -29,14 +29,14 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 2: R1 歌声路线探针（可与 Phase 3 并行）
 
-- [ ] T005 [P] `Kit/Tests/MMConversationTests/`（或 `MMProbeCore` 测试）：`mm-probe sing` 参数解析（route / lyrics-set / out）、缺失环境变量报错、输出文件命名与不含密钥（先写）
-- [ ] T006 `Kit/Sources/MMProbeCore/SongProbe.swift` + `MMProbeCLI`：实现 `sing` 子命令框架与默认 5 首原创歌词集（PR-1–PR-3）
-- [ ] T007 路线 a：经现有 Seed-TTS 3.0 驱动以唱歌 `instructions` 整段合成，输出 WAV 与耗时（PR-4）
-- [ ] T008 [P] `Kit/Tests/MMConversationTests/MelodySketcherTests.swift`：确定性、每字一音、音域、句尾主音（先写；路线 c / b-manual 需要）
-- [ ] T009 `Kit/Sources/MMConversation/Song/MelodySketcher.swift`：实现五声音阶旋律草图（若 R1 最终不选 c / b-manual，于 T012 后移除或保留为探针私有代码，不进入 App target）
-- [ ] T010 路线 c：逐句 TTS + 字级 marks + `AVAudioUnitTimePitch` 离线渲染逐字变调变速拼接，输出 WAV 与耗时
-- [ ] T011 [P] 路线 b / e：仅在用户显式提供凭证 / 资源 ID 时实现最小请求并出样本；否则在 research 记为“未测（无凭证）”
-- [ ] T012 打乱样本交用户盲听（quickstart 第 2 节），汇总评分与耗时写入 `research.md` R1；按 SC-007 选定路线；异音色路线需记录用户拍板；需新云服务驱动时先补 plan Complexity Tracking
+- [x] T005 [P] `Kit/Tests/MMConversationTests/`（或 `MMProbeCore` 测试）：`mm-probe sing` 参数解析（route / lyrics-set / out）、缺失环境变量报错、输出文件命名与不含密钥（先写）
+- [x] T006 `Kit/Sources/MMProbeCore/SongProbe.swift` + `MMProbeCLI`：实现 `sing` 子命令框架与默认 5 首原创歌词集（PR-1–PR-3）
+- [x] T007 路线 a：经现有 Seed-TTS 3.0 驱动以唱歌 `instructions` 整段合成，输出 WAV 与耗时（PR-4）
+- [x] T008 [P] `Kit/Tests/MMConversationTests/MelodySketcherTests.swift`：确定性、每字一音、音域、句尾主音（先写；路线 c / b-manual 需要）
+- [x] T009 `Kit/Sources/MMConversation/Song/MelodySketcher.swift`：实现五声音阶旋律草图（若 R1 最终不选 c / b-manual，于 T012 后移除或保留为探针私有代码，不进入 App target）
+- [x] T010 路线 c：逐句 TTS + 字级 marks + `AVAudioUnitTimePitch` 离线渲染逐字变调变速拼接，输出 WAV 与耗时
+- [x] T011 [P] 路线 b / e：仅在用户显式提供凭证 / 资源 ID 时实现最小请求并出样本；否则在 research 记为“未测（无凭证）”
+- [x] T012 打乱样本交用户盲听（quickstart 第 2 节），汇总评分与耗时写入 `research.md` R1；按 SC-007 选定路线；异音色路线需记录用户拍板；需新云服务驱动时先补 plan Complexity Tracking
 
 **Checkpoint**：R1 有明确结论与选定路线；否则暂停 Phase 4+ 并向用户报告
 

@@ -23,3 +23,6 @@ Assets/avatar/reference/
 
 # Personal voice samples for M2a tone verification (never commit)
 Assets/voice-samples/
+
+# 011 R1 singing probe samples (never commit)
+Assets/song-probes/

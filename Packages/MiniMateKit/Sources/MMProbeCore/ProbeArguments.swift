@@ -141,6 +141,61 @@ public struct MemoryTextProbeOptions: Sendable, Equatable {
     }
 }
 
+public enum SingProbeRoute: String, Sendable, Equatable, CaseIterable {
+    case a
+    case b
+    case c
+    case volcMusic = "volc-music"
+}
+
+public enum SingProbeVariant: String, Sendable, Equatable, CaseIterable {
+    case a1
+    case a2
+}
+
+public struct SingProbeOptions: Sendable, Equatable {
+    public let route: SingProbeRoute
+    public let outputDir: String
+    public let songIndices: [Int]
+    public let driverID: String?
+    public let voice: String?
+    public let endpoint: String?
+    public let model: String?
+    public let keyEnv: String
+    public let secondaryEnv: String?
+    public let variants: [SingProbeVariant]
+    public let bpm: Int
+    public let seed: UInt64
+    public let speaker: String?
+    public let resourceID: String
+    public let singMode: String
+    public let akEnv: String
+    public let skEnv: String
+    public let billing: VolcMusicBillingMode
+    public let modelVersion: String
+    public let durationSeconds: Int
+    public let lang: String
+    public let prompt: String?
+    public let gender: String?
+    public let timbre: String?
+    public let genre: String?
+    public let genreExtra: String?
+    public let mood: String?
+    public let instrument: String?
+    public let scene: String?
+    public let key: String?
+    public let kmode: String?
+    public let tempo: String?
+    public let pollIntervalSeconds: Double
+    public let timeoutSeconds: Double
+}
+
+public struct SingBlindOptions: Sendable, Equatable {
+    public let inputDir: String
+    public let outputDir: String
+    public let seed: UInt64
+}
+
 public enum ProbeCommand: Sendable, Equatable {
     case help
     case listDrivers(role: ProviderRole?)
@@ -149,6 +204,8 @@ public enum ProbeCommand: Sendable, Equatable {
     case tts(TTSProbeOptions)
     case recordFixture(RecordFixtureOptions)
     case memoryText(MemoryTextProbeOptions)
+    case sing(SingProbeOptions)
+    case singBlind(SingBlindOptions)
 }
 
 public enum ProbeArguments {
@@ -163,11 +220,25 @@ public enum ProbeArguments {
       mm-probe memory-text [--base-url <url>] [--model <id>] [--key-env <VAR>]
                            [--max-calls <n>] [--timeout-s <seconds>] [--only <P1[,P2,...]>]
                            [--thinking <default|off>] [--prompt-variant <production|merge-aware|merge-aware-strict|merge-aware-strict-v2|merge-aware-strict-example|compact-contract|compact-contract-v2|compact-contract-v3|compact-contract-v4|compact-contract-v5|compact-contract-v6|compact-contract-v7|compact-contract-v8|compact-contract-v9|compact-contract-v10|compact-contract-v11|compact-contract-v12>]
+      mm-probe sing --route <a|b|c|volc-music> --out <dir> [--songs <1,2,3,4,5>]
+                    [--driver <tts-id>] [--voice <id>] [--endpoint <url>] [--model <id>]
+                    [--key-env <VAR>] [--secondary-env <VAR>]
+                    [--variant <a1|a2|all>]            # route a only, default all
+                    [--bpm <40-200>] [--seed <uint64>] # route c (bpm/seed) and route b (bpm only)
+                    [--speaker <id>] [--resource-id <id>] [--sing-mode <auto>]   # route b only
+                    [--ak-env <VAR>] [--sk-env <VAR>] [--billing <postpaid|prepaid>]
+                    [--model-version <v4.0|v4.3|v5.0>] [--duration <30-240>] [--lang <Chinese|English|Cantonese>] [--prompt <text>]
+                    [--gender <Female|Male|"">] [--timbre <csv>] [--genre <csv>] [--genre-extra <csv>]
+                    [--mood <csv>] [--instrument <csv>] [--scene <csv>] [--music-key <A..G>] [--kmode <Major|Minor|"">] [--tempo <name>]
+                    [--poll-interval-s <3>] [--timeout-s <120>]  # route volc-music only
+      mm-probe sing-blind --in <dir> --out <dir> [--seed <uint64>]
 
     Default credential environment variables:
       Realtime / tone-suite / record-fixture: MM_REALTIME_KEY (optional: MM_REALTIME_SECONDARY_SECRET)
       TTS:                                    MM_TTS_KEY      (optional: MM_TTS_SECONDARY_SECRET)
       Memory text:                            MM_MEMORY_TEXT_KEY
+      Sing route b:                           MM_SING_KEY
+      Sing route volc-music:                  MM_VOLC_MUSIC_AK / MM_VOLC_MUSIC_SK
     """
 
     public static func parse(_ arguments: [String]) throws -> ProbeCommand {
@@ -193,6 +264,10 @@ public enum ProbeArguments {
             return try parseRecordFixture(rest)
         case "memory-text":
             return try parseMemoryText(rest)
+        case "sing":
+            return try parseSing(rest)
+        case "sing-blind":
+            return try parseSingBlind(rest)
         default:
             throw ProbeArgumentError.unknownSubcommand(first)
         }
@@ -636,6 +711,458 @@ public enum ProbeArguments {
             onlyProbeIDs: orderedOnly,
             thinkingMode: thinkingMode,
             promptVariant: promptVariant
+        ))
+    }
+
+    private static func parseSing(_ args: [String]) throws -> ProbeCommand {
+        var route: SingProbeRoute?
+        var outputDir: String?
+        var songIndices = Array(1...SingProbeLyrics.default.count)
+        var driverID: String?
+        var voice: String?
+        var endpoint: String?
+        var model: String?
+        var keyEnv: String?
+        var secondaryEnv: String?
+        var parsedVariants: [SingProbeVariant]?
+        var bpm = 96
+        var seed: UInt64 = 11
+        var speaker: String?
+        var resourceID = "seed-tts-2.0"
+        var singMode = "auto"
+        var akEnv = "MM_VOLC_MUSIC_AK"
+        var skEnv = "MM_VOLC_MUSIC_SK"
+        var billing: VolcMusicBillingMode = .postpaid
+        var modelVersion = "v5.0"
+        var durationSeconds = 30
+        var lang = "Chinese"
+        var prompt: String? = "音色：小女孩，可爱，中国戏腔，治愈的；曲风：轻柔慢唱；伴奏：极简原声钢琴伴奏"
+        var gender: String? = "Female"
+        var timbre: String? = "Warm,Gentle,Soothing"
+        var genre: String? = "Folk Pop"
+        var genreExtra: String?
+        var mood: String? = "Warm/Kind"
+        var instrument: String? = "Acoustic_Guitar"
+        var scene: String?
+        var key: String?
+        var kmode: String?
+        var tempo: String?
+        var pollIntervalSeconds = 3.0
+        var timeoutSeconds = 120.0
+
+        var hasVariant = false
+        var hasSeed = false
+        var hasBPM = false
+        var hasSpeaker = false
+        var hasResourceID = false
+        var hasSingMode = false
+        var hasDriver = false
+        var hasVoice = false
+        var hasModel = false
+        var hasKeyEnv = false
+        var hasSecondaryEnv = false
+        var volcMusicOnlyFlag: String?
+
+        var index = 0
+        while index < args.count {
+            let token = args[index]
+            switch token {
+            case "--help", "-h":
+                return .help
+            case "--route":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let parsed = SingProbeRoute(rawValue: raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected one of a, b, c, volc-music"
+                    )
+                }
+                route = parsed
+            case "--out":
+                outputDir = try nextValue(for: token, in: args, index: &index)
+            case "--songs":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                var selected = Set<Int>()
+                let maxSong = SingProbeLyrics.default.count
+                for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
+                    guard let value = Int(part), (1...maxSong).contains(value) else {
+                        throw ProbeArgumentError.invalidValue(
+                            option: token,
+                            value: raw,
+                            reason: "expected comma-separated song numbers in 1...\(maxSong)"
+                        )
+                    }
+                    selected.insert(value)
+                }
+                songIndices = selected.sorted()
+            case "--driver":
+                driverID = try nextValue(for: token, in: args, index: &index)
+                hasDriver = true
+            case "--voice":
+                voice = try nextValue(for: token, in: args, index: &index)
+                hasVoice = true
+            case "--endpoint":
+                endpoint = try nextValue(for: token, in: args, index: &index)
+            case "--model":
+                model = try nextValue(for: token, in: args, index: &index)
+                hasModel = true
+            case "--key-env":
+                keyEnv = try nextValue(for: token, in: args, index: &index)
+                hasKeyEnv = true
+            case "--secondary-env":
+                secondaryEnv = try nextValue(for: token, in: args, index: &index)
+                hasSecondaryEnv = true
+            case "--variant":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                switch raw {
+                case "a1":
+                    parsedVariants = [.a1]
+                case "a2":
+                    parsedVariants = [.a2]
+                case "all":
+                    parsedVariants = [.a1, .a2]
+                default:
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected a1, a2 or all"
+                    )
+                }
+                hasVariant = true
+            case "--bpm":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let value = Int(raw), (40...200).contains(value) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected an integer in 40...200"
+                    )
+                }
+                bpm = value
+                hasBPM = true
+            case "--seed":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let value = UInt64(raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected an unsigned 64-bit integer"
+                    )
+                }
+                seed = value
+                hasSeed = true
+            case "--speaker":
+                speaker = try nextValue(for: token, in: args, index: &index)
+                hasSpeaker = true
+            case "--resource-id":
+                resourceID = try nextValue(for: token, in: args, index: &index)
+                hasResourceID = true
+            case "--sing-mode":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard raw == "auto" else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "only auto is supported by this probe"
+                    )
+                }
+                singMode = raw
+                hasSingMode = true
+            case "--ak-env":
+                akEnv = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--sk-env":
+                skEnv = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--billing":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let parsed = VolcMusicBillingMode(rawValue: raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected postpaid or prepaid"
+                    )
+                }
+                billing = parsed
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--model-version":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard ["v4.0", "v4.3", "v5.0"].contains(raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected one of v4.0, v4.3, v5.0"
+                    )
+                }
+                modelVersion = raw
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--duration":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let value = Int(raw), (30...240).contains(value) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected an integer in 30...240"
+                    )
+                }
+                durationSeconds = value
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--lang":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard ["Chinese", "English", "Cantonese"].contains(raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected one of Chinese, English, Cantonese"
+                    )
+                }
+                lang = raw
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--prompt":
+                prompt = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--gender":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard raw.isEmpty || raw == "Female" || raw == "Male" else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected Female, Male, or empty string"
+                    )
+                }
+                gender = raw.isEmpty ? nil : raw
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--timbre":
+                timbre = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--genre":
+                genre = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--genre-extra":
+                genreExtra = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--mood":
+                mood = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--instrument":
+                instrument = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--scene":
+                scene = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--music-key":
+                key = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--kmode":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard raw.isEmpty || raw == "Major" || raw == "Minor" else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected Major, Minor, or empty string"
+                    )
+                }
+                kmode = raw.isEmpty ? nil : raw
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--tempo":
+                tempo = try nextValue(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--poll-interval-s":
+                pollIntervalSeconds = try parsePositiveDouble(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            case "--timeout-s":
+                timeoutSeconds = try parsePositiveDouble(for: token, in: args, index: &index)
+                volcMusicOnlyFlag = volcMusicOnlyFlag ?? token
+            default:
+                throw ProbeArgumentError.unknownOption(token)
+            }
+            index += 1
+        }
+
+        guard let route else {
+            throw ProbeArgumentError.missingRequiredOption("--route")
+        }
+        guard let outputDir, !outputDir.isEmpty else {
+            throw ProbeArgumentError.missingRequiredOption("--out")
+        }
+
+        if hasVariant && route != .a {
+            throw ProbeArgumentError.conflictingOptions("--variant is only valid with --route a.")
+        }
+        if hasSeed && route != .c {
+            throw ProbeArgumentError.conflictingOptions("--seed is only valid with --route c.")
+        }
+        if hasBPM && (route == .a || route == .volcMusic) {
+            throw ProbeArgumentError.conflictingOptions("--bpm is only valid with --route b or c.")
+        }
+        if route != .b {
+            if hasSpeaker {
+                throw ProbeArgumentError.conflictingOptions("--speaker is only valid with --route b.")
+            }
+            if hasResourceID {
+                throw ProbeArgumentError.conflictingOptions("--resource-id is only valid with --route b.")
+            }
+            if hasSingMode {
+                throw ProbeArgumentError.conflictingOptions("--sing-mode is only valid with --route b.")
+            }
+        } else {
+            if hasDriver {
+                throw ProbeArgumentError.conflictingOptions("--driver is not valid with --route b.")
+            }
+            if hasVoice {
+                throw ProbeArgumentError.conflictingOptions("--voice is not valid with --route b.")
+            }
+            if hasModel {
+                throw ProbeArgumentError.conflictingOptions("--model is not valid with --route b.")
+            }
+            if hasSecondaryEnv {
+                throw ProbeArgumentError.conflictingOptions("--secondary-env is not valid with --route b.")
+            }
+        }
+        if route != .volcMusic, let flag = volcMusicOnlyFlag {
+            throw ProbeArgumentError.conflictingOptions("\(flag) is only valid with --route volc-music.")
+        }
+        if route == .volcMusic {
+            if hasDriver {
+                throw ProbeArgumentError.conflictingOptions("--driver is not valid with --route volc-music.")
+            }
+            if hasVoice {
+                throw ProbeArgumentError.conflictingOptions("--voice is not valid with --route volc-music.")
+            }
+            if hasModel {
+                throw ProbeArgumentError.conflictingOptions("--model is not valid with --route volc-music.")
+            }
+            if hasKeyEnv {
+                throw ProbeArgumentError.conflictingOptions("--key-env is not valid with --route volc-music.")
+            }
+            if hasSecondaryEnv {
+                throw ProbeArgumentError.conflictingOptions("--secondary-env is not valid with --route volc-music.")
+            }
+        }
+
+        var resolvedEndpoint = endpoint
+        switch route {
+        case .a, .c:
+            guard let driverID, !driverID.isEmpty else {
+                throw ProbeArgumentError.missingRequiredOption("--driver")
+            }
+        case .b:
+            guard let endpoint, !endpoint.isEmpty else {
+                throw ProbeArgumentError.missingRequiredOption("--endpoint")
+            }
+            guard let url = URL(string: endpoint),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty
+            else {
+                throw ProbeArgumentError.invalidValue(
+                    option: "--endpoint",
+                    value: endpoint,
+                    reason: "route b requires an https URL"
+                )
+            }
+            guard let speaker, !speaker.isEmpty else {
+                throw ProbeArgumentError.missingRequiredOption("--speaker")
+            }
+        case .volcMusic:
+            let candidate = (endpoint?.isEmpty == false) ? endpoint! : VolcMusicProbe.defaultEndpoint
+            guard let url = URL(string: candidate),
+                  url.scheme?.lowercased() == "https",
+                  let host = url.host, !host.isEmpty
+            else {
+                throw ProbeArgumentError.invalidValue(
+                    option: "--endpoint",
+                    value: candidate,
+                    reason: "route volc-music requires an https URL"
+                )
+            }
+            resolvedEndpoint = candidate
+        }
+
+        let resolvedKeyEnv = keyEnv ?? (route == .b ? "MM_SING_KEY" : "MM_TTS_KEY")
+        let resolvedSecondaryEnv: String? = (route == .b || route == .volcMusic) ? nil : (secondaryEnv ?? "MM_TTS_SECONDARY_SECRET")
+        let resolvedVariants: [SingProbeVariant] = (route == .a) ? (parsedVariants ?? [.a1, .a2]) : []
+
+        return .sing(SingProbeOptions(
+            route: route,
+            outputDir: outputDir,
+            songIndices: songIndices,
+            driverID: driverID,
+            voice: voice,
+            endpoint: resolvedEndpoint,
+            model: model,
+            keyEnv: resolvedKeyEnv,
+            secondaryEnv: resolvedSecondaryEnv,
+            variants: resolvedVariants,
+            bpm: bpm,
+            seed: seed,
+            speaker: speaker,
+            resourceID: resourceID,
+            singMode: singMode,
+            akEnv: akEnv,
+            skEnv: skEnv,
+            billing: billing,
+            modelVersion: modelVersion,
+            durationSeconds: durationSeconds,
+            lang: lang,
+            prompt: route == .volcMusic ? prompt : nil,
+            gender: route == .volcMusic ? gender : nil,
+            timbre: route == .volcMusic ? timbre : nil,
+            genre: route == .volcMusic ? genre : nil,
+            genreExtra: route == .volcMusic ? genreExtra : nil,
+            mood: route == .volcMusic ? mood : nil,
+            instrument: route == .volcMusic ? instrument : nil,
+            scene: route == .volcMusic ? scene : nil,
+            key: route == .volcMusic ? key : nil,
+            kmode: route == .volcMusic ? kmode : nil,
+            tempo: route == .volcMusic ? tempo : nil,
+            pollIntervalSeconds: pollIntervalSeconds,
+            timeoutSeconds: timeoutSeconds
+        ))
+    }
+
+    private static func parseSingBlind(_ args: [String]) throws -> ProbeCommand {
+        var inputDir: String?
+        var outputDir: String?
+        var seed: UInt64 = 2026
+
+        var index = 0
+        while index < args.count {
+            let token = args[index]
+            switch token {
+            case "--help", "-h":
+                return .help
+            case "--in":
+                inputDir = try nextValue(for: token, in: args, index: &index)
+            case "--out":
+                outputDir = try nextValue(for: token, in: args, index: &index)
+            case "--seed":
+                let raw = try nextValue(for: token, in: args, index: &index)
+                guard let value = UInt64(raw) else {
+                    throw ProbeArgumentError.invalidValue(
+                        option: token,
+                        value: raw,
+                        reason: "expected an unsigned 64-bit integer"
+                    )
+                }
+                seed = value
+            default:
+                throw ProbeArgumentError.unknownOption(token)
+            }
+            index += 1
+        }
+
+        guard let inputDir, !inputDir.isEmpty else {
+            throw ProbeArgumentError.missingRequiredOption("--in")
+        }
+        guard let outputDir, !outputDir.isEmpty else {
+            throw ProbeArgumentError.missingRequiredOption("--out")
+        }
+
+        return .singBlind(SingBlindOptions(
+            inputDir: inputDir,
+            outputDir: outputDir,
+            seed: seed
         ))
     }
 

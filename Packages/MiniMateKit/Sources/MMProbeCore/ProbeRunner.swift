@@ -33,22 +33,25 @@ public struct ProbeRunner: Sendable {
     private let registry: ProviderRegistry
     private let clock: any MMCore.Clock
     private let memoryTextTransport: (any MemoryTextHTTPTransport)?
+    private let singHTTPTransport: (any HTTPDataTransport)?
 
     public init(
         registry: ProviderRegistry = .makeDefault(),
         clock: any MMCore.Clock = SystemClock()
     ) {
-        self.init(registry: registry, clock: clock, memoryTextTransport: nil)
+        self.init(registry: registry, clock: clock, memoryTextTransport: nil, singHTTPTransport: nil)
     }
 
     init(
         registry: ProviderRegistry = .makeDefault(),
         clock: any MMCore.Clock = SystemClock(),
-        memoryTextTransport: (any MemoryTextHTTPTransport)?
+        memoryTextTransport: (any MemoryTextHTTPTransport)? = nil,
+        singHTTPTransport: (any HTTPDataTransport)? = nil
     ) {
         self.registry = registry
         self.clock = clock
         self.memoryTextTransport = memoryTextTransport
+        self.singHTTPTransport = singHTTPTransport
     }
 
     public func run(
@@ -78,6 +81,10 @@ public struct ProbeRunner: Sendable {
             return await runRecordFixture(options, environment: environment)
         case .memoryText(let options):
             return await runMemoryText(options, environment: environment)
+        case .sing(let options):
+            return await runSing(options, environment: environment)
+        case .singBlind(let options):
+            return runSingBlind(options)
         }
     }
 
@@ -464,6 +471,499 @@ public struct ProbeRunner: Sendable {
             return ProbeExecutionResult(
                 exitCode: 2,
                 stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: [apiKey]) + "\n"
+            )
+        }
+    }
+
+    private func runSing(
+        _ options: SingProbeOptions,
+        environment: [String: String]
+    ) async -> ProbeExecutionResult {
+        let outDir = URL(fileURLWithPath: options.outputDir, isDirectory: true)
+
+        switch options.route {
+        case .a, .c:
+            guard let driverID = options.driverID,
+                  let descriptor = registry.descriptor(id: driverID),
+                  descriptor.role == .emotionalTTS
+            else {
+                let missing = options.driverID ?? ""
+                return ProbeExecutionResult(
+                    exitCode: 2,
+                    stderr: "Unknown TTS driver '\(missing)'. Run `mm-probe list-drivers --role tts`.\n"
+                )
+            }
+
+            let resolvedCreds: ProviderCredentials?
+            let secrets: [String]
+            do {
+                (resolvedCreds, secrets) = try resolveCredentials(
+                    descriptor: descriptor,
+                    keyEnv: options.keyEnv,
+                    secondaryEnv: options.secondaryEnv,
+                    environment: environment
+                )
+            } catch let err as MissingEnvError {
+                return ProbeExecutionResult(exitCode: 2, stderr: "\(err.message)\n")
+            } catch {
+                return ProbeExecutionResult(exitCode: 2, stderr: "\(error)\n")
+            }
+
+            let profile: ProviderProfile
+            do {
+                profile = try ProviderProfile(
+                    role: .emotionalTTS,
+                    name: "probe-sing-\(driverID)",
+                    driverID: driverID,
+                    customEndpoint: options.endpoint,
+                    modelName: options.model,
+                    voiceID: options.voice
+                ).validatedAndNormalized()
+            } catch {
+                return ProbeExecutionResult(exitCode: 2, stderr: "Invalid probe configuration: \(error)\n")
+            }
+
+            do {
+                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            } catch {
+                return ProbeExecutionResult(
+                    exitCode: 1,
+                    stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+                )
+            }
+
+            var results: [SingSampleResult] = []
+            var failures: [(sample: String, message: String)] = []
+
+            if options.route == .a {
+                for variant in options.variants {
+                    let provider: any TTSProvider
+                    do {
+                        let mapping = SingRouteA.mapping(driverID: driverID, variant: variant)
+                        let context = DriverBuildContext(clock: clock, emotionMappingOverride: mapping)
+                        provider = try registry.makeTTSProvider(
+                            profile: profile,
+                            credentials: resolvedCreds,
+                            context: context
+                        )
+                    } catch {
+                        return ProbeExecutionResult(
+                            exitCode: 1,
+                            stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+                        )
+                    }
+
+                    let prefix = "route-\(variant.rawValue)"
+                    for songIndex in options.songIndices {
+                        let sampleLabel = "\(prefix)-song\(songIndex)"
+                        let lyrics = SingProbeLyrics.default[songIndex - 1]
+                        let text = SingRouteA.text(for: lyrics)
+                        do {
+                            let start = clock.now
+                            var chunks: [AudioChunk] = []
+                            for try await chunk in provider.synthesize(text, emotion: .neutral) {
+                                chunks.append(chunk)
+                            }
+                            let elapsedMs = max(0, clock.now.timeIntervalSince(start) * 1000.0)
+                            let totalSamples = chunks.reduce(0) { $0 + $1.samples.count }
+                            guard totalSamples > 0 else {
+                                throw SingProbeError.emptyAudio("route a")
+                            }
+                            let outputFile = outDir.appendingPathComponent("\(sampleLabel).wav")
+                            try WAVCodec.writeWAV(
+                                chunks: chunks,
+                                sampleRate: provider.outputFormat.sampleRate,
+                                to: outputFile
+                            )
+                            let duration = chunks.reduce(0.0) { $0 + $1.duration }
+                            results.append(SingSampleResult(
+                                samplePrefix: prefix,
+                                songIndex: songIndex,
+                                durationSeconds: duration,
+                                generationMs: elapsedMs,
+                                outputPath: outputFile.path
+                            ))
+                        } catch {
+                            failures.append((sampleLabel, SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)))
+                        }
+                    }
+                }
+            } else {
+                let provider: any TTSProvider
+                do {
+                    let context = DriverBuildContext(clock: clock)
+                    provider = try registry.makeTTSProvider(
+                        profile: profile,
+                        credentials: resolvedCreds,
+                        context: context
+                    )
+                } catch {
+                    return ProbeExecutionResult(
+                        exitCode: 1,
+                        stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+                    )
+                }
+
+                let prefix = "route-c"
+                for songIndex in options.songIndices {
+                    let sampleLabel = "\(prefix)-song\(songIndex)"
+                    let lyrics = SingProbeLyrics.default[songIndex - 1]
+                    do {
+                        let start = clock.now
+                        var lineSources: [(audio: AudioChunk, marks: [AudioTimeMark])] = []
+                        lineSources.reserveCapacity(lyrics.count)
+                        var totalSourceSamples = 0
+
+                        for line in lyrics {
+                            var samples: [Int16] = []
+                            var marks: [AudioTimeMark] = []
+                            var detectedRate = provider.outputFormat.sampleRate
+                            for try await chunk in provider.synthesize(line, emotion: .neutral) {
+                                detectedRate = chunk.sampleRate
+                                samples.append(contentsOf: chunk.samples)
+                                marks.append(contentsOf: chunk.marks)
+                            }
+                            totalSourceSamples += samples.count
+                            lineSources.append((AudioChunk(samples: samples, sampleRate: detectedRate), marks))
+                        }
+
+                        guard totalSourceSamples > 0 else {
+                            throw SingProbeError.emptyAudio("route c")
+                        }
+
+                        let sketch = MelodySketcher.sketch(lyrics: lyrics, bpm: options.bpm, seed: options.seed)
+                        let rendered = try LocalPitchSinger.render(lines: lineSources, sketch: sketch)
+                        let elapsedMs = max(0, clock.now.timeIntervalSince(start) * 1000.0)
+                        let outputFile = outDir.appendingPathComponent("\(sampleLabel).wav")
+                        try WAVCodec.writeWAV(chunks: [rendered], sampleRate: rendered.sampleRate, to: outputFile)
+                        results.append(SingSampleResult(
+                            samplePrefix: prefix,
+                            songIndex: songIndex,
+                            durationSeconds: rendered.duration,
+                            generationMs: elapsedMs,
+                            outputPath: outputFile.path
+                        ))
+                    } catch {
+                        failures.append((sampleLabel, SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)))
+                    }
+                }
+            }
+
+            let report = ProbeReport.renderSingReport(results: results, failures: failures)
+            let stderr = failures.map { "\($0.sample): \($0.message)" }.joined(separator: "\n")
+            return ProbeExecutionResult(
+                exitCode: failures.isEmpty ? 0 : 1,
+                stdout: report + "\n",
+                stderr: stderr.isEmpty ? "" : stderr + "\n"
+            )
+
+        case .b:
+            guard let apiKey = environment[options.keyEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !apiKey.isEmpty
+            else {
+                return ProbeExecutionResult(
+                    exitCode: 2,
+                    stderr: "Missing required credential environment variable '\(options.keyEnv)' for route b.\n"
+                )
+            }
+            let secrets = [apiKey]
+
+            guard let endpointString = options.endpoint,
+                  let endpointURL = URL(string: endpointString),
+                  let speaker = options.speaker
+            else {
+                return ProbeExecutionResult(exitCode: 2, stderr: "Invalid probe configuration for route b.\n")
+            }
+
+            do {
+                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            } catch {
+                return ProbeExecutionResult(
+                    exitCode: 1,
+                    stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+                )
+            }
+
+            let transport = singHTTPTransport ?? URLSessionHTTPDataTransport()
+            let prefix = "route-b"
+            var results: [SingSampleResult] = []
+            var failures: [(sample: String, message: String)] = []
+
+            for songIndex in options.songIndices {
+                let sampleLabel = "\(prefix)-song\(songIndex)"
+                let lyrics = SingProbeLyrics.default[songIndex - 1]
+                let text = SingRouteA.text(for: lyrics)
+                do {
+                    let start = clock.now
+                    let request = try DoubaoSingModeProbe.makeRequest(
+                        endpoint: endpointURL,
+                        apiKey: apiKey,
+                        resourceID: options.resourceID,
+                        speaker: speaker,
+                        text: text,
+                        bpm: options.bpm,
+                        singMode: options.singMode,
+                        requestID: UUID()
+                    )
+                    let response = try await transport.send(request)
+                    guard response.statusCode == 200 else {
+                        throw SingProbeError.httpStatus(response.statusCode)
+                    }
+                    let samples = try DoubaoSingModeProbe.parseChunkedBody(response.body)
+                    let elapsedMs = max(0, clock.now.timeIntervalSince(start) * 1000.0)
+                    let chunk = AudioChunk(samples: samples, sampleRate: 24_000)
+                    let outputFile = outDir.appendingPathComponent("\(sampleLabel).wav")
+                    try WAVCodec.writeWAV(chunks: [chunk], sampleRate: 24_000, to: outputFile)
+                    results.append(SingSampleResult(
+                        samplePrefix: prefix,
+                        songIndex: songIndex,
+                        durationSeconds: chunk.duration,
+                        generationMs: elapsedMs,
+                        outputPath: outputFile.path
+                    ))
+                } catch {
+                    failures.append((sampleLabel, SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)))
+                }
+            }
+
+            let report = ProbeReport.renderSingReport(results: results, failures: failures)
+            let stderr = failures.map { "\($0.sample): \($0.message)" }.joined(separator: "\n")
+            return ProbeExecutionResult(
+                exitCode: failures.isEmpty ? 0 : 1,
+                stdout: report + "\n",
+                stderr: stderr.isEmpty ? "" : stderr + "\n"
+            )
+
+        case .volcMusic:
+            guard let accessKey = environment[options.akEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !accessKey.isEmpty
+            else {
+                return ProbeExecutionResult(
+                    exitCode: 2,
+                    stderr: "Missing required credential environment variable '\(options.akEnv)' for route volc-music.\n"
+                )
+            }
+            guard let secretKey = environment[options.skEnv]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !secretKey.isEmpty
+            else {
+                return ProbeExecutionResult(
+                    exitCode: 2,
+                    stderr: "Missing required credential environment variable '\(options.skEnv)' for route volc-music.\n"
+                )
+            }
+            let secrets = [accessKey, secretKey]
+
+            guard let endpointString = options.endpoint,
+                  let endpointURL = URL(string: endpointString)
+            else {
+                return ProbeExecutionResult(exitCode: 2, stderr: "Invalid probe configuration for route volc-music.\n")
+            }
+
+            do {
+                try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+            } catch {
+                return ProbeExecutionResult(
+                    exitCode: 1,
+                    stderr: SecretRedactor.sanitizedErrorMessage(error, secrets: secrets) + "\n"
+                )
+            }
+
+            let transport = singHTTPTransport ?? URLSessionHTTPDataTransport()
+            let prefix = "route-volcmusic"
+            var results: [SingSampleResult] = []
+            var failures: [(sample: String, message: String)] = []
+
+            for songIndex in options.songIndices {
+                let sampleLabel = "\(prefix)-song\(songIndex)"
+                let lyrics = SingProbeLyrics.default[songIndex - 1]
+                do {
+                    let start = clock.now
+                    let submitRequest = try VolcMusicProbe.makeSubmitRequest(
+                        endpointBase: endpointURL,
+                        billing: options.billing,
+                        lyrics: lyrics,
+                        prompt: options.prompt,
+                        modelVersion: options.modelVersion,
+                        duration: options.durationSeconds,
+                        lang: options.lang,
+                        gender: options.gender,
+                        timbre: options.timbre,
+                        genre: options.genre,
+                        genreExtra: options.genreExtra,
+                        mood: options.mood,
+                        instrument: options.instrument,
+                        scene: options.scene,
+                        key: options.key,
+                        kmode: options.kmode,
+                        tempo: options.tempo,
+                        accessKey: accessKey,
+                        secretKey: secretKey,
+                        date: clock.now
+                    )
+                    let submitResp = try await transport.send(submitRequest)
+                    guard submitResp.statusCode == 200 else {
+                        throw SingProbeError.httpStatus(submitResp.statusCode)
+                    }
+                    let submitted = try VolcMusicProbe.parseSubmitResponse(submitResp.body)
+
+                    var resolvedURL: URL?
+                    var reportedDuration = 0.0
+                    let deadline = start.addingTimeInterval(options.timeoutSeconds)
+
+                    while resolvedURL == nil {
+                        if clock.now >= deadline {
+                            throw SingProbeError.renderFailed("timed out waiting for Volcengine music task \(submitted.taskID)")
+                        }
+                        let queryRequest = try VolcMusicProbe.makeQueryRequest(
+                            endpointBase: endpointURL,
+                            taskID: submitted.taskID,
+                            accessKey: accessKey,
+                            secretKey: secretKey,
+                            date: clock.now
+                        )
+                        let queryResp = try await transport.send(queryRequest)
+                        guard queryResp.statusCode == 200 else {
+                            throw SingProbeError.httpStatus(queryResp.statusCode)
+                        }
+                        switch try VolcMusicProbe.parseQueryResponse(queryResp.body) {
+                        case .pending:
+                            let sleepMs = max(1, Int((options.pollIntervalSeconds * 1000.0).rounded()))
+                            try await clock.sleep(for: .milliseconds(sleepMs))
+                        case .succeeded(let audioURL, let durationSeconds):
+                            resolvedURL = audioURL
+                            reportedDuration = durationSeconds
+                        case .failed(let code, let message):
+                            throw SingProbeError.serviceError(code: code, message: message)
+                        }
+                    }
+
+                    guard let downloadURL = resolvedURL else {
+                        throw SingProbeError.invalidResponse
+                    }
+                    var downloadReq = URLRequest(url: downloadURL)
+                    downloadReq.httpMethod = "GET"
+                    downloadReq.timeoutInterval = 60
+                    let downloadResp = try await transport.send(downloadReq)
+                    guard downloadResp.statusCode == 200 else {
+                        throw SingProbeError.httpStatus(downloadResp.statusCode)
+                    }
+                    guard !downloadResp.body.isEmpty else {
+                        throw SingProbeError.emptyAudio("route volc-music")
+                    }
+
+                    let chunk: AudioChunk
+                    if let decoded = try? WAVCodec.decodePCM16MonoWAV(downloadResp.body),
+                       decoded.sampleRate == 24_000,
+                       !decoded.samples.isEmpty
+                    {
+                        chunk = decoded
+                    } else {
+                        let ext = downloadURL.pathExtension.isEmpty ? "audio" : downloadURL.pathExtension
+                        let tmpFile = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("minimate-volcmusic-\(UUID().uuidString).\(ext)")
+                        try downloadResp.body.write(to: tmpFile, options: .atomic)
+                        defer { try? FileManager.default.removeItem(at: tmpFile) }
+                        chunk = try WAVCodec.loadAudioFile(at: tmpFile, targetSampleRate: 24_000)
+                    }
+
+                    guard !chunk.samples.isEmpty else {
+                        throw SingProbeError.emptyAudio("route volc-music")
+                    }
+
+                    let elapsedMs = max(0, clock.now.timeIntervalSince(start) * 1000.0)
+                    let outputFile = outDir.appendingPathComponent("\(sampleLabel).wav")
+                    try WAVCodec.writeWAV(chunks: [chunk], sampleRate: chunk.sampleRate, to: outputFile)
+                    results.append(SingSampleResult(
+                        samplePrefix: prefix,
+                        songIndex: songIndex,
+                        durationSeconds: chunk.duration > 0 ? chunk.duration : reportedDuration,
+                        generationMs: elapsedMs,
+                        outputPath: outputFile.path
+                    ))
+                } catch {
+                    failures.append((sampleLabel, SecretRedactor.sanitizedErrorMessage(error, secrets: secrets)))
+                }
+            }
+
+            let report = ProbeReport.renderSingReport(results: results, failures: failures)
+            let stderr = failures.map { "\($0.sample): \($0.message)" }.joined(separator: "\n")
+            return ProbeExecutionResult(
+                exitCode: failures.isEmpty ? 0 : 1,
+                stdout: report + "\n",
+                stderr: stderr.isEmpty ? "" : stderr + "\n"
+            )
+        }
+    }
+
+    private func runSingBlind(_ options: SingBlindOptions) -> ProbeExecutionResult {
+        let inDir = URL(fileURLWithPath: options.inputDir, isDirectory: true)
+        let outDir = URL(fileURLWithPath: options.outputDir, isDirectory: true)
+        let fm = FileManager.default
+
+        let entries: [String]
+        do {
+            entries = try fm.contentsOfDirectory(atPath: inDir.path)
+        } catch {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: "No route-*.wav samples found in \(options.inputDir).\n"
+            )
+        }
+
+        let pattern = /^route-[a-z0-9]+-song[0-9]+\.wav$/
+        let matched = entries.filter { name in
+            guard name.wholeMatch(of: pattern) != nil else { return false }
+            var isDir: ObjCBool = false
+            let fullPath = inDir.appendingPathComponent(name).path
+            return fm.fileExists(atPath: fullPath, isDirectory: &isDir) && !isDir.boolValue
+        }
+
+        guard !matched.isEmpty else {
+            return ProbeExecutionResult(
+                exitCode: 2,
+                stderr: "No route-*.wav samples found in \(options.inputDir).\n"
+            )
+        }
+
+        var outIsDir: ObjCBool = false
+        if fm.fileExists(atPath: outDir.path, isDirectory: &outIsDir) {
+            let existing = (try? fm.contentsOfDirectory(atPath: outDir.path)) ?? []
+            if !outIsDir.boolValue || !existing.isEmpty {
+                return ProbeExecutionResult(
+                    exitCode: 2,
+                    stderr: "Output directory must be empty: \(options.outputDir).\n"
+                )
+            }
+        }
+
+        do {
+            try fm.createDirectory(at: outDir, withIntermediateDirectories: true)
+            let shuffled = SingBlindShuffler.shuffled(matched, seed: options.seed)
+            var keyLines = ["sample,source"]
+            var scoreLines = ["sample,singing_1to5,sounds_like_xiaogua_1to5,intelligible_1to5"]
+
+            for (idx, sourceName) in shuffled.enumerated() {
+                let sampleName = SingBlindShuffler.sampleName(idx + 1)
+                let srcURL = inDir.appendingPathComponent(sourceName)
+                let dstURL = outDir.appendingPathComponent(sampleName)
+                try fm.copyItem(at: srcURL, to: dstURL)
+                keyLines.append("\(sampleName),\(sourceName)")
+                scoreLines.append("\(sampleName),,,")
+            }
+
+            let keyURL = inDir.appendingPathComponent("blind-key.csv")
+            let scoreURL = outDir.appendingPathComponent("score-sheet.csv")
+            try (keyLines.joined(separator: "\n") + "\n").write(to: keyURL, atomically: true, encoding: .utf8)
+            try (scoreLines.joined(separator: "\n") + "\n").write(to: scoreURL, atomically: true, encoding: .utf8)
+
+            return ProbeExecutionResult(
+                exitCode: 0,
+                stdout: "Copied \(shuffled.count) samples to \(options.outputDir). Key written to \(keyURL.path) (do not open before scoring).\n"
+            )
+        } catch {
+            return ProbeExecutionResult(
+                exitCode: 1,
+                stderr: "\(error)\n"
             )
         }
     }

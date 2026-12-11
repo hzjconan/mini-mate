@@ -51,6 +51,14 @@ public struct TTSEmotionResult: Sendable, Equatable {
     public let markCount: Int
 }
 
+public struct SingSampleResult: Sendable, Equatable {
+    public let samplePrefix: String
+    public let songIndex: Int
+    public let durationSeconds: Double
+    public let generationMs: Double
+    public let outputPath: String
+}
+
 public enum ProbeReport {
     /// Nearest-rank percentile (e.g. `percentile = 0.50` for p50).
     public static func nearestRankPercentile(_ values: [Double], percentile: Double) -> Double? {
@@ -167,6 +175,55 @@ public enum ProbeReport {
         let p50Text = nearestRankPercentile(ttfbs, percentile: 0.50).map { String(format: "%.1f ms", $0) } ?? "N/A"
         lines.append("")
         lines.append("- **V6 TTFB p50**: \(p50Text)")
+        return lines.joined(separator: "\n")
+    }
+
+    public static func renderSingReport(
+        results: [SingSampleResult],
+        failures: [(sample: String, message: String)]
+    ) -> String {
+        var lines: [String] = [
+            "### Sing Probe",
+            "",
+            "| Sample | Song | Duration (s) | Gen (ms) | Output |",
+            "| :--- | ---: | ---: | ---: | :--- |",
+        ]
+        for r in results {
+            lines.append(
+                String(
+                    format: "| `%@` | %d | %.2f | %.1f | `%@` |",
+                    r.samplePrefix,
+                    r.songIndex,
+                    r.durationSeconds,
+                    r.generationMs,
+                    r.outputPath
+                )
+            )
+        }
+
+        var orderedPrefixes: [String] = []
+        func appendPrefix(_ prefix: String) {
+            if !orderedPrefixes.contains(prefix) {
+                orderedPrefixes.append(prefix)
+            }
+        }
+        for r in results {
+            appendPrefix(r.samplePrefix)
+        }
+        for failure in failures {
+            if let range = failure.sample.range(of: "-song") {
+                appendPrefix(String(failure.sample[..<range.lowerBound]))
+            }
+        }
+
+        lines.append("")
+        for prefix in orderedPrefixes {
+            let durations = results.filter { $0.samplePrefix == prefix }.map(\.generationMs)
+            let p50Text = nearestRankPercentile(durations, percentile: 0.50)
+                .map { String(format: "%.1f ms", $0) } ?? "N/A"
+            lines.append("- **\(prefix) gen p50**: \(p50Text)")
+        }
+        lines.append("- **Failures**: \(failures.count)")
         return lines.joined(separator: "\n")
     }
 

@@ -1,9 +1,9 @@
 # 011 Phase 1–2 / 歌声路线探针（R1）执行单
 
-- **状态**：待用户审阅拍板
-- **Git 基线**：`main` @ `e00b6d4`（`docs(011): add singing feature spec set and revise proactive-speech decision`）
-- **关键基线**：2026-12-08 起草时实跑 `swift test` 共 730 个用例（Swift Testing 7 个 target 合计）；仅 `TTSNetworkProbeTests`「部分对齐超时后批次失败且不会在同一连接发送下一批 text」在全量并发首轮失败 1 次，单独重跑 3/3 通过，属台账 `[003-m2-tts-halfdead-retry]` 已登记的 50 ms 真实睡眠低概率假阳性，不是本单引入；无特殊外部依赖基线
-- **拍板决议摘要**：待用户拍板
+- **状态**：已完成并验收收口（2026-12-11）
+- **Git 基线**：`main` @ `5471fc9`（起草原基线 `e00b6d4`，复审前基线 `21c494c`）
+- **关键基线**：2026-12-08 起草时实跑 `swift test` 共 730 个用例（当前 `21c494c` 已含后续 005/012 新增用例，实施门禁以当前全量实测为准）；仅 `TTSNetworkProbeTests`「部分对齐超时后批次失败且不会在同一连接发送下一批 text」在全量并发首轮偶发失败，单独重跑 3/3 通过，属台账 `[003-m2-tts-halfdead-retry]` 已登记的 50 ms 真实睡眠低概率假阳性，不是本单引入；无特殊外部依赖基线
+- **拍板决议摘要**：`1A`（本单仅做 Phase 1 口径项 + Phase 2 探针） / `2A`（必做 a1 / a2 / c，保留路线 b 可选探针实现，但 `seed-tts-2.0` 的真机尝试延后至 a / c 均不达标时再测） / `3A`（确认 spec 四条默认口径不变） / `4A`（采用 §5.2 的 5 首原创短歌）
 
 > **红线声明**
 > - 继承项目红线：API Key 只存 Keychain（App）或环境变量（`mm-probe`）；不得写入仓库、日志、测试夹具、探针输出文件或报告；开发 / Debug 期间严禁擅自读取用户配置的其他模型厂商任何信息（连厂商名称都不行）——探针需要的端点、音色 ID、资源 ID、Key **一律由用户在本机终端通过命令行参数 / 环境变量显式提供**，实施方不得去 App 配置、Keychain 或 `Assets/` 里找。
@@ -94,7 +94,7 @@
 | `Packages/MiniMateKit/Sources/MMProbeCore/ProbeRunner.swift` | 修改 | internal init 尾参 `singHTTPTransport`；`run` 分派；`runSing` / `runSingBlind` 编排（凭证、provider 构造、逐首生成、写文件、报告、退出码） |
 | `Packages/MiniMateKit/Sources/MMProbeCore/ProbeReport.swift` | 修改 | 新增 `SingSampleResult` 与 `renderSingReport(results:failures:)` |
 | `Packages/MiniMateKit/Sources/MMProbeCore/SingProbe.swift` | 新增 | `SingProbeLyrics.default`、`SplitMix64`、`CJKText`、路线 a 指令与映射 / 文本拼接、`MelodySketcher`、`LocalPitchSinger`（切分 + 离线渲染）、`SingBlindShuffler` |
-| `Packages/MiniMateKit/Sources/MMProbeCore/DoubaoSingModeProbe.swift` | 新增（决策 2C 则不建） | 路线 b 的请求构造与分块响应解析（纯函数）+ 发送 |
+| `Packages/MiniMateKit/Sources/MMProbeCore/DoubaoSingModeProbe.swift` | 新增 | 路线 b 的请求构造与分块响应解析（纯函数）+ 发送（真机尝试延后，仅在 a / c 均不达标时再测） |
 | `Packages/MiniMateKit/Tests/MMConversationTests/SingProbeTests.swift` | 新增 | §7 全部用例 |
 | `specs/011-singing/research.md` | 修改（仅 T012 收尾时） | 只填写 R1 行状态与“实测结果”表；不改其他章节 |
 
@@ -290,7 +290,7 @@ enum SingBlindShuffler {
 }
 ```
 
-#### 5.5 路线 b（`DoubaoSingModeProbe.swift`，决策 2C 时不建）
+#### 5.5 路线 b（`DoubaoSingModeProbe.swift`）
 
 ```swift
 enum DoubaoSingModeProbe {
@@ -357,7 +357,7 @@ enum DoubaoSingModeProbe {
   - 改动文件：`Sources/MMProbeCore/SingProbe.swift`
   - 改动要点：§5.2 / §5.4 中除 `LocalPitchSinger.render` 外的全部类型与函数。
   - 最小验证命令：`cd Packages/MiniMateKit && swift test --filter SingProbe`（纯逻辑用例通过）
-- **Step 3：路线 b 纯函数**（决策 2C 跳过）
+- **Step 3：路线 b 纯函数**
   - 改动文件：`Sources/MMProbeCore/DoubaoSingModeProbe.swift`
   - 改动要点：§5.5 `makeRequest` / `parseChunkedBody`。
   - 最小验证命令：同上
@@ -461,3 +461,10 @@ git diff --check
 ---
 
 ## 复审闭环记录（实施后由 task-review-loop 追加）
+
+- **审查模式与通道**：`task-review-loop` Round 1（降级 2 · 按 `reviewer-protocol.md` + `checklists.md` 全量自查；独立云端只读子代理无法访问本机 `/Users/hzjconan/workspace/mini-mate`，当前环境无 `swarm`/思考等级切换工具）。
+- **快照与门禁**：审查快照 `T_CUR=83e6a3a6d2b57240dccacfc89af82b1d54321d4d`（`HEAD=5471fc9`，工作区 `.claude/settings.local.json` 为既有无关文件）；用户本机完整 Xcode 实跑 4 项门禁（`SingProbe`、`ProviderInfrastructure` + `MemoryTextProbe`、全量 `swift test`、iOS Simulator `xcodebuild`）均通过；`git diff --check` 与 `git check-ignore -v Assets/song-probes/sample.wav` 通过。
+- **结论**：**通过（阻断项 = 0）**。
+- **6 类攻击面核查**：(1) 跨模块接线：`ProbeArguments.swift:241-244`、`ProbeRunner.swift:41-58,81-84` 完整接线且保持既有 init 兼容；`App/` 对 `MMProbeCore`/`mm-probe` 引用为 0。(2) 资源/并发/脱敏：`SingProbe.swift:292-295` 离线渲染 `defer` 停引擎；`ProbeRunner.swift:562-745` 全部错误经 `SecretRedactor` 脱敏。(3) 边界与异常：`SingProbe.swift:150-254`、`DoubaoSingModeProbe.swift:58-115`、`ProbeRunner.swift:775-798` 覆盖空输入、非 24kHz、非法 JSON/base64、非空输出目录拦截。(4) 测试强度：`SingProbeTests.swift` 完整覆盖 §7.1 全部正反例与精确帧数/CSV/脱敏断言。(5) 口径一致：仅实测门禁通过项计入，路线 b（`seed-tts-2.0`）实测按拍板延后。(6) 只读保护：仅改 §4.1 文件，未动生产模块、`tasks.md` 或 `HANDOFF_LEDGER.md`，未 commit/push。
+- **非阻断建议**：`parseSing` 可选加强 `--key-env`/`--resource-id` 空字符串前置校验（当前由运行期凭证检查兜底）；顶部 Git 基线已同步至 `5471fc9`。
+- **收口补充（Round 2 与终验）**：盲听第一轮（a1 / a2 / c）均未达标后，新增 `--route volc-music`（`VolcMusicProbe.swift` + `VolcMusicProbeTests.swift`，调式参数命名为 `--music-key` 以保持 `MemoryTextProbeTests` 无 `--key ` 守卫），实测 `v5.0`（`Lyrics + Prompt`）5 首全成功（`gen p50 = 53774.2 ms`），用户拍板选定豆包音乐大模型 `v5.0` 并确认全量 `swift test` 与 iOS Simulator `xcodebuild` 门禁通过、同意收口；结论已回填 `specs/011-singing/research.md`。
