@@ -65,9 +65,9 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 4: Foundational（选定路线 SongRenderer）— 需 T012 通过
 
-- [ ] T027 [P] `SongRendererTests.swift`：`FakeSongRenderer` 与选定路线的格式转换、哈希、时长校验（RD-2 / RD-3）、超时、取消后无结果（RD-4）；路线 a 时增加“instructions 不泄漏到普通句子”回归（RD-8）（先写）
-- [ ] T028 `Kit/Sources/MMConversation/Song/SongRenderer.swift`（协议 + Fake）与 `<SelectedRoute>SongRenderer.swift`：实现 RD-1–RD-9；厂商细节收敛在驱动内部，错误脱敏
-- [ ] T029 若路线需要新 Profile / 凭证：按既有 `ProviderRegistry` / `ProviderProfile` 机制新增，Key 只存 Keychain；同步 Complexity Tracking
+- [x] T027 [P] `SongRendererTests.swift`：`FakeSongRenderer` 与选定路线的格式转换、哈希、时长校验（RD-2 / RD-3）、超时、取消后无结果（RD-4）；路线 a 时增加“instructions 不泄漏到普通句子”回归（RD-8）（先写）
+- [x] T028 `Kit/Sources/MMConversation/Song/SongRenderer.swift`（协议 + Fake）与 `<SelectedRoute>SongRenderer.swift`：实现 RD-1–RD-9；厂商细节收敛在驱动内部，错误脱敏
+- [x] T029 若路线需要新 Profile / 凭证：按既有 `ProviderRegistry` / `ProviderProfile` 机制新增，Key 只存 Keychain；同步 Complexity Tracking
 
 **Checkpoint**：选定路线可在 macOS 测试与 `mm-probe` 中稳定产出合规 `SongAudio`
 

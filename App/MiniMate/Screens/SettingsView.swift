@@ -178,6 +178,8 @@ struct SettingsView: View {
             "添加对话大脑配置"
         case .emotionalTTS:
             "添加声音合成配置"
+        case .songRenderer:
+            "添加歌声生成配置"
         }
     }
 

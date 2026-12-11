@@ -309,4 +309,29 @@ struct ProviderProfileStoreTests {
         #expect(legacyProfile?.name == "旧版配置")
         #expect(legacyProfile?.memoryModelName == nil)
     }
+
+    @Test func songRendererRolePersistsAndCodableRoundTrips() throws {
+        #expect(ProviderRole.allCases.contains(.songRenderer))
+        #expect(ProviderRole.songRenderer.rawValue == "song_renderer")
+        #expect(!ProviderRole.songRenderer.displayTitle.isEmpty)
+        #expect(!ProviderRole.songRenderer.purposeDescription.isEmpty)
+
+        let fileURL = makeTempFileURL()
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+
+        let store = try JSONFileProviderProfileStore(fileURL: fileURL)
+        let songProfile = ProviderProfile(
+            role: .songRenderer,
+            name: "豆包音乐 v5.0",
+            driverID: "volc-music-v5",
+            customEndpoint: "https://open.volcengineapi.com",
+            modelName: "v5.0"
+        )
+        try store.save(songProfile)
+        #expect(store.activeProfileID(for: .songRenderer) == songProfile.id)
+
+        let reloaded = try JSONFileProviderProfileStore(fileURL: fileURL)
+        #expect(reloaded.activeProfile(for: .songRenderer)?.id == songProfile.id)
+        #expect(reloaded.activeProfile(for: .songRenderer)?.driverID == "volc-music-v5")
+    }
 }

@@ -83,6 +83,7 @@ public extension ProviderRegistry {
         try? registry.register(BailianRealtimeDriver())
         try? registry.register(MockTTSDriver())
         try? registry.register(DoubaoTTSDriver())
+        try? registry.register(VolcMusicSongRendererDriver())
         return registry
     }
 }

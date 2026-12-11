@@ -91,3 +91,13 @@ public protocol TTSProviderDriver: Sendable {
         context: DriverBuildContext
     ) throws -> any TTSProvider
 }
+
+/// Factory protocol for registering a singing / song rendering driver (011).
+public protocol SongRendererDriver: Sendable {
+    var descriptor: ProviderDriverDescriptor { get }
+    func makeRenderer(
+        profile: ProviderProfile,
+        credentials: ProviderCredentials?,
+        context: DriverBuildContext
+    ) throws -> any SongRenderer
+}

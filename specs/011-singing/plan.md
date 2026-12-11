@@ -26,9 +26,9 @@
 
 **Project Type**: iOS App + 本地 Swift Package 模块化单体
 
-**Performance Goals**: `<cmd:sing>` → 思考姿态 ≤ 300 ms；`<cmd:sing>` → 歌声首块 p50 ≤ 12 s、p90 ≤ 20 s；演唱中 M_bargein p50 < 300 ms；`<cmd:singAgain>` → 首块 < 1 s（不含模型应答）
+**Performance Goals**: `<cmd:sing>` → 思考姿态 ≤ 300 ms；`<cmd:sing>` → 歌声首块 p50 ≤ 75 s、p90 ≤ 150 s（2026-12-11 按 R1 `volc-music v5.0` 实测修订）；演唱中 M_bargein p50 < 300 ms；`<cmd:singAgain>` → 首块 < 1 s（不含模型应答）
 
-**Constraints**: 无第三方 SDK；只唱原创、清唱无伴奏；开发 / Debug 不得擅自读取用户配置的其他厂商信息；日志 / 诊断 / 歌本不含 API Key；遵守 003 静音、注视暂停、打断与后台规则；离线不提供创作
+**Constraints**: 无第三方 SDK；只唱原创（按 R1 拍板允许 `volc-music v5.0` 极简原声钢琴轻伴奏）；开发 / Debug 不得擅自读取用户配置的其他厂商信息；日志 / 诊断 / 歌本不含 API Key；遵守 003 静音、注视暂停、打断与后台规则；离线不提供创作
 
 **Scale/Scope**: 单用户；每首 4–8 句、15–45 s、约 1–2 MB；歌本不设上限；2 个新指令值、1 个引擎入口族、1 个协调器、1 个设置页
 
@@ -246,6 +246,6 @@ Remaining research gates：
 
 当前设计无宪法违规，无新增第三方 SDK。
 
-| 条件项 | 触发条件 | 处理 |
+| 条件项 | 触发条件 | 处理与决议（2026-12-11） |
 |---|---|---|
-| 新云服务驱动 | R1 选中路线 b（同厂商新资源）或 e（新厂商） | 实施前在此表补充：为何同音色路线不可用、用户拍板记录、凭证存储方式（Keychain / Profile）、对 VI 的影响；未补充不得进入 Phase 4 |
+| 新云服务驱动（火山豆包音乐大模型 `v5.0` / `volc-music-v5`） | R1 选定外部音乐生成服务 | **同音色路线不可用原因**：R1 首轮盲听证实 Seed-TTS 3.0 指令路线（a1/a2）5/5 为纯朗读（像唱歌均分 1.00），本地 `AVAudioUnitTimePitch` 逐字变调（c）存在破音与跨句静音，豆包 2.0 `emotion: sing`（b）缺乏官方文档支撑跳过。<br>**用户拍板记录**：2026-12-11 `research.md` R1 第二轮 5/5 成功（`gen p50 = 53.8 s`），用户书面拍板锁定火山豆包音乐大模型 `v5.0`，接受内置歌手池异音色与极简原声钢琴轻伴奏。<br>**凭证存储方式**：沿用 `MMSecurity` 既有体系，新增 `ProviderRole.songRenderer` 与 `SongRendererDriver`（`id = "volc-music-v5"`），AccessKey（`primarySecret`）与 SecretKey（`secondarySecret`）仅存 Keychain，零明文落盘与日志。<br>**对宪章 VI 的影响**：仅实现单一生产 `SongRenderer`（`VolcMusicSongRenderer`）+ `FakeSongRenderer`，使用原生 `CryptoKit` + `HTTPDataTransport` 实现 OpenAPI V4 HMAC-SHA256 签名，零第三方 SDK、零自建后端、零多厂商路由，复杂度受控。 |

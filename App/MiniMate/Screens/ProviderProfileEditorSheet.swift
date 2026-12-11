@@ -73,7 +73,7 @@ struct ProviderProfileEditorSheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    SecureField("附加凭证（可选，如 AppID / Secret）", text: $secondarySecretDraft)
+                    SecureField(secondarySecretPlaceholder, text: $secondarySecretDraft)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
@@ -153,13 +153,24 @@ struct ProviderProfileEditorSheet: View {
     }
 
     private var primarySecretPlaceholder: String {
+        let label = role == .songRenderer ? "AccessKey（AK）" : "主凭证 / API Key"
         if let status = existingCredentialStatus, status.isConfigured, !clearExistingCredentials {
-            return "主凭证 / API Key（留空保持不变）"
+            return "\(label)（留空保持不变）"
         }
         if selectedDriver?.requiresPrimarySecret == false {
-            return "主凭证 / API Key（可选）"
+            return "\(label)（可选）"
         }
-        return "主凭证 / API Key"
+        return label
+    }
+
+    private var secondarySecretPlaceholder: String {
+        if role == .songRenderer {
+            if let status = existingCredentialStatus, status.isSecondaryConfigured, !clearExistingCredentials {
+                return "SecretKey（SK，留空保持不变）"
+            }
+            return "SecretKey（SK，必填）"
+        }
+        return "附加凭证（可选，如 AppID / Secret）"
     }
 
     private func populateInitialState() {
