@@ -3,10 +3,15 @@ import Foundation
 import MMProbeCore
 
 let runner = ProbeRunner()
-let result = await runner.run(
-    arguments: Array(CommandLine.arguments.dropFirst()),
-    environment: ProcessInfo.processInfo.environment
-)
+let arguments = Array(CommandLine.arguments.dropFirst())
+let result: ProbeExecutionResult
+if arguments.first == "treasure" {
+    result = await runner.runTreasure(arguments: arguments) { key in
+        getenv(key).map { String(cString: $0) }
+    }
+} else {
+    result = await runner.run(arguments: arguments, environment: ProcessInfo.processInfo.environment)
+}
 
 if !result.stdout.isEmpty {
     FileHandle.standardOutput.write(Data(result.stdout.utf8))

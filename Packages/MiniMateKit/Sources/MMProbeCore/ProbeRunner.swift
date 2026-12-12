@@ -1,4 +1,5 @@
 import Foundation
+import os
 import MMAudio
 import MMCore
 import MMConversation
@@ -75,6 +76,8 @@ public struct ProbeRunner: Sendable {
         }
 
         switch command {
+        case .treasure(let options):
+            return await executeTreasure(options) { environment[$0] }
         case .help:
             return ProbeExecutionResult(exitCode: 0, stdout: ProbeArguments.usageText + "\n")
         case .listDrivers(let role):
@@ -97,6 +100,64 @@ public struct ProbeRunner: Sendable {
         case .songCompose(let options):
             return await runSongCompose(options, environment: environment)
         }
+    }
+
+    public func runTreasure(
+        arguments: [String], lookup: @Sendable (String) -> String?
+    ) async -> ProbeExecutionResult {
+        guard arguments.first == "treasure",
+              let options = try? TreasureProbeOptions.parse(Array(arguments.dropFirst())) else {
+            return ProbeExecutionResult(exitCode: 2, stderr: "Invalid treasure arguments.\n")
+        }
+        return await executeTreasure(options, lookup: lookup)
+    }
+
+    private func executeTreasure(
+        _ options: TreasureProbeOptions, lookup: @Sendable (String) -> String?
+    ) async -> ProbeExecutionResult {
+        var dependencies = TreasureDependencies(clock: clock, date: clock.now)
+        if options.mode == .live {
+            guard let id = options.driverID, let descriptor = registry.descriptor(id: id),
+                  descriptor.role == .realtimeBrain, !descriptor.isBuiltInMock else {
+                return .init(exitCode: 2, stderr: "driver\n")
+            }
+            let primary = "MM_TREASURE_KEY"
+            let secondary = "MM_TREASURE_SECONDARY_KEY"
+            var environment = [String: String]()
+            environment[primary] = lookup(primary)
+            if descriptor.supportsSecondarySecret { environment[secondary] = lookup(secondary) }
+            do {
+                let (credentials, _) = try resolveCredentials(descriptor: descriptor, keyEnv: primary,
+                                                              secondaryEnv: secondary, environment: environment)
+                let model = options.suite == .text
+                    ? lookup("MM_TREASURE_TEXT_MODEL")?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+                guard options.suite != .text || model?.isEmpty == false else {
+                    return .init(exitCode: 2, stderr: "capability\n")
+                }
+                let profile = try ProviderProfile(role: .realtimeBrain, name: "treasure", driverID: id,
+                                                  memoryModelName: model).validatedAndNormalized()
+                let authentication = OSAllocatedUnfairLock(initialState: false)
+                dependencies.authenticationFailed = { authentication.withLock { $0 } }
+                let context = DriverBuildContext(clock: clock, textLLMTelemetryHandler: { telemetry in
+                    if telemetry.failureCategory == .authentication || telemetry.failureCategory == .permission {
+                        authentication.withLock { $0 = true }
+                    }
+                })
+                dependencies.session = {
+                    try registry.makeRealtimeSession(profile: profile, credentials: credentials, context: context)
+                }
+                dependencies.text = {
+                    guard let provider = try registry.makeTextLLMProvider(profile: profile, credentials: credentials,
+                                                                          context: context) else {
+                        throw TreasureBlock.capability
+                    }
+                    return provider
+                }
+            } catch {
+                return .init(exitCode: 2, stderr: "credentials\n")
+            }
+        }
+        return await TreasureProbe.run(options: options, dependencies: dependencies)
     }
 
     // MARK: - Subcommands

@@ -1,6 +1,6 @@
 # 百宝箱前置探针契约
 
-以下为拟新增的 `mm-probe treasure`，当前不可执行。探针只验证能力，不启用生产收藏、后台邀请或改变用户设置。既有 MMProbeCore、MMProbeCLI 分工不变，参考 MemoryTextProbe 与 SongComposeProbe。不得链接探针到 App。
+`mm-probe treasure` 已完成 Phase 0 离线验收，P4 检索扩展待实施。探针只验证能力，不启用生产收藏、后台邀请或改变用户设置。既有 MMProbeCore、MMProbeCLI 分工不变，参考 MemoryTextProbe 与 SongComposeProbe。不得链接探针到 App。
 
 ## P1 输入与运行
 

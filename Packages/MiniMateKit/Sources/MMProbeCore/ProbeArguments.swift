@@ -198,6 +198,7 @@ public struct SingBlindOptions: Sendable, Equatable {
 
 public enum ProbeCommand: Sendable, Equatable {
     case help
+    case treasure(TreasureProbeOptions)
     case listDrivers(role: ProviderRole?)
     case realtime(RealtimeProbeOptions)
     case toneSuite(ToneSuiteOptions)
@@ -213,6 +214,7 @@ public enum ProbeArguments {
     public static let usageText: String = """
     Usage:
       mm-probe --help | -h
+      mm-probe treasure --suite all|realtime|text --mode fixture|live --split dev|holdout --seed <uint64> [--driver <id> (live only)]
       mm-probe list-drivers [--role <realtime|tts>]
       mm-probe realtime --driver <id> --input <path.wav> [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>]
       mm-probe tone-suite --driver <id> [--samples-dir <dir>] [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>] [--allow-partial]
@@ -255,6 +257,7 @@ public enum ProbeArguments {
         let rest = Array(arguments.dropFirst())
 
         switch first {
+        case "treasure": return .treasure(try TreasureProbeOptions.parse(rest))
         case "list-drivers":
             return try parseListDrivers(rest)
         case "realtime":

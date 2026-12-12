@@ -18,7 +18,7 @@
 | [009-greeting](./009-greeting/spec.md) | — | 小瓜自我介绍问候：首次完成必需语音模型配置并成功连接后主动介绍一次；用户之后可语音要求再介绍；固定三句脚本 + 随机互动问题 | Done | 003；离线边界参考 004 |
 | [011-singing](./011-singing/spec.md) | — | 小瓜唱歌：用户要求时即兴创作原创短歌（选题优先级：明确要求 > 心情对症 > 记忆推测 > 环境 > 偏好兜底，细节织入、敏感过滤、不重复），经火山豆包音乐大模型 `v5.0`（极简原声钢琴轻伴奏）异步生成并演唱；唱过的歌连同作曲缘由存入本机歌本可回听，“再唱一遍”重放 | Done | 003、004、009；R1 已拍板 `volc-music v5.0` |
 | [012-memory-retention-portability](./012-memory-retention-portability/spec.md) | — | 记忆保留策略（`rolling` 随 `final` 清理、只留最新 2 条 `final`、原文只留 pending 与最近 3 次会话）+ 记忆导出 / 合并导入（JSON 明文，仅有效事实与会话摘要） | Done | 004 |
-| [014-treasure-box](./014-treasure-box/spec.md) | — | 小瓜的百宝箱：娱乐内容跨会话去重、倾听收藏、共同回忆、趣梗与低频邀请 | Draft | 002、003、004、009、011、012 |
+| [014-treasure-box](./014-treasure-box/spec.md) | — | 小瓜的百宝箱：娱乐内容跨会话去重、倾听收藏、共同回忆、趣梗与低频邀请 | In Progress | 002、003、004、009、011、012 |
 
 > 编号说明：`010` 已被 `docs/handoffs/010-debug-panel-organization-handoff.md`（无 spec 的调试面板整理任务）占用，唱歌功能使用 `011`。`013` 已用于发布自动化执行单，百宝箱使用 `014`。
 

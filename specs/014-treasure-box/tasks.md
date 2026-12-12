@@ -1,6 +1,6 @@
 # Tasks · 014 小瓜的百宝箱
 
-Draft · 未开工。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
+In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
 ## 接手必读
 
@@ -11,11 +11,11 @@ Draft · 未开工。目标是空箱也能少重复，用户分享后能得到�
 
 ## Phase 0 · 可重复的探测工具（不依赖生产功能）
 
-- [ ] T001 [P1] 在 MMConversationTests/TreasureProbeTests.swift 先验证 CLI 参数、模式与套件组合、缺凭据退出码、fixture 零网络、报告无敏感数据。复用已有 MMProbeCore 测试依赖。
-- [ ] T002 [P2] 在 MMProbeCore/TreasureFixtures.swift 建立分轮合成语料和预标答案。用测试断言两集合无家族交叉、样本数满足各 R 项、请求不含未来轮次或评分键。语音用合成输入，禁止使用私人样本。
-- [ ] T003 [P3] 先测漏样本、超时、乱序、同包袱改写和错误答案能使评分失败，再实现 TreasureProbeReport。覆盖最近秩 p90、硬错误优先、未评状态、按运行分组和脱敏。
-- [ ] T004 [P1] 在 MMProbeCLI/main.swift 与 MMProbeCore/TreasureProbe.swift 接入 treasure。实现 fixture 和独立的实时、文本测试路径。沿用已有会话及结构化请求协议，探测提示与校验策略需可在后续逐字复用，不引入 App 对探针模块的依赖。
-- [ ] T005 [P1–3] 在 Kit 下执行 swift test --filter TreasureProbe 和契约的 fixture 命令。验证手工注入一个硬错误后报告标失败，恢复正常夹具后通过。无真实服务仍可完成本阶段。
+- [x] T001 [P1] 在 MMConversationTests/TreasureProbeTests.swift 先验证 CLI 参数、模式与套件组合、缺凭据退出码、fixture 零网络、报告无敏感数据。复用已有 MMProbeCore 测试依赖。
+- [x] T002 [P2] 在 MMProbeCore/TreasureFixtures.swift 建立分轮合成语料和预标答案。用测试断言两集合无家族交叉、样本数满足各 R 项、请求不含未来轮次或评分键。语音用合成输入，禁止使用私人样本。
+- [x] T003 [P3] 先测漏样本、超时、乱序、同包袱改写和错误答案能使评分失败，再实现 TreasureProbeReport。覆盖最近秩 p90、硬错误优先、未评状态、按运行分组和脱敏。
+- [x] T004 [P1] 在 MMProbeCLI/main.swift 与 MMProbeCore/TreasureProbe.swift 接入 treasure。实现 fixture 和独立的实时、文本测试路径。沿用已有会话及结构化请求协议，探测提示与校验策略需可在后续逐字复用，不引入 App 对探针模块的依赖。
+- [x] T005 [P1–3] 在 Kit 下执行 swift test --filter TreasureProbe 和契约的 fixture 命令。验证手工注入一个硬错误后报告标失败，恢复正常夹具后通过。无真实服务仍可完成本阶段。
 
 ## Phase 0B · 先跑本地检索（FR-15–17，依赖 T005）
 
