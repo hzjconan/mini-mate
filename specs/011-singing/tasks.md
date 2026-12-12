@@ -150,12 +150,12 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 10: Polish
 
-- [ ] T058 `cd Packages/MiniMateKit && swift test` 全量通过；修复 strict concurrency / Sendable 警告
-- [ ] T059 `xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO` 通过（Debug / Release）
-- [ ] T060 [P] 回填 `research.md` R1–R8 与全部 SC 实测；若实测改变协议 / 文案 / 时序结论，同步修订 spec / plan / contracts / quickstart
-- [ ] T061 [P] `docs/tech-selection.md` 增补“歌声生成”能力条目（选定路线、门槛、实测结论）并写修订记录；若推翻既有 TTS / 实时协议结论一并修订
-- [ ] T062 [P] `docs/HANDOFF_LEDGER.md` 记账：音色商用授权、生成内容商用条款、上架后端代理与 AIGC 标识（上架前置）；主动提议唱歌、前后呼应、标志性旋律、农历节日（后续迭代）
-- [ ] T063 按项目工作流执行 task-review-loop；用户明确验收后再更新 `docs/HANDOFF_LEDGER.md` / `docs/CODEBASE_MAP.md` 与 `specs/README.md` 状态并提交
+- [x] T058 `cd Packages/MiniMateKit && swift test` 全量通过；修复 strict concurrency / Sendable 警告
+- [x] T059 `xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO` 通过（Debug / Release）
+- [x] T060 [P] 回填 `research.md` R1–R8 与全部 SC 实测；若实测改变协议 / 文案 / 时序结论，同步修订 spec / plan / contracts / quickstart
+- [x] T061 [P] `docs/tech-selection.md` 增补“歌声生成”能力条目（选定路线、门槛、实测结论）并写修订记录；若推翻既有 TTS / 实时协议结论一并修订
+- [x] T062 [P] `docs/HANDOFF_LEDGER.md` 记账：音色商用授权、生成内容商用条款、上架后端代理与 AIGC 标识（上架前置）；主动提议唱歌、前后呼应、标志性旋律、农历节日（后续迭代）
+- [x] T063 按项目工作流执行 task-review-loop；用户明确验收后再更新 `docs/HANDOFF_LEDGER.md` / `docs/CODEBASE_MAP.md` 与 `specs/README.md` 状态并提交
 
 ---
 
