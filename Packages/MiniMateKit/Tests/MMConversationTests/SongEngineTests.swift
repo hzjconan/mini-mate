@@ -982,18 +982,25 @@ struct SongEngineTests {
         #expect(secondSession.instructions.first?.contains("【刚刚唱过的歌】") == true)
         #expect(secondSession.instructions.first?.contains("《星光晚安曲》") == true)
 
-        // 完成一轮真实用户对话：自动清除歌曲上下文（CX-S4）
-        for index in 0..<6 {
-            audioIO.emitInput(makeSineChunk(hostTime: UInt64(index)))
+        // 连续多轮唱后追问期间（前 5 轮）均保持歌曲上下文活跃，第 6 轮完成后自动清除
+        for turn in 1...ScriptedContextTracker.defaultSongFollowupTurnLimit {
+            for index in 0..<6 {
+                audioIO.emitInput(makeSineChunk(hostTime: UInt64(turn * 100 + index)))
+            }
+            for _ in 0..<40 {
+                audioIO.emitInput(makeSilenceChunk())
+            }
+            #expect(await spinUntil { secondSession.finishUserTurnCount == turn })
+            secondSession.emit(.userTranscript("追问第\(turn)句", isFinal: true))
+            secondSession.emit(.textDelta("这是第\(turn)轮回复。"))
+            secondSession.emit(.responseDone)
+            #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 1 + turn })
+
+            if turn < ScriptedContextTracker.defaultSongFollowupTurnLimit {
+                #expect(await engine.currentDiagnostics().isSongContextNoteActive == true)
+                #expect(secondSession.instructionsUpdates.isEmpty)
+            }
         }
-        for _ in 0..<40 {
-            audioIO.emitInput(makeSilenceChunk())
-        }
-        #expect(await spinUntil { secondSession.finishUserTurnCount == 1 })
-        secondSession.emit(.userTranscript("好好听呀", isFinal: true))
-        secondSession.emit(.textDelta("谢谢你喜欢呀。"))
-        secondSession.emit(.responseDone)
-        #expect(await spinUntil { recorder.count(of: .assistantSpeechEnded) == 2 })
         #expect(await spinUntil { secondSession.instructionsUpdates.count >= 1 })
         #expect(secondSession.instructionsUpdates.last?.contains("【刚刚唱过的歌】") == false)
         #expect(await engine.currentDiagnostics().isSongContextNoteActive == false)

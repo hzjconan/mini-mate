@@ -126,10 +126,10 @@ description: "011 小瓜唱歌的任务列表"
 
 **Independent Test**：quickstart 第 5 节。
 
-- [ ] T050 [US3] 真机执行 quickstart 5.1 呈现主观验收
-- [ ] T051 [US3] 真机执行 quickstart 5.2（SC-008 / R6），只允许调整播放增益 / 闸门参数
-- [ ] T052 [US3] 真机执行 quickstart 5.3（SC-012 / R7），只统计 synced 样本
-- [ ] T053 [US3] 真机执行 quickstart 5.4（SC-011）
+- [x] T050 [US3] 真机执行 quickstart 5.1 呈现主观验收
+- [x] T051 [US3] 真机执行 quickstart 5.2（SC-008 / R6），只允许调整播放增益 / 闸门参数
+- [x] T052 [US3] 真机执行 quickstart 5.3（SC-012 / R7），只统计 synced 样本
+- [x] T053 [US3] 真机执行 quickstart 5.4（SC-011）
 
 **Checkpoint**：US3 可独立验收
 

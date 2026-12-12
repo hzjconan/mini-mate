@@ -550,7 +550,7 @@ public actor SongCoordinator {
         let contextNote = SongContextNote(
             songID: songID,
             title: draft.title,
-            lyricsPlainText: draft.lyrics.joined(separator: "，"),
+            lyricsPlainText: draft.lyrics.joined(separator: "\n"),
             reasonLine: draft.reasonLine,
             origin: origin
         )

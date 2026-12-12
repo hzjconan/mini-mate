@@ -5061,7 +5061,9 @@ private actor EngineActor {
         guard runtimes[turnID]?.isScriptedPerformance != true else { return }
         guard scriptedContextTracker.activeNote != nil else { return }
         scriptedContextTracker.completeFirstFollowupTurn()
-        scheduleScriptedContextClearIfNeeded()
+        if scriptedContextTracker.activeNote == nil {
+            scheduleScriptedContextClearIfNeeded()
+        }
     }
 
     private func recordGreetingContextClearFailure(_ error: any Error) {

@@ -87,12 +87,24 @@ struct ScriptedContextTrackerTests {
         #expect(tracker.instructionsSuffix() == nil)
     }
 
-    @Test("completeFirstFollowupTurn 后清空歌曲 note（CX-S4）")
-    func completeFirstFollowupTurnClearsSongNote() {
+    @Test("completeFirstFollowupTurn 对问候 1 轮清空，对歌曲保留多轮追问后清空")
+    func completeFirstFollowupTurnRetainsSongForMultipleTurnsAndClearsGreetingAfterOne() {
         var tracker = ScriptedContextTracker()
-        tracker.begin(songNote: songNote())
-        tracker.completeFirstFollowupTurn()
 
+        tracker.begin(script: greetingScript(index: 0))
+        #expect(tracker.remainingFollowupTurns == ScriptedContextTracker.defaultGreetingFollowupTurnLimit)
+        tracker.completeFirstFollowupTurn()
+        #expect(tracker.activeNote == nil)
+        #expect(!tracker.isGreetingActive)
+
+        tracker.begin(songNote: songNote())
+        #expect(tracker.remainingFollowupTurns == ScriptedContextTracker.defaultSongFollowupTurnLimit)
+        for turn in 1..<ScriptedContextTracker.defaultSongFollowupTurnLimit {
+            tracker.completeFirstFollowupTurn()
+            #expect(tracker.isSongActive, "第 \(turn) 轮追问后歌曲上下文应保持活跃")
+            #expect(tracker.instructionsSuffix()?.contains("【刚刚唱过的歌】") == true)
+        }
+        tracker.completeFirstFollowupTurn()
         #expect(tracker.activeNote == nil)
         #expect(!tracker.isSongActive)
         #expect(tracker.instructionsSuffix() == nil)

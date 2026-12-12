@@ -20,12 +20,17 @@ public enum ScriptedContextNote: Sendable, Equatable {
 
 /// 009 / 011：固定脚本上下文 note 的统一生命周期追踪器。
 /// 任意时刻最多存在一条有效 note（新问候或新歌曲都会覆盖旧 note）；
-/// 首次后续真实用户轮次结束后或显式丢弃后自动清空。
+/// 问候 note 在首次后续真实用户轮次结束后自动清空，唱歌 note 保留多轮（默认 6 轮）以覆盖唱后连续追问。
 public struct ScriptedContextTracker: Sendable, Equatable {
+    public static let defaultGreetingFollowupTurnLimit = 1
+    public static let defaultSongFollowupTurnLimit = 6
+
     public private(set) var activeNote: ScriptedContextNote?
+    public private(set) var remainingFollowupTurns: Int = 0
 
     public init() {
         self.activeNote = nil
+        self.remainingFollowupTurns = 0
     }
 
     public var isGreetingActive: Bool {
@@ -40,22 +45,34 @@ public struct ScriptedContextTracker: Sendable, Equatable {
 
     public mutating func begin(_ note: ScriptedContextNote) {
         activeNote = note
+        switch note {
+        case .greeting:
+            remainingFollowupTurns = Self.defaultGreetingFollowupTurnLimit
+        case .song:
+            remainingFollowupTurns = Self.defaultSongFollowupTurnLimit
+        }
     }
 
     public mutating func begin(script: GreetingScript) {
-        activeNote = .greeting(GreetingContextNote(questionID: script.questionID, scriptPlainText: script.plainText))
+        begin(.greeting(GreetingContextNote(questionID: script.questionID, scriptPlainText: script.plainText)))
     }
 
     public mutating func begin(songNote: SongContextNote) {
-        activeNote = .song(songNote)
+        begin(.song(songNote))
     }
 
     public mutating func discardActiveNote() {
         activeNote = nil
+        remainingFollowupTurns = 0
     }
 
     public mutating func completeFirstFollowupTurn() {
-        activeNote = nil
+        guard activeNote != nil else { return }
+        remainingFollowupTurns -= 1
+        if remainingFollowupTurns <= 0 {
+            activeNote = nil
+            remainingFollowupTurns = 0
+        }
     }
 
     public func instructionsSuffix() -> String? {

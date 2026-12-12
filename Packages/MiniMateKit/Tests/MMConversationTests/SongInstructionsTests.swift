@@ -27,9 +27,9 @@ struct SongInstructionsTests {
         #expect(SongNotice.songBookEmpty.emotion == .playful)
     }
 
-    @Test("CX-S2 SongContextNote.instructionsSuffix() 模板拼接")
+    @Test("CX-S2 SongContextNote.instructionsSuffix() 模板拼接（单行与多行逐句编号）")
     func songContextNoteInstructionsSuffix() {
-        let note = SongContextNote(
+        let singleLineNote = SongContextNote(
             songID: UUID(),
             title: "球场小风",
             lyricsPlainText: "清早球场风轻轻吹过，小瓜在桌边为你拍拍手",
@@ -37,7 +37,25 @@ struct SongInstructionsTests {
             origin: .newSong
         )
 
-        let expected = "【刚刚唱过的歌】小瓜刚刚给用户唱了一首自己写的原创歌《球场小风》，歌词是：“清早球场风轻轻吹过，小瓜在桌边为你拍拍手”。写这首歌的原因：听说你周末要去打羽毛球比赛，我想给你打打气。如果用户接着夸奖、追问歌名、歌词或为什么写这首歌，请结合这首歌自然回应；用户要求再唱一遍时输出 <cmd:singAgain>。"
-        #expect(note.instructionsSuffix() == expected)
+        let singleSuffix = singleLineNote.instructionsSuffix()
+        #expect(singleSuffix.contains("【刚刚唱过的歌】"))
+        #expect(singleSuffix.contains("《球场小风》"))
+        #expect(singleSuffix.contains("清早球场风轻轻吹过，小瓜在桌边为你拍拍手"))
+        #expect(singleSuffix.contains("听说你周末要去打羽毛球比赛，我想给你打打气"))
+        #expect(singleSuffix.contains("不会出现在上面的对话历史里"))
+        #expect(singleSuffix.contains("不受第 7 条“不要自己把歌词说出来”限制"))
+        #expect(singleSuffix.contains("<cmd:singAgain>"))
+
+        let multiLineNote = SongContextNote(
+            songID: UUID(),
+            title: "极速光影午后",
+            lyricsPlainText: "引擎声唤醒午后晴空\n方向盘握紧追风的梦\n弯道漂移闪过金色光芒\n冲过终点一起欢呼拍掌",
+            reasonLine: "记得你喜欢赛车游戏，想给你唱首燃一点的歌",
+            origin: .newSong
+        )
+        let multiSuffix = multiLineNote.instructionsSuffix()
+        #expect(multiSuffix.contains("第1句：引擎声唤醒午后晴空"))
+        #expect(multiSuffix.contains("第2句：方向盘握紧追风的梦"))
+        #expect(multiSuffix.contains("第4句：冲过终点一起欢呼拍掌"))
     }
 }
