@@ -29,7 +29,7 @@
 | `Packages/MiniMateKit/Tests/` | Swift Testing 套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`、`MMMemoryTests`、`MMPhotoTests`、`MMAvatarTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
 | `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机）、`release.py`（GitHub tag/release 发布与 dry-run，不上传安装包）、`tests/test_release.py`（release 纯逻辑 unittest） |
-| `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（`001-m0-foundation` ~ `012-memory-retention-portability`，索引见 `specs/README.md`） |
+| `specs/` | Spec Kit 规格/计划/任务与跨 feature 契约（索引见 `specs/README.md`）。百宝箱检索设计草案见 `specs/014-treasure-box/retrieval-design.md` |
 | `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`docs/issues/`）、发布流程（`release-process.md`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
 | `issues/` | 根目录开放问题追踪：当前含模型输出带取值闭合标签 `</kind:value>` 导致标签文本被朗读的待治理问题 |
 
