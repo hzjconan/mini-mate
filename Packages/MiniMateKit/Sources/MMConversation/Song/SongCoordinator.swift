@@ -329,10 +329,7 @@ public actor SongCoordinator {
             case .sing:
                 handleSingCommand()
             case .singAgain:
-                // Phase 9 (CO-8) 补齐完整 replay；Phase 6 先按能力不可用/空闲保护处理。
-                if diagnosticsState.phase == .idle, capability != .available {
-                    playNoticeIfAttached(.unavailable)
-                }
+                handleSingAgainCommand()
             case .photo, .photoReady, .photoCancel:
                 break
             }
@@ -400,6 +397,215 @@ public actor SongCoordinator {
         }
 
         startNewSongFlow(origin: .newSong, waitForTranscript: true)
+    }
+
+    private func handleSingAgainCommand() {
+        // CO-4: 单飞行
+        guard diagnosticsState.phase == .idle else { return }
+
+        diagnosticsState.lastRequestKind = .replay
+        diagnosticsState.lastCancelReason = nil
+        diagnosticsState.lastSaveError = nil
+        publishDiagnostics()
+
+        // CMD-3: 能力不可用
+        guard capability == .available else {
+            playNoticeIfAttached(.unavailable)
+            return
+        }
+
+        // CO-8: 空歌本 → 播 songBookEmpty 说明
+        guard let store, let record = try? store.mostRecent() else {
+            if readiness.canPerformNow {
+                playNoticeIfAttached(.songBookEmpty)
+            } else {
+                let runID = UUID()
+                activeRunID = runID
+                diagnosticsState.phase = .readyToPerform
+                publishDiagnostics()
+                activeTask = Task { [weak self] in
+                    await self?.runEmptySongBookNotice(runID: runID)
+                }
+            }
+            return
+        }
+
+        let runID = UUID()
+        activeRunID = runID
+        hadConversationDuringPreparation = false
+        let commandReceivedAt = clock.now
+
+        diagnosticsState.phase = .readyToPerform
+        diagnosticsState.activeSongEmotion = record.songEmotion
+        diagnosticsState.activeSongLyrics = []
+        diagnosticsState.activeSongDuration = nil
+        diagnosticsState.activeSongStartedAt = nil
+        diagnosticsState.lastDraftTitle = record.title
+        diagnosticsState.lastDraftThemeKey = record.themeKey
+        diagnosticsState.lastRequiredSource = record.themeSource
+        diagnosticsState.lastViolations = []
+        publishDiagnostics()
+
+        activeTask = Task { [weak self] in
+            await self?.runReplayPipeline(
+                runID: runID,
+                record: record,
+                commandReceivedAt: commandReceivedAt
+            )
+        }
+    }
+
+    private func runEmptySongBookNotice(runID: UUID) async {
+        var foregroundWaited: Duration = .zero
+        let readyOK = await waitUntilCanPerform(
+            runID: runID,
+            requireBreathDelay: false,
+            accumulatedForegroundWait: &foregroundWaited
+        )
+        guard isCurrentRun(runID), !Task.isCancelled else { return }
+        finishRunNormally(runID: runID)
+        if readyOK {
+            playNoticeIfAttached(.songBookEmpty)
+        }
+    }
+
+    private func runReplayPipeline(
+        runID: UUID,
+        record: SongRecord,
+        commandReceivedAt: Date
+    ) async {
+        guard let store else {
+            finishRunNormally(runID: runID)
+            playNoticeIfAttached(.songBookEmpty)
+            return
+        }
+
+        let chunk: AudioChunk
+        do {
+            chunk = try store.loadAudio(for: record.id)
+        } catch {
+            diagnosticsState.lastSaveError = SecretRedactor.sanitizedErrorMessage(error)
+            finishRunNormally(runID: runID)
+            if readiness.canPerformNow {
+                playNoticeIfAttached(.songBookEmpty)
+            }
+            return
+        }
+
+        guard isCurrentRun(runID), !Task.isCancelled else { return }
+
+        let duration = chunk.sampleRate > 0
+            ? Double(chunk.samples.count) / Double(chunk.sampleRate)
+            : record.duration
+        let audio = SongAudio(
+            chunk: chunk,
+            duration: duration,
+            routeID: record.provenance.rendererRouteID,
+            voiceID: record.provenance.voiceID,
+            sha256: record.provenance.audioSHA256
+        )
+        let actions = Self.actions(for: record.songEmotion)
+        let contextNote = SongContextNote(
+            songID: record.id,
+            title: record.title,
+            lyricsPlainText: record.lyrics.joined(separator: "\n"),
+            reasonLine: record.reasonLine,
+            origin: .replay
+        )
+        let perfRequest = SongPerformanceRequest(
+            songID: record.id,
+            audio: audio,
+            songEmotion: record.songEmotion,
+            introLine: nil,
+            introEmotion: record.songEmotion,
+            openingAction: actions.opening,
+            closingAction: actions.closing,
+            origin: .replay,
+            contextNote: contextNote
+        )
+
+        var needsBreathDelay = false
+        var foregroundWaited: Duration = .zero
+
+        while isCurrentRun(runID), !Task.isCancelled {
+            let readyOK = await waitUntilCanPerform(
+                runID: runID,
+                requireBreathDelay: needsBreathDelay,
+                accumulatedForegroundWait: &foregroundWaited
+            )
+            guard readyOK, isCurrentRun(runID), !Task.isCancelled else {
+                if isCurrentRun(runID) && !Task.isCancelled {
+                    cancel(reason: .readyTimeout)
+                }
+                return
+            }
+
+            guard let activeEngine = engine else {
+                needsBreathDelay = true
+                continue
+            }
+
+            let playbackResult = await activeEngine.performSong(perfRequest)
+            guard isCurrentRun(runID), !Task.isCancelled else { return }
+
+            switch playbackResult {
+            case .started(let startedID):
+                diagnosticsState.lastCommandToFirstAudioMs = max(
+                    0,
+                    clock.now.timeIntervalSince(commandReceivedAt) * 1000.0
+                )
+                diagnosticsState.phase = .performing
+                diagnosticsState.activeSongEmotion = record.songEmotion
+                diagnosticsState.activeSongLyrics = record.lyrics
+                diagnosticsState.activeSongDuration = audio.duration
+                diagnosticsState.activeSongStartedAt = clock.now
+                publishDiagnostics()
+
+                // CO-8: .started 后立即更新 lastPerformedAt，不新增条目
+                do {
+                    try store.markPerformed(startedID, at: clock.now, completed: false)
+                } catch {
+                    diagnosticsState.lastSaveError = SecretRedactor.sanitizedErrorMessage(error)
+                    publishDiagnostics()
+                }
+
+                let outcome = await activeEngine.waitForSongEnd(startedID)
+                guard isCurrentRun(runID) else { return }
+                if outcome == .completed {
+                    do {
+                        try store.markPerformed(startedID, at: clock.now, completed: true)
+                    } catch {
+                        diagnosticsState.lastSaveError = SecretRedactor.sanitizedErrorMessage(error)
+                    }
+                }
+                finishRunNormally(runID: runID)
+                return
+
+            case .rejected(.engineBusy):
+                needsBreathDelay = true
+                continue
+
+            case .rejected(.mutedOrPaused):
+                if readiness.isMuted {
+                    cancel(reason: .muted)
+                    return
+                }
+                needsBreathDelay = true
+                continue
+
+            case .rejected(.notConnected):
+                needsBreathDelay = true
+                continue
+
+            case .rejected(.offlineTransport):
+                cancel(reason: .offline)
+                return
+
+            case .rejected(.emptyAudio), .rejected(.synthesisUnavailable), .rejected(.interrupted), .rejected(.unsupported):
+                finishRunNormally(runID: runID)
+                return
+            }
+        }
     }
 
     private func startNewSongFlow(origin: SongPerformanceOrigin, waitForTranscript: Bool) {

@@ -908,6 +908,300 @@ struct SongCoordinatorTests {
 
         #expect(try store.list().count == 2)
     }
+
+    // MARK: - US4 (T054): CO-8 Replay & Empty SongBook
+
+    @Test("T054 CO-8 singAgain 重放最近一首：introLine 为 nil、started 后更新 lastPerformedAt、完成后置 completedOnce 且条目数不变")
+    func singAgainReplaysMostRecentUpdatesTimestampsWithoutDuplicating() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(120)
+        let t2 = t0.addingTimeInterval(300)
+        let clock = FakeClock(now: t2)
+        let engine = FakeCoordinatorEngine(clock: clock)
+        await engine.setHoldWaitForSongEnd(true)
+        let store = InMemorySongBookStore()
+
+        let olderID = UUID()
+        let newerID = UUID()
+        let olderDraft = Self.makeDraft(title: "清晨的猫", emotion: .gentle, source: .memory, themeKey: "pet.cat")
+        let newerDraft = Self.makeDraft(title: "午后小步舞", emotion: .happy, source: .explicit, themeKey: "explicit.dance")
+        let renderer = FakeSongRenderer(durationSeconds: 6.0)
+        let olderAudio = try await renderer.render(olderDraft, voiceID: "v1", timeout: .seconds(5))
+        let newerAudio = try await renderer.render(newerDraft, voiceID: "v1", timeout: .seconds(5))
+
+        try store.insert(
+            SongRecord(
+                id: olderID,
+                title: olderDraft.title,
+                lyrics: olderDraft.lyrics,
+                introLine: olderDraft.introLine,
+                reasonLine: olderDraft.reasonLine,
+                themeSource: .memory,
+                themeKey: olderDraft.themeKey,
+                songEmotion: olderDraft.songEmotion,
+                createdAt: t0,
+                firstPerformedAt: t0,
+                lastPerformedAt: t0,
+                completedOnce: true,
+                duration: olderAudio.duration,
+                audioFileName: "\(olderID.uuidString).wav",
+                provenance: SongProvenance(
+                    promptVersion: "song-compose-v1",
+                    composerModel: "test",
+                    rendererRouteID: olderAudio.routeID,
+                    voiceID: olderAudio.voiceID,
+                    audioSHA256: olderAudio.sha256,
+                    generatedAt: t0
+                )
+            ),
+            audio: olderAudio.chunk
+        )
+        try store.insert(
+            SongRecord(
+                id: newerID,
+                title: newerDraft.title,
+                lyrics: newerDraft.lyrics,
+                introLine: newerDraft.introLine,
+                reasonLine: newerDraft.reasonLine,
+                themeSource: .explicit,
+                themeKey: newerDraft.themeKey,
+                songEmotion: newerDraft.songEmotion,
+                createdAt: t1,
+                firstPerformedAt: t1,
+                lastPerformedAt: t1,
+                completedOnce: false,
+                duration: newerAudio.duration,
+                audioFileName: "\(newerID.uuidString).wav",
+                provenance: SongProvenance(
+                    promptVersion: "song-compose-v1",
+                    composerModel: "test",
+                    rendererRouteID: newerAudio.routeID,
+                    voiceID: newerAudio.voiceID,
+                    audioSHA256: newerAudio.sha256,
+                    generatedAt: t1
+                )
+            ),
+            audio: newerAudio.chunk
+        )
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: FakeSongComposer { _, _, _ in Self.makeDraft() },
+            renderer: renderer,
+            store: store,
+            contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        await coordinator.feed(.assistantCommand(.singAgain))
+
+        let enteredPerforming = await Self.waitUntil {
+            await coordinator.currentDiagnostics().phase == .performing
+        }
+        #expect(enteredPerforming)
+
+        let requests = await engine.performRequests
+        #expect(requests.count == 1)
+        let req = try #require(requests.first)
+        #expect(req.songID == newerID)
+        #expect(req.origin == .replay)
+        #expect(req.introLine == nil)
+        #expect(req.openingAction == .wave)
+        #expect(req.closingAction == .heart)
+        #expect(req.contextNote.origin == .replay)
+        #expect(req.contextNote.title == "午后小步舞")
+        #expect(req.contextNote.lyricsPlainText == newerDraft.lyrics.joined(separator: "\n"))
+
+        // .started 后立即 markPerformed(at: t2, completed: false)，条目数仍为 2
+        let midList = try store.list()
+        #expect(midList.count == 2)
+        #expect(midList.first?.id == newerID)
+        #expect(midList.first?.lastPerformedAt == t2)
+        #expect(midList.first?.completedOnce == false)
+
+        // 自然完成 → completedOnce = true，条目数仍为 2
+        clock.advance(by: 10)
+        await engine.finishSong(newerID, outcome: .completed)
+        let backToIdle = await Self.waitUntil {
+            await coordinator.currentDiagnostics().phase == .idle
+        }
+        #expect(backToIdle)
+
+        let afterList = try store.list()
+        #expect(afterList.count == 2)
+        #expect(afterList.first?.id == newerID)
+        #expect(afterList.first?.completedOnce == true)
+        #expect(afterList.first?.lastPerformedAt == t2.addingTimeInterval(10))
+    }
+
+    @Test("T054 CO-8 singAgain 中途打断时保持 completedOnce 为 false 且不新增条目")
+    func singAgainInterruptedDoesNotMarkCompleted() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(60)
+        let clock = FakeClock(now: t1)
+        let engine = FakeCoordinatorEngine(clock: clock)
+        await engine.setHoldWaitForSongEnd(true)
+        let store = InMemorySongBookStore()
+
+        let songID = UUID()
+        let draft = Self.makeDraft(title: "未唱完的歌", emotion: .gentle)
+        let audio = try await FakeSongRenderer(durationSeconds: 6.0).render(draft, voiceID: "v1", timeout: .seconds(5))
+        try store.insert(
+            SongRecord(
+                id: songID,
+                title: draft.title,
+                lyrics: draft.lyrics,
+                introLine: draft.introLine,
+                reasonLine: draft.reasonLine,
+                themeSource: .explicit,
+                themeKey: draft.themeKey,
+                songEmotion: draft.songEmotion,
+                createdAt: t0,
+                firstPerformedAt: t0,
+                lastPerformedAt: t0,
+                completedOnce: false,
+                duration: audio.duration,
+                audioFileName: "\(songID.uuidString).wav",
+                provenance: SongProvenance(
+                    promptVersion: "song-compose-v1",
+                    composerModel: "test",
+                    rendererRouteID: audio.routeID,
+                    voiceID: audio.voiceID,
+                    audioSHA256: audio.sha256,
+                    generatedAt: t0
+                )
+            ),
+            audio: audio.chunk
+        )
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: FakeSongComposer { _, _, _ in Self.makeDraft() },
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: store,
+            contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        await coordinator.feed(.assistantCommand(.singAgain))
+        #expect(await Self.waitUntil { await coordinator.currentDiagnostics().phase == .performing })
+
+        await engine.finishSong(songID, outcome: .interrupted(.stopPhrase))
+        #expect(await Self.waitUntil { await coordinator.currentDiagnostics().phase == .idle })
+
+        let list = try store.list()
+        #expect(list.count == 1)
+        #expect(list.first?.lastPerformedAt == t1)
+        #expect(list.first?.completedOnce == false)
+    }
+
+    @Test("T054 CO-8 空歌本收到 singAgain 时播放 songBookEmpty 说明")
+    func singAgainWhenSongBookEmptyPlaysEmptyNotice() async {
+        let clock = FakeClock(now: Date(timeIntervalSince1970: 1_700_000_000))
+        let engine = FakeCoordinatorEngine(clock: clock)
+        let store = InMemorySongBookStore()
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: FakeSongComposer { _, _, _ in Self.makeDraft() },
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: store,
+            contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        await coordinator.feed(.assistantCommand(.singAgain))
+        let played = await Self.waitUntil {
+            let notices = await engine.notices
+            let phase = await coordinator.currentDiagnostics().phase
+            return notices == [.songBookEmpty] && phase == .idle
+        }
+        #expect(played)
+        #expect(await engine.performRequests.isEmpty)
+    }
+
+    @Test("T054 CO-8 引擎正说完答应句时收到 singAgain，等待空闲后顺利重放不丢单")
+    func singAgainWaitsForEngineIdleBeforeReplaying() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: t0.addingTimeInterval(60))
+        let engine = FakeCoordinatorEngine(clock: clock)
+        let store = InMemorySongBookStore()
+
+        let songID = UUID()
+        let draft = Self.makeDraft(title: "晚风散步", emotion: .gentle)
+        let audio = try await FakeSongRenderer(durationSeconds: 6.0).render(draft, voiceID: "v1", timeout: .seconds(5))
+        try store.insert(
+            SongRecord(
+                id: songID,
+                title: draft.title,
+                lyrics: draft.lyrics,
+                introLine: draft.introLine,
+                reasonLine: draft.reasonLine,
+                themeSource: .explicit,
+                themeKey: draft.themeKey,
+                songEmotion: draft.songEmotion,
+                createdAt: t0,
+                firstPerformedAt: t0,
+                lastPerformedAt: t0,
+                completedOnce: false,
+                duration: audio.duration,
+                audioFileName: "\(songID.uuidString).wav",
+                provenance: SongProvenance(
+                    promptVersion: "song-compose-v1",
+                    composerModel: "test",
+                    rendererRouteID: audio.routeID,
+                    voiceID: audio.voiceID,
+                    audioSHA256: audio.sha256,
+                    generatedAt: t0
+                )
+            ),
+            audio: audio.chunk
+        )
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: FakeSongComposer { _, _, _ in Self.makeDraft() },
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: store,
+            contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(20),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        // 模拟模型刚输出 <cmd:singAgain> 时还在说“好呀我再唱一遍”
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true, isTurnIdle: false))
+
+        await coordinator.feed(.assistantCommand(.singAgain))
+        #expect(await Self.waitUntil { await coordinator.currentDiagnostics().phase == .readyToPerform })
+        #expect(await engine.performRequests.isEmpty)
+
+        // 答应句说完，恢复空闲 → 自动开唱
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true, isTurnIdle: true))
+        let done = await Self.waitUntil {
+            let count = await engine.performRequests.count
+            let phase = await coordinator.currentDiagnostics().phase
+            return count == 1 && phase == .idle
+        }
+        #expect(done)
+        #expect(try store.list().first?.completedOnce == true)
+    }
 }
 
 private final class FakeClock: MMCore.Clock, @unchecked Sendable {

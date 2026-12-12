@@ -139,10 +139,10 @@ description: "011 小瓜唱歌的任务列表"
 
 **Independent Test**：quickstart 第 6 节。
 
-- [ ] T054 [P] [US4] `SongCoordinatorTests.swift`：CO-8 replay（started 后 markPerformed、完成标记、条目数不变）与空歌本说明（先写）
-- [ ] T055 [US4] `SongCoordinator` 实现 CO-8
-- [ ] T056 [US4] `App/MiniMate/Screens/Settings/SongBookView.swift` + `SettingsView.swift` 入口：UI-1–UI-7；回听播放器复用 `PresetAuditionPlayer` 模式（如抽取共享播放器，`PresetPhrasesView` 同步改用且行为不变）
-- [ ] T057 [US4] 真机执行 quickstart 第 6 节（SC-009 / 013），结果写入 `research.md`
+- [x] T054 [P] [US4] `SongCoordinatorTests.swift`：CO-8 replay（started 后 markPerformed、完成标记、条目数不变）与空歌本说明（先写）
+- [x] T055 [US4] `SongCoordinator` 实现 CO-8
+- [x] T056 [US4] `App/MiniMate/Screens/Settings/SongBookView.swift` + `SettingsView.swift` 入口：UI-1–UI-7；回听播放器复用 `PresetAuditionPlayer` 模式（如抽取共享播放器，`PresetPhrasesView` 同步改用且行为不变）
+- [x] T057 [US4] 真机执行 quickstart 第 6 节（SC-009 / 013），结果写入 `research.md`
 
 **Checkpoint**：四条用户故事全部真机验收
 

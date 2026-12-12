@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var editorContext: EditorContext?
     @State private var errorMessage: String?
     @State private var memorySummaryText = "暂无"
+    @State private var songBookSummaryText = "暂无"
     @State private var isShowingHiddenDebugPanel = false
 
     init(debugScene: AvatarScene? = nil) {
@@ -53,6 +54,14 @@ struct SettingsView: View {
                     PresetPhrasesView()
                 } label: {
                     LabeledContent("预合成短句", value: presetCacheSummaryText)
+                }
+            }
+
+            Section("小瓜的歌本") {
+                NavigationLink {
+                    SongBookView()
+                } label: {
+                    LabeledContent("小瓜的歌本", value: songBookSummaryText)
                 }
             }
 
@@ -291,6 +300,20 @@ struct SettingsView: View {
         activeIDByRole = nextActive
         statusesByID = nextStatuses
         refreshMemorySummary()
+        refreshSongBookSummary()
+    }
+
+    private func refreshSongBookSummary() {
+        guard let store = composition.songBookStore else {
+            songBookSummaryText = "不可用"
+            return
+        }
+        do {
+            let count = try store.list().count
+            songBookSummaryText = count > 0 ? "\(count) 首" : "暂无"
+        } catch {
+            songBookSummaryText = "不可用"
+        }
     }
 
     private func refreshMemorySummary() {

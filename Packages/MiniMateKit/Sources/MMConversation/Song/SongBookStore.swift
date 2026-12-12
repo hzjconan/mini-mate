@@ -14,12 +14,30 @@ public enum SongBookError: Error, Sendable, Equatable {
 public protocol SongBookStore: Sendable {
     func list() throws -> [SongRecord]
     func audioURL(for id: UUID) throws -> URL
+    func loadAudio(for id: UUID) throws -> AudioChunk
     func insert(_ record: SongRecord, audio: AudioChunk) throws
     func markPerformed(_ id: UUID, at date: Date, completed: Bool) throws
     func mostRecent() throws -> SongRecord?
     func delete(_ id: UUID) throws
     func deleteAll() throws
     func totalBytes() throws -> Int64
+}
+
+public extension SongBookStore {
+    func loadAudio(for id: UUID) throws -> AudioChunk {
+        let url = try audioURL(for: id)
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw SongBookError.ioFailure(error.localizedDescription)
+        }
+        do {
+            return try WAVCodec.decodePCM16MonoWAV(data)
+        } catch {
+            throw SongBookError.ioFailure("WAV decoding failed")
+        }
+    }
 }
 
 public enum SongAudioHash {
@@ -367,6 +385,20 @@ public final class InMemorySongBookStore: SongBookStore, @unchecked Sendable {
             }
             return baseURL.appendingPathComponent("audio", isDirectory: true)
                 .appendingPathComponent(record.audioFileName, isDirectory: false)
+        }
+    }
+
+    public func loadAudio(for id: UUID) throws -> AudioChunk {
+        let wavData: Data = try lock.withLock {
+            guard let data = wavDataByID[id] else {
+                throw SongBookError.notFound(id)
+            }
+            return data
+        }
+        do {
+            return try WAVCodec.decodePCM16MonoWAV(wavData)
+        } catch {
+            throw SongBookError.ioFailure("WAV decoding failed")
         }
     }
 

@@ -194,6 +194,14 @@ final class AppComposition {
     }
 
     @MainActor
+    func existingMemoryFactIDs() -> Set<UUID> {
+        guard let memoryStore, let facts = try? memoryStore.memoryFacts() else {
+            return []
+        }
+        return Set(facts.map(\.id))
+    }
+
+    @MainActor
     func memoryManagementSnapshot() throws -> MemoryManagementSnapshot {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         let facts = try memoryStore.memoryFacts()

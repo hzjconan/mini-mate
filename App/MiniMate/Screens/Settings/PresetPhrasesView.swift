@@ -1,87 +1,10 @@
-import AVFoundation
 import MMConversation
 import MMCore
 import SwiftUI
 
-/// 设置页轻量只播试听播放器：严禁启动 VPIO / `AVAudioEngineIO` 或请求麦克风权限。
-@MainActor
-@Observable
-private final class PresetAuditionPlayer: NSObject {
-    private(set) var playingPhraseID: String?
-    private(set) var lastErrorMessage: String?
-
-    #if os(iOS)
-    @ObservationIgnored private var player: AVAudioPlayer?
-    #endif
-
-    func toggle(phraseID: String, url: URL) {
-        if playingPhraseID == phraseID {
-            stop()
-            return
-        }
-        play(phraseID: phraseID, url: url)
-    }
-
-    func play(phraseID: String, url: URL) {
-        stop()
-        lastErrorMessage = nil
-        #if os(iOS)
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-            let audioPlayer = try AVAudioPlayer(contentsOf: url)
-            audioPlayer.delegate = self
-            audioPlayer.prepareToPlay()
-            if audioPlayer.play() {
-                self.player = audioPlayer
-                self.playingPhraseID = phraseID
-            } else {
-                self.lastErrorMessage = "无法开始试听音频。"
-            }
-        } catch {
-            self.lastErrorMessage = SecretRedactor.sanitizedErrorMessage(error)
-        }
-        #else
-        playingPhraseID = nil
-        #endif
-    }
-
-    func stop() {
-        #if os(iOS)
-        player?.stop()
-        player = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        #endif
-        playingPhraseID = nil
-    }
-}
-
-#if os(iOS)
-extension PresetAuditionPlayer: AVAudioPlayerDelegate {
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let finishedID = ObjectIdentifier(player)
-        Task { @MainActor [weak self] in
-            guard let self, let current = self.player, ObjectIdentifier(current) == finishedID else { return }
-            self.stop()
-        }
-    }
-
-    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
-        let failedID = ObjectIdentifier(player)
-        let message = error.map { SecretRedactor.sanitizedErrorMessage($0) } ?? "音频解码失败。"
-        Task { @MainActor [weak self] in
-            guard let self, let current = self.player, ObjectIdentifier(current) == failedID else { return }
-            self.lastErrorMessage = message
-            self.stop()
-        }
-    }
-}
-#endif
-
 struct PresetPhrasesView: View {
     @Environment(AppComposition.self) private var composition
-    @State private var auditionPlayer = PresetAuditionPlayer()
+    @State private var auditionPlayer = AudioFileAuditionPlayer()
     @State private var durationsByID: [String: TimeInterval] = [:]
     @State private var auditionLoadTask: Task<Void, Never>?
     @State private var isDisappeared = false
@@ -200,7 +123,7 @@ struct PresetPhrasesView: View {
     }
 
     private func phraseRow(_ phrase: PresetPhrase) -> some View {
-        let isPlaying = auditionPlayer.playingPhraseID == phrase.id
+        let isPlaying = auditionPlayer.playingItemID == phrase.id
         let isReady = composition.presetCacheStatus == .ready
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -233,7 +156,7 @@ struct PresetPhrasesView: View {
                               !Task.isCancelled,
                               !isDisappeared
                         else { return }
-                        auditionPlayer.toggle(phraseID: phrase.id, url: url)
+                        auditionPlayer.toggle(itemID: phrase.id, url: url)
                     }
                 }
             } label: {
