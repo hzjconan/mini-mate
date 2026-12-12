@@ -75,16 +75,16 @@ description: "011 小瓜唱歌的任务列表"
 
 ## Phase 5: Foundational（引擎演唱入口与上下文泛化）
 
-- [ ] T030 [P] `SongEngineTests.swift`：SP-2 拒绝矩阵；同一时刻第二首拒绝；与 greeting 互斥（先写）
-- [ ] T031 [P] `SongEngineTests.swift`：SP-4 唱前一句 → 歌声顺序、唱前一句失败跳过、`openingAction` / `closingAction` 事件、`assistantEmotion(songEmotion)`、口型电平事件；SP-5 `.started` 时机；`.emptyAudio`（先写）
-- [ ] T032 [P] `SongEngineTests.swift`：SP-6 1a / 1b 打断、静音 / stop 退场与 `waitForSongEnd` outcome；SP-7 上传字节 0；SP-8 不增加 M_answer / M_feedback、不产生 recording turn；DEBUG 记录标记 song / origin（先写）
-- [ ] T033 [P] `SongEngineTests.swift`：SP-9 `setSongComposing` cue 幂等、用户开口时 listening 正常；SP-10 `performSongNotice` 三种文案与 started 语义（先写）
-- [ ] T034 [P] `ScriptedContextTrackerTests.swift`：greeting / song note 互斥覆盖、song note 模板、未出声撤销、首轮后续完成清除；009 `GreetingContextTrackerTests` 原样通过（先写）
-- [ ] T035 `Kit/Sources/MMConversation/ConversationEngine.swift`：新增 `performSong` / `waitForSongEnd` / `setSongComposing` / `performSongNotice` 协议成员与默认实现、类型、`SongDiagnostics` 相关诊断字段（additive）
-- [ ] T036 `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：把 scripted-greeting 伪轮泛化为 scripted-performance（greeting / song / notice），实现歌声分块入队、首块 waiter、closingAction 调度、outcome 记录与 cleanup
-- [ ] T037 `GreetingContextTracker` 泛化为 `ScriptedContextTracker`，接入 `makeCurrentInstructions()` 与 `updateInstructions`（CX-S1–S5）
-- [ ] T038 `Kit/Sources/MMConversation/OfflineConversationEngine.swift`：转发；离线 transport 时拒绝
-- [ ] T039 全量 `swift test`：009 greeting / 003 打断 / 005 指令既有测试零回归
+- [x] T030 [P] `SongEngineTests.swift`：SP-2 拒绝矩阵；同一时刻第二首拒绝；与 greeting 互斥（先写）
+- [x] T031 [P] `SongEngineTests.swift`：SP-4 唱前一句 → 歌声顺序、唱前一句失败跳过、`openingAction` / `closingAction` 事件、`assistantEmotion(songEmotion)`、口型电平事件；SP-5 `.started` 时机；`.emptyAudio`（先写）
+- [x] T032 [P] `SongEngineTests.swift`：SP-6 1a / 1b 打断、静音 / stop 退场与 `waitForSongEnd` outcome；SP-7 上传字节 0；SP-8 不增加 M_answer / M_feedback、不产生 recording turn；DEBUG 记录标记 song / origin（先写）
+- [x] T033 [P] `SongEngineTests.swift`：SP-9 `setSongComposing` cue 幂等、用户开口时 listening 正常；SP-10 `performSongNotice` 三种文案与 started 语义（先写）
+- [x] T034 [P] `ScriptedContextTrackerTests.swift`：greeting / song note 互斥覆盖、song note 模板、未出声撤销、首轮后续完成清除；009 `GreetingContextTrackerTests` 原样通过（先写）
+- [x] T035 `Kit/Sources/MMConversation/ConversationEngine.swift`：新增 `performSong` / `waitForSongEnd` / `setSongComposing` / `performSongNotice` 协议成员与默认实现、类型、`SongDiagnostics` 相关诊断字段（additive）
+- [x] T036 `Kit/Sources/MMConversation/RealtimeTextConversationEngine.swift`：把 scripted-greeting 伪轮泛化为 scripted-performance（greeting / song / notice），实现歌声分块入队、首块 waiter、closingAction 调度、outcome 记录与 cleanup
+- [x] T037 `GreetingContextTracker` 泛化为 `ScriptedContextTracker`，接入 `makeCurrentInstructions()` 与 `updateInstructions`（CX-S1–S5）
+- [x] T038 `Kit/Sources/MMConversation/OfflineConversationEngine.swift`：转发；离线 transport 时拒绝
+- [x] T039 全量 `swift test`：009 greeting / 003 打断 / 005 指令既有测试零回归
 
 **Checkpoint**：Loopback / Fake 下可完整演唱一首预渲染歌曲；greeting 行为不变
 

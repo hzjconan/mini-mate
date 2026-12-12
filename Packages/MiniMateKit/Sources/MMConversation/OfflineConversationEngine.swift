@@ -221,6 +221,18 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func performGreetingDebugPreview(questionID: String?) async -> GreetingPlaybackResult {
         await engine.performGreetingDebugPreview(questionID: questionID)
     }
+    public func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult {
+        await engine.performSong(request)
+    }
+    public func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome? {
+        await engine.waitForSongEnd(songID)
+    }
+    public func setSongComposing(_ composing: Bool) {
+        engine.setSongComposing(composing)
+    }
+    public func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
+        await engine.performSongNotice(notice)
+    }
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot { await engine.currentDiagnostics() }
     public func recordThinkingShown(at timestamp: TimeInterval) async { await engine.recordThinkingShown(at: timestamp) }
     public func updateVoiceGateKind(_ kind: VoiceGateKind) async { await engine.updateVoiceGateKind(kind) }

@@ -59,9 +59,30 @@ private enum ConversationEngineInternalError: Error, Sendable {
     case connectTimeout
 }
 
+private struct SongAudioPlaybackItem: Sendable {
+    let songID: UUID
+    let audio: SongAudio
+    let emotion: EmotionTag
+    let openingActionIfNoIntro: ActionTag?
+    let closingAction: ActionTag?
+}
+
 private enum PlaybackQueueItem: Sendable {
     case filler
     case sentence(Sentence)
+    case songAudio(SongAudioPlaybackItem)
+}
+
+private enum SongStartResult: Sendable {
+    case started
+    case emptyAudio
+    case interrupted
+    case synthesisUnavailable
+}
+
+private enum NextPlaybackItem: Sendable {
+    case sentence(PrefetchedSentence)
+    case songAudio(SongAudioPlaybackItem)
 }
 
 /// 每轮播放项的有界异步队列（承载预置垫场与实质句子）；播放协程顺序拉取，文字/垫场协程流式追加。
@@ -270,6 +291,22 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.performGreetingDebugPreview(questionID: questionID)
     }
 
+    public func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult {
+        await actor.performSong(request)
+    }
+
+    public func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome? {
+        await actor.waitForSongEnd(songID)
+    }
+
+    public func setSongComposing(_ composing: Bool) {
+        Task { await actor.setSongComposing(composing) }
+    }
+
+    public func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
+        await actor.performSongNotice(notice)
+    }
+
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot {
         await actor.currentDiagnostics()
     }
@@ -405,7 +442,19 @@ private actor EngineActor {
         var greetingInterruptionPolicy: GreetingInterruptionPolicy?
         var greetingStartContinuation: CheckedContinuation<Bool, Never>?
         var greetingQuestionAudible = false
+        var songID: UUID?
+        var songOrigin: SongPerformanceOrigin?
+        var songNotice: SongNotice?
+        var songStartContinuation: CheckedContinuation<SongStartResult, Never>?
+        var songAudioAudible = false
+        var songOpeningActionFired = false
+        var songClosingActionFired = false
+        var songClosingActionTask: Task<Void, Never>?
         var onlineTurnNumber: Int?
+
+        var isScriptedPerformance: Bool {
+            greetingTrigger != nil || songID != nil || songNotice != nil
+        }
         var fillerTask: Task<Void, Never>?
         var hasPlayedFiller = false
         var isPlayingFiller = false
@@ -541,21 +590,28 @@ private actor EngineActor {
     private var lastErrorMessage: String?
     private var consecutiveContentFilterCount = 0
     private var latencyRecorder = LatencyRecorder()
-    private var greetingInFlight = false
-    private var greetingContextTracker = GreetingContextTracker()
+    private var scriptedPerformanceInFlight = false
+    private var scriptedContextTracker = ScriptedContextTracker()
     private var greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded
     private var lastGreetingTrigger: GreetingTrigger?
     private var lastGreetingQuestionID: String?
     private var lastGreetingFirstAudioLatencyMs: Double?
     private var lastGreetingInterceptionStatus: GreetingInterceptionStatus = .notYetEvaluated
-    private var greetingContextClearTask: Task<Void, Never>?
+    private var songContextSyncStatus: GreetingContextSyncStatus = .notNeeded
+    private var lastSongOrigin: SongPerformanceOrigin?
+    private var isSongComposingCueActive = false
+    private var songEndWaiters: [UUID: [CheckedContinuation<SongPerformanceOutcome?, Never>]] = [:]
+    private var activeSongIDs: Set<UUID> = []
+    private var completedSongOutcomes: [UUID: SongPerformanceOutcome] = [:]
+    private var completedSongOutcomeOrder: [UUID] = []
+    private var scriptedContextClearTask: Task<Void, Never>?
 
-    private struct RemoteGreetingContextNoteState {
+    private struct RemoteScriptedContextNoteState {
         let generation: UInt64
         var clearScheduled = false
     }
 
-    private var remoteGreetingContextNoteState: RemoteGreetingContextNoteState?
+    private var remoteScriptedContextNoteState: RemoteScriptedContextNoteState?
 
     private enum OnDeviceVoiceWindowMode: Equatable {
         case inactive
@@ -771,6 +827,7 @@ private actor EngineActor {
         isStopping = true
         isStarted = false
         startAttemptID = nil
+        clearSongComposingCueIfActive()
         let adaptiveTasks = cancelAdaptiveLifecycle()
 
         inputTask?.cancel()
@@ -785,6 +842,7 @@ private actor EngineActor {
         stopPhrasePrepareTask = nil
         for turnID in runtimes.keys {
             cancelActionSchedule(for: turnID)
+            cancelSongClosingActionTask(for: turnID)
             runtimes[turnID]?.fillerTask?.cancel()
             runtimes[turnID]?.fillerTask = nil
         }
@@ -814,14 +872,23 @@ private actor EngineActor {
         await adaptiveTasks.dial?.close()
 
         if let turnID = active.cancelledTurnID {
-            await cancelRuntimeAndPlayback(turnID: turnID)
+            await cancelRuntimeAndPlayback(turnID: turnID, deferSongOutcomeResolution: true)
             emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded, turnID: turnID)
+            resolveSongOutcome(turnID: turnID, outcome: .cancelled)
             archiveTurnIfNeeded(turnID)
         }
         for (turnID, _) in runtimes {
-            await cancelRuntimeAndPlayback(turnID: turnID)
+            await cancelRuntimeAndPlayback(turnID: turnID, deferSongOutcomeResolution: true)
+            resolveSongOutcome(turnID: turnID, outcome: .cancelled)
         }
         runtimes.removeAll()
+        let remainingSongWaiters = songEndWaiters
+        songEndWaiters.removeAll()
+        activeSongIDs.removeAll()
+        for (songID, waiters) in remainingSongWaiters {
+            let outcome = completedSongOutcomes[songID] ?? .cancelled
+            for waiter in waiters { waiter.resume(returning: outcome) }
+        }
 
         voiceGate.reset()
         if let detector = voiceGate as? SpeechDetectorGate {
@@ -856,6 +923,7 @@ private actor EngineActor {
         guard gazeDecision != decision else { return }
         gazeDecision = decision
         if decision == .paused {
+            clearSongComposingCueIfActive()
             if offline != nil {
                 await holdAdaptiveSession()
                 return
@@ -975,6 +1043,7 @@ private actor EngineActor {
         guard isMuted != muted else { return }
         isMuted = muted
         if muted {
+            clearSongComposingCueIfActive()
             if offline != nil {
                 await holdAdaptiveSession()
                 return
@@ -1167,7 +1236,7 @@ private actor EngineActor {
         ignoringActiveTurn: Bool = false
     ) -> GreetingRejectionReason? {
         guard isStarted, !isStopping else { return .notConnected }
-        if !ignoringInFlight, greetingInFlight { return .engineBusy }
+        if !ignoringInFlight, scriptedPerformanceInFlight { return .engineBusy }
         // 离线传输切换本身会确定性拆除云端 session；若先查 connected，offlineTransport 永不可达。
         // 因而传输模式必须先于云端连接态判定（muted/paused 仍保持在连接态之后、busy 之前）。
         guard !isOfflineTransport else { return .offlineTransport }
@@ -1207,26 +1276,27 @@ private actor EngineActor {
             return .rejected(.unsupported)
         }
 
-        greetingInFlight = true
-        defer { greetingInFlight = false }
+        clearSongComposingCueIfActive()
+        scriptedPerformanceInFlight = true
+        defer { scriptedPerformanceInFlight = false }
         let enteredAt = clock.now.timeIntervalSince1970
         let script = forcedScript ?? GreetingPlanner().makeScript(lastQuestionID: store.load().lastQuestionID)
         // 新一轮 note 覆盖旧 note；若上一轮清除 task 尚未实际调用 update，取消它可避免旧清除
         // 在新 note update 之后乱序落盘。已开始的 update 因调用在先，仍保持 FIFO 因果序。
-        let supersededClearTask = greetingContextClearTask
+        let supersededClearTask = scriptedContextClearTask
         supersededClearTask?.cancel()
-        greetingContextClearTask = nil
+        scriptedContextClearTask = nil
         // Cancellation now detaches the underlying instructions-update waiter quickly. Await the
         // superseded task before registering the replacement note so its still-registered clear
         // cannot make the new update fail as “already in flight”.
         await supersededClearTask?.value
-        greetingContextTracker.begin(script: script)
-        remoteGreetingContextNoteState = nil
+        scriptedContextTracker.begin(script: script)
+        remoteScriptedContextNoteState = nil
         greetingContextSyncStatus = .pending
         emitCurrentDiagnostics(force: true)
 
         guard let currentSession = session else {
-            greetingContextTracker.discardActiveNote()
+            scriptedContextTracker.discardActiveNote()
             greetingContextSyncStatus = .failed("not connected")
             return .rejected(.notConnected)
         }
@@ -1234,7 +1304,7 @@ private actor EngineActor {
         let instructions = makeCurrentInstructions()
         // CX-7：只要本次 update 已发起，底层 frame 就可能已经上送（即使 ack 超时/失败）；
         // 记录会话代际，提前失败时 best-effort 清除，重连后绝不向旧 session 补发。
-        remoteGreetingContextNoteState = RemoteGreetingContextNoteState(generation: generationAtStart)
+        remoteScriptedContextNoteState = RemoteScriptedContextNoteState(generation: generationAtStart)
         if let error = await updateInstructionsWithGreetingDeadline(session: currentSession, instructions: instructions) {
             greetingContextSyncStatus = .failed(SecretRedactor.sanitizedErrorMessage(error))
         } else {
@@ -1243,7 +1313,7 @@ private actor EngineActor {
         emitCurrentDiagnostics(force: true)
 
         if generationAtStart != sessionGeneration {
-            discardActiveGreetingContextNoteAndScheduleClear()
+            discardActiveScriptedContextNoteAndScheduleClear()
             emitCurrentDiagnostics(force: true)
             return .rejected(.notConnected)
         }
@@ -1251,7 +1321,7 @@ private actor EngineActor {
         // 在创建新 pseudo-turn 前再次等待并重新做 busy 判定，保证 teardown 与新播放严格先后有序。
         await waitForInputDiscard()
         if let rejection = greetingRejectionReason(ignoringInFlight: true) {
-            discardActiveGreetingContextNoteAndScheduleClear()
+            discardActiveScriptedContextNoteAndScheduleClear()
             emitCurrentDiagnostics(force: true)
             return .rejected(rejection)
         }
@@ -1271,7 +1341,7 @@ private actor EngineActor {
         }
 
         guard firstAudioStarted else {
-            discardActiveGreetingContextNoteAndScheduleClear()
+            discardActiveScriptedContextNoteAndScheduleClear()
             emitCurrentDiagnostics(force: true)
             return .rejected(.synthesisUnavailable)
         }
@@ -1286,6 +1356,240 @@ private actor EngineActor {
         lastGreetingFirstAudioLatencyMs = latencyMs
         emitCurrentDiagnostics(force: true)
         return .started(questionID: script.questionID)
+    }
+
+    // MARK: - 011 singing performance
+
+    private func songRejectionReason(ignoringInFlight: Bool = false) -> SongRejectionReason? {
+        guard isStarted, !isStopping else { return .notConnected }
+        if !ignoringInFlight, scriptedPerformanceInFlight { return .engineBusy }
+        guard !isOfflineTransport else { return .offlineTransport }
+        guard connectionState == .connected, session != nil, !isReconnecting else { return .notConnected }
+        guard !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return .mutedOrPaused }
+        guard turnCoordinator.activeTurnID == nil, !playbackActive, !repliesHeld else { return .engineBusy }
+        return nil
+    }
+
+    func setSongComposing(_ composing: Bool) {
+        if composing {
+            guard isStarted, !isStopping, !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return }
+            guard !isSongComposingCueActive else { return }
+            isSongComposingCueActive = true
+            emit(.assistantCue(AvatarCue(emotion: .neutral, action: .thinking, hold: true)))
+            emitCurrentDiagnostics(force: true)
+        } else {
+            clearSongComposingCueIfActive()
+        }
+    }
+
+    private func clearSongComposingCueIfActive() {
+        guard isSongComposingCueActive else { return }
+        isSongComposingCueActive = false
+        emit(.assistantCueEnded)
+        emitCurrentDiagnostics(force: true)
+    }
+
+    func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult {
+        await waitForInputDiscard()
+        if let rejection = songRejectionReason() {
+            return .rejected(rejection)
+        }
+        guard !request.audio.chunk.samples.isEmpty, request.audio.chunk.sampleRate > 0 else {
+            return .rejected(.emptyAudio)
+        }
+
+        clearSongComposingCueIfActive()
+        scriptedPerformanceInFlight = true
+        defer { scriptedPerformanceInFlight = false }
+        let enteredAt = clock.now.timeIntervalSince1970
+
+        let supersededClearTask = scriptedContextClearTask
+        supersededClearTask?.cancel()
+        scriptedContextClearTask = nil
+        await supersededClearTask?.value
+        scriptedContextTracker.begin(songNote: request.contextNote)
+        remoteScriptedContextNoteState = nil
+        songContextSyncStatus = .pending
+        emitCurrentDiagnostics(force: true)
+
+        guard let currentSession = session else {
+            scriptedContextTracker.discardActiveNote()
+            songContextSyncStatus = .failed("not connected")
+            emitCurrentDiagnostics(force: true)
+            return .rejected(.notConnected)
+        }
+        let generationAtStart = sessionGeneration
+        let instructions = makeCurrentInstructions()
+        remoteScriptedContextNoteState = RemoteScriptedContextNoteState(generation: generationAtStart)
+        if let error = await updateInstructionsWithGreetingDeadline(session: currentSession, instructions: instructions) {
+            songContextSyncStatus = .failed(SecretRedactor.sanitizedErrorMessage(error))
+        } else {
+            songContextSyncStatus = .synced
+        }
+        emitCurrentDiagnostics(force: true)
+
+        if generationAtStart != sessionGeneration {
+            discardActiveScriptedContextNoteAndScheduleClear()
+            emitCurrentDiagnostics(force: true)
+            return .rejected(.notConnected)
+        }
+        await waitForInputDiscard()
+        if let rejection = songRejectionReason(ignoringInFlight: true) {
+            discardActiveScriptedContextNoteAndScheduleClear()
+            emitCurrentDiagnostics(force: true)
+            return .rejected(rejection)
+        }
+
+        let result = turnCoordinator.beginUserSpeech()
+        _ = turnCoordinator.markUserSpeechEnded(for: result.turnID)
+        let turnID = result.turnID
+        createTurnArtifacts(
+            turnID: turnID,
+            startedAt: enteredAt,
+            songID: request.songID,
+            songOrigin: request.origin
+        )
+
+        let startResult = await withCheckedContinuation { (continuation: CheckedContinuation<SongStartResult, Never>) in
+            runtimes[turnID]?.songStartContinuation = continuation
+            Task { [self] in
+                await self.enqueueSongPerformance(request, turnID: turnID)
+            }
+        }
+
+        switch startResult {
+        case .started:
+            lastSongOrigin = request.origin
+            emitCurrentDiagnostics(force: true)
+            return .started(songID: request.songID)
+        case .emptyAudio:
+            discardActiveScriptedContextNoteAndScheduleClear()
+            emitCurrentDiagnostics(force: true)
+            return .rejected(.emptyAudio)
+        case .interrupted:
+            discardActiveScriptedContextNoteAndScheduleClear()
+            emitCurrentDiagnostics(force: true)
+            return .rejected(.interrupted)
+        case .synthesisUnavailable:
+            discardActiveScriptedContextNoteAndScheduleClear()
+            emitCurrentDiagnostics(force: true)
+            return .rejected(.synthesisUnavailable)
+        }
+    }
+
+    private func enqueueSongPerformance(_ request: SongPerformanceRequest, turnID: UUID) async {
+        let trimmedIntro = request.introLine?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let intro = trimmedIntro, !intro.isEmpty {
+            guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
+            emit(.assistantText(intro))
+            if var record = debugRecords[turnID] {
+                record.assistantText = intro
+                record.rawAssistantText = intro
+                if !record.emotionTags.contains(request.introEmotion) {
+                    record.emotionTags.append(request.introEmotion)
+                }
+                if let opening = request.openingAction, !record.actionTags.contains(opening) {
+                    record.actionTags.append(opening)
+                }
+                debugRecords[turnID] = record
+            }
+            let actions = request.openingAction.map { [SentenceAction(action: $0, charOffset: 0)] } ?? []
+            await enqueueSentence(
+                Sentence(turnID: turnID, index: 0, text: intro, emotion: request.introEmotion, actions: actions),
+                turnID: turnID
+            )
+        }
+
+        guard turnCoordinator.isActive(turnID), let queue = runtimes[turnID]?.queue else { return }
+        if var record = debugRecords[turnID] {
+            if !record.emotionTags.contains(request.songEmotion) {
+                record.emotionTags.append(request.songEmotion)
+            }
+            if let opening = request.openingAction, !record.actionTags.contains(opening) {
+                record.actionTags.append(opening)
+            }
+            if let closing = request.closingAction, !record.actionTags.contains(closing) {
+                record.actionTags.append(closing)
+            }
+            debugRecords[turnID] = record
+        }
+        let songItem = SongAudioPlaybackItem(
+            songID: request.songID,
+            audio: request.audio,
+            emotion: request.songEmotion,
+            openingActionIfNoIntro: request.openingAction,
+            closingAction: request.closingAction
+        )
+        await queue.enqueue(.songAudio(songItem))
+        await queue.finish()
+        runtimes[turnID]?.isResponseDone = true
+    }
+
+    func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome? {
+        if let completed = completedSongOutcomes[songID] {
+            return completed
+        }
+        guard activeSongIDs.contains(songID) else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            songEndWaiters[songID, default: []].append(continuation)
+        }
+    }
+
+    func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
+        await waitForInputDiscard()
+        if let rejection = songRejectionReason() {
+            return .rejected(rejection)
+        }
+
+        clearSongComposingCueIfActive()
+        scriptedPerformanceInFlight = true
+        defer { scriptedPerformanceInFlight = false }
+        let enteredAt = clock.now.timeIntervalSince1970
+
+        let result = turnCoordinator.beginUserSpeech()
+        _ = turnCoordinator.markUserSpeechEnded(for: result.turnID)
+        let turnID = result.turnID
+        createTurnArtifacts(turnID: turnID, startedAt: enteredAt, songNotice: notice)
+
+        let startResult = await withCheckedContinuation { (continuation: CheckedContinuation<SongStartResult, Never>) in
+            runtimes[turnID]?.songStartContinuation = continuation
+            Task { [self] in
+                await self.enqueueSongNotice(notice, turnID: turnID)
+            }
+        }
+
+        switch startResult {
+        case .started:
+            emitCurrentDiagnostics(force: true)
+            return .started(songID: turnID)
+        case .emptyAudio:
+            return .rejected(.emptyAudio)
+        case .interrupted:
+            return .rejected(.interrupted)
+        case .synthesisUnavailable:
+            return .rejected(.synthesisUnavailable)
+        }
+    }
+
+    private func enqueueSongNotice(_ notice: SongNotice, turnID: UUID) async {
+        guard turnCoordinator.isActive(turnID), let queue = runtimes[turnID]?.queue else { return }
+        emit(.assistantText(notice.spokenText))
+        if var record = debugRecords[turnID] {
+            record.assistantText = notice.spokenText
+            record.rawAssistantText = notice.spokenText
+            if !record.emotionTags.contains(notice.emotion) {
+                record.emotionTags.append(notice.emotion)
+            }
+            debugRecords[turnID] = record
+        }
+        await enqueueSentence(
+            Sentence(turnID: turnID, index: 0, text: notice.spokenText, emotion: notice.emotion, actions: []),
+            turnID: turnID
+        )
+        await queue.finish()
+        runtimes[turnID]?.isResponseDone = true
     }
 
     private func recordUserRequestGreetingInterceptionOutcome(_ result: GreetingPlaybackResult) {
@@ -2918,8 +3222,8 @@ private actor EngineActor {
         await interruptedSession?.cancelResponse()
         await interruptedSession?.clearInputBuffer()
         if let oldTurnID {
-            await cancelRuntimeAndPlayback(turnID: oldTurnID)
-            completeGreetingContextAfterFollowupTurnIfNeeded(turnID: oldTurnID)
+            await cancelRuntimeAndPlayback(turnID: oldTurnID, deferSongOutcomeResolution: true)
+            completeScriptedContextAfterFollowupTurnIfNeeded(turnID: oldTurnID)
             archiveTurnIfNeeded(oldTurnID)
         }
 
@@ -2935,6 +3239,9 @@ private actor EngineActor {
                 emit(.assistantSpeechEnded)
                 emit(.assistantSpeechInterrupted(.userBargeIn))
             }
+            if let oldTurnID {
+                resolveSongOutcome(turnID: oldTurnID, outcome: .interrupted(.userBargeIn))
+            }
             emitCurrentDiagnostics(force: true)
             return
         }
@@ -2947,12 +3254,16 @@ private actor EngineActor {
         let now = clock.now.timeIntervalSince1970
         let result = turnCoordinator.beginUserSpeech()
         if result.isNewListeningTurn {
+            clearSongComposingCueIfActive()
             emit(.userSpeechStarted)
             createTurnArtifacts(turnID: result.turnID, startedAt: now)
         }
         if let oldTurnID, !endCueIfNeeded(turnID: oldTurnID), hadStartedSpeech {
             emit(.assistantSpeechEnded)
             emit(.assistantSpeechInterrupted(.userBargeIn))
+        }
+        if let oldTurnID {
+            resolveSongOutcome(turnID: oldTurnID, outcome: .interrupted(.userBargeIn))
         }
 
         if source == .localVoice {
@@ -2967,16 +3278,16 @@ private actor EngineActor {
         emitCurrentDiagnostics(force: true)
     }
 
-    /// 写 1a/1b 停播时间；greeting 伪轮没有 TurnMetrics 对象，仅补 SC-008 所需的 M_bargein 样本。
+    /// 写 1a/1b 停播时间；scripted 伪轮（greeting / song / songNotice）没有 TurnMetrics 对象，仅补 SC-008 / SP-6 所需的 M_bargein 样本。
     private func markBargeInPlaybackStopped(turnID: UUID, detectedAt: TimeInterval) {
         let stoppedAt = clock.now.timeIntervalSince1970
         mutateMetrics(turnID: turnID) { metrics in
             metrics.playbackStoppedAt = stoppedAt
         }
-        guard runtimes[turnID]?.greetingTrigger != nil,
-              runtimes[turnID]?.greetingInterruptionPolicy == .standard,
-              metricsByTurn[turnID] == nil
-        else { return }
+        guard let runtime = runtimes[turnID], metricsByTurn[turnID] == nil else { return }
+        let isStandardGreeting = runtime.greetingTrigger != nil && runtime.greetingInterruptionPolicy == .standard
+        let isSongOrNotice = runtime.songID != nil || runtime.songNotice != nil
+        guard isStandardGreeting || isSongOrNotice else { return }
         let delta = stoppedAt - detectedAt
         guard delta.isFinite, delta >= 0 else { return }
         latencyRecorder.record(delta, metric: TurnMetrics.bargeInMetricKey)
@@ -3020,6 +3331,7 @@ private actor EngineActor {
         finishRecordingTurn(oldTurnID, interrupted: true)
 
         cancelActionSchedule(for: oldTurnID)
+        cancelSongClosingActionTask(for: oldTurnID)
         runtimes[oldTurnID]?.fillerTask?.cancel()
         runtimes[oldTurnID]?.fillerTask = nil
         deactivatePlayback(emitZeroIfNeeded: hadStartedSpeech)
@@ -3051,13 +3363,14 @@ private actor EngineActor {
         await cancelSynthesis(for: oldTurnID)
         await interruptedSession?.cancelResponse()
         await interruptedSession?.clearInputBuffer()
-        await cancelRuntimeAndPlayback(turnID: oldTurnID)
+        await cancelRuntimeAndPlayback(turnID: oldTurnID, deferSongOutcomeResolution: true)
         archiveTurnIfNeeded(oldTurnID)
 
         if !endCueIfNeeded(turnID: oldTurnID), hadStartedSpeech {
             emit(.assistantSpeechEnded)
             emit(.assistantSpeechInterrupted(.stopPhrase))
         }
+        resolveSongOutcome(turnID: oldTurnID, outcome: .interrupted(.stopPhrase))
         emitCurrentDiagnostics(force: true)
     }
 
@@ -3199,6 +3512,7 @@ private actor EngineActor {
         let result = turnCoordinator.beginUserSpeech()
         guard result.isNewListeningTurn else { return true }
 
+        clearSongComposingCueIfActive()
         emit(.userSpeechStarted)
         createTurnArtifacts(turnID: result.turnID, startedAt: now)
         if let old = supersededTurn, !endCueIfNeeded(turnID: old.id), old.hadSpeech {
@@ -3211,6 +3525,7 @@ private actor EngineActor {
         let supersededSession = session
         finishRecordingTurn(turnID, interrupted: true)
         cancelActionSchedule(for: turnID)
+        cancelSongClosingActionTask(for: turnID)
         runtimes[turnID]?.fillerTask?.cancel()
         runtimes[turnID]?.fillerTask = nil
         if turnCoordinator.phase != .speaking {
@@ -3226,6 +3541,7 @@ private actor EngineActor {
         await cancelSynthesis(for: turnID)
         await supersededSession?.cancelResponse()
         await supersededSession?.clearInputBuffer()
+        resolveSongOutcome(turnID: turnID, outcome: .cancelled)
         await cancelRuntimeAndPlayback(turnID: turnID)
         if turnCoordinator.phase != .speaking {
             deactivatePlayback(emitZeroIfNeeded: false)
@@ -3262,7 +3578,7 @@ private actor EngineActor {
               let runtime = runtimes[turnID],
               !runtime.localTurn,
               runtime.cue == nil,
-              runtime.greetingTrigger == nil,
+              !runtime.isScriptedPerformance,
               metricsByTurn[turnID]?.firstTextAt == nil
         else { return }
 
@@ -3503,6 +3819,7 @@ private actor EngineActor {
         let result = turnCoordinator.beginUserSpeech()
         guard result.isNewListeningTurn else { return }
         let now = clock.now.timeIntervalSince1970
+        clearSongComposingCueIfActive()
         emit(.userSpeechStarted)
         createTurnArtifacts(turnID: result.turnID, startedAt: now)
         if let old = supersededTurn, !endCueIfNeeded(turnID: old.id), old.hadSpeech {
@@ -3676,14 +3993,17 @@ private actor EngineActor {
         turnID: UUID,
         startedAt: TimeInterval,
         cue: AvatarCue? = nil,
-        scriptedGreeting: GreetingTrigger? = nil
+        scriptedGreeting: GreetingTrigger? = nil,
+        songID: UUID? = nil,
+        songOrigin: SongPerformanceOrigin? = nil,
+        songNotice: SongNotice? = nil
     ) {
-        let isScriptedGreeting = scriptedGreeting != nil
+        let isScripted = scriptedGreeting != nil || songID != nil || songNotice != nil
         let local = isOfflineTransport || cue != nil
-        if !local, !isScriptedGreeting, recordingSessionID != nil, recordingTurns[turnID] == nil {
+        if !local, !isScripted, recordingSessionID != nil, recordingTurns[turnID] == nil {
             recordingTurns[turnID] = RecordingTurn(startedAt: Date(timeIntervalSince1970: startedAt))
         }
-        if cue == nil, !isScriptedGreeting, metricsByTurn[turnID] == nil {
+        if cue == nil, !isScripted, metricsByTurn[turnID] == nil {
             metricsByTurn[turnID] = TurnMetrics(
                 turnID: turnID,
                 driverID: local ? "offline" : config.driverID,
@@ -3695,7 +4015,10 @@ private actor EngineActor {
                 turnID: turnID,
                 startedAt: startedAt,
                 metrics: metricsByTurn[turnID] ?? TurnMetrics(turnID: turnID, driverID: config.driverID),
-                greetingTrigger: scriptedGreeting
+                greetingTrigger: scriptedGreeting,
+                songID: songID,
+                songOrigin: songOrigin,
+                songNotice: songNotice
             )
         }
         if cue == nil, !turnOrder.contains(turnID) {
@@ -3713,9 +4036,12 @@ private actor EngineActor {
         if runtimes[turnID] == nil {
             var runtime = TurnRuntime(turnID: turnID)
             runtime.userSpeechStartedAt = startedAt
-            runtime.localTurn = isScriptedGreeting ? false : local
+            runtime.localTurn = isScripted ? false : local
             runtime.cue = cue
             runtime.greetingTrigger = scriptedGreeting
+            runtime.songID = songID
+            runtime.songOrigin = songOrigin
+            runtime.songNotice = songNotice
             let queue = runtime.queue
             runtime.playbackTask = Task { [weak self] in
                 await self?.runPlaybackLoop(turnID: turnID, queue: queue)
@@ -3737,6 +4063,15 @@ private actor EngineActor {
         switch firstItem {
         case .sentence(let sentence):
             currentSentence = sentence
+
+        case .songAudio(let songItem):
+            let songOutcome = await playSongAudio(songItem, turnID: turnID)
+            if songOutcome == .cancelled {
+                await queue.finish()
+                return
+            }
+            await finishTurnPlayback(turnID: turnID)
+            return
 
         case .filler:
             let followingItemTask = Task { await queue.next() }
@@ -3802,7 +4137,7 @@ private actor EngineActor {
             guard turnCoordinator.isActive(turnID), isStarted, !isStopping else { return }
 
             let followingSentenceTask = Task { await queue.next() }
-            let prefetchTask = Task { [weak self, ttsProvider, currentPrefetched] () -> PrefetchedSentence? in
+            let prefetchTask = Task { [weak self, ttsProvider, currentPrefetched] () -> NextPlaybackItem? in
                 guard let self else { return nil }
                 if await self.isKnownFailedGreetingPrefetchedSentence(currentPrefetched, turnID: turnID) {
                     return nil
@@ -3811,27 +4146,34 @@ private actor EngineActor {
                       let nextItem = await followingSentenceTask.value,
                       !Task.isCancelled
                 else { return nil }
-                guard case .sentence(let nextSentence) = nextItem else { return nil }
-                guard await self.isTurnActiveForPrefetch(turnID) else { return nil }
-                do {
-                    let chunks = try await Self.collectTTSChunks(
-                        from: ttsProvider.synthesize(nextSentence.text, emotion: nextSentence.emotion)
-                    )
-                    let totalDuration = chunks.reduce(0.0) { acc, chunk in
-                        acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
+                switch nextItem {
+                case .songAudio(let songItem):
+                    guard await self.isTurnActiveForPrefetch(turnID) else { return nil }
+                    return .songAudio(songItem)
+                case .sentence(let nextSentence):
+                    guard await self.isTurnActiveForPrefetch(turnID) else { return nil }
+                    do {
+                        let chunks = try await Self.collectTTSChunks(
+                            from: ttsProvider.synthesize(nextSentence.text, emotion: nextSentence.emotion)
+                        )
+                        let totalDuration = chunks.reduce(0.0) { acc, chunk in
+                            acc + (chunk.duration.isFinite ? max(0, chunk.duration) : 0)
+                        }
+                        await self.markSentencePrefetched(
+                            turnID: turnID,
+                            sentenceIndex: nextSentence.index,
+                            totalDuration: totalDuration
+                        )
+                        return .sentence(PrefetchedSentence(sentence: nextSentence, chunks: chunks, errorMessage: nil))
+                    } catch {
+                        return .sentence(PrefetchedSentence(
+                            sentence: nextSentence,
+                            chunks: [],
+                            errorMessage: SecretRedactor.sanitizedErrorMessage(error)
+                        ))
                     }
-                    await self.markSentencePrefetched(
-                        turnID: turnID,
-                        sentenceIndex: nextSentence.index,
-                        totalDuration: totalDuration
-                    )
-                    return PrefetchedSentence(sentence: nextSentence, chunks: chunks, errorMessage: nil)
-                } catch {
-                    return PrefetchedSentence(
-                        sentence: nextSentence,
-                        chunks: [],
-                        errorMessage: SecretRedactor.sanitizedErrorMessage(error)
-                    )
+                case .filler:
+                    return nil
                 }
             }
 
@@ -3870,9 +4212,136 @@ private actor EngineActor {
                 return
             }
             guard turnCoordinator.isActive(turnID) else { return }
-            currentSentence = next.sentence
-            currentPrefetched = next
+            switch next {
+            case .sentence(let prefetched):
+                currentSentence = prefetched.sentence
+                currentPrefetched = prefetched
+            case .songAudio(let songItem):
+                let songOutcome = await playSongAudio(songItem, turnID: turnID)
+                if songOutcome == .cancelled {
+                    await queue.finish()
+                    return
+                }
+                await finishTurnPlayback(turnID: turnID)
+                return
+            }
         }
+    }
+
+    private func playSongAudio(_ item: SongAudioPlaybackItem, turnID: UUID) async -> SentencePlayOutcome {
+        let samples = item.audio.chunk.samples
+        let sampleRate = item.audio.chunk.sampleRate
+        guard !samples.isEmpty, sampleRate > 0 else {
+            completeSongStartWaiter(turnID: turnID, result: .emptyAudio)
+            return .skipped
+        }
+        let maxChunkSamples = max(1, Int((Double(sampleRate) * 0.2).rounded(.down)))
+        let computedDuration = Double(samples.count) / Double(sampleRate)
+        let totalDuration = (item.audio.duration.isFinite && item.audio.duration > 0)
+            ? item.audio.duration
+            : computedDuration
+        var remaining = totalDuration
+        runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
+
+        var offset = 0
+        var didStartSong = false
+        while offset < samples.count {
+            guard turnCoordinator.isActive(turnID), !Task.isCancelled else {
+                cancelSongClosingActionTask(for: turnID)
+                runtimes[turnID]?.activeSentenceRemaining = nil
+                return .cancelled
+            }
+            let end = min(offset + maxChunkSamples, samples.count)
+            let subSamples = Array(samples[offset..<end])
+            let subChunk = AudioChunk(
+                samples: subSamples,
+                sampleRate: sampleRate,
+                hostTime: item.audio.chunk.hostTime
+            )
+            if !didStartSong {
+                didStartSong = true
+                playbackActive = true
+                markFirstAudioChunkIfNeeded(turnID: turnID)
+                if turnCoordinator.markAssistantSpeechStarted(for: turnID) {
+                    emit(.assistantSpeechStarted)
+                    emitCurrentDiagnostics(force: true)
+                }
+                emit(.assistantEmotion(item.emotion))
+                if let opening = item.openingActionIfNoIntro,
+                   runtimes[turnID]?.songOpeningActionFired != true,
+                   canEmitPlaybackSyncEvents
+                {
+                    runtimes[turnID]?.songOpeningActionFired = true
+                    emit(.assistantAction(opening))
+                }
+            }
+            await audioIO.enqueue(subChunk, turnID: turnID, interruptible: true)
+            guard turnCoordinator.isActive(turnID), !Task.isCancelled else {
+                cancelSongClosingActionTask(for: turnID)
+                runtimes[turnID]?.activeSentenceRemaining = nil
+                return .cancelled
+            }
+            if runtimes[turnID]?.songAudioAudible != true {
+                runtimes[turnID]?.songAudioAudible = true
+                markTurnHasPlayedAudio(turnID)
+                activeSongIDs.insert(item.songID)
+                completeSongStartWaiter(turnID: turnID, result: .started)
+                if let closing = item.closingAction {
+                    scheduleSongClosingAction(turnID: turnID, action: closing, totalDuration: totalDuration)
+                }
+            }
+            let subDuration = subChunk.duration.isFinite ? max(0, subChunk.duration) : 0
+            remaining = max(0, remaining - subDuration)
+            runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
+            offset = end
+        }
+
+        runtimes[turnID]?.activeSentenceRemaining = nil
+        await waitForTurnPlaybackEndCancellable(turnID: turnID)
+        cancelSongClosingActionTask(for: turnID)
+        if turnCoordinator.isActive(turnID) {
+            if let closing = item.closingAction,
+               runtimes[turnID]?.songClosingActionFired != true,
+               canEmitPlaybackSyncEvents
+            {
+                runtimes[turnID]?.songClosingActionFired = true
+                emit(.assistantAction(closing))
+            }
+            return .completed
+        }
+        return .cancelled
+    }
+
+    private func scheduleSongClosingAction(turnID: UUID, action: ActionTag, totalDuration: TimeInterval) {
+        cancelSongClosingActionTask(for: turnID)
+        let delay = max(0, totalDuration - 1.0)
+        let clock = self.clock
+        runtimes[turnID]?.songClosingActionTask = Task { [weak self] in
+            if delay > 0 {
+                do {
+                    try await clock.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await self?.fireSongClosingActionIfNeeded(turnID: turnID, action: action)
+        }
+    }
+
+    private func fireSongClosingActionIfNeeded(turnID: UUID, action: ActionTag) {
+        guard canEmitPlaybackSyncEvents,
+              turnCoordinator.isActive(turnID),
+              runtimes[turnID]?.songClosingActionFired != true
+        else { return }
+        runtimes[turnID]?.songClosingActionFired = true
+        runtimes[turnID]?.songClosingActionTask = nil
+        emit(.assistantAction(action))
+    }
+
+    private func cancelSongClosingActionTask(for turnID: UUID) {
+        runtimes[turnID]?.songClosingActionTask?.cancel()
+        runtimes[turnID]?.songClosingActionTask = nil
     }
 
     private func isFillerPlaying(_ turnID: UUID) -> Bool {
@@ -4239,6 +4708,7 @@ private actor EngineActor {
         let due = schedule.popDueActions(at: now)
         runtimes[turnID]?.actionSchedule = schedule
         for action in due {
+            if runtimes[turnID]?.songID != nil { runtimes[turnID]?.songOpeningActionFired = true }
             emit(.assistantAction(action))
         }
         rescheduleActionWakeLocked(turnID: turnID, now: now)
@@ -4259,6 +4729,7 @@ private actor EngineActor {
         let due = schedule.popDueActions(at: now)
         runtimes[turnID]?.actionSchedule = schedule
         for action in due {
+            if runtimes[turnID]?.songID != nil { runtimes[turnID]?.songOpeningActionFired = true }
             emit(.assistantAction(action))
         }
         rescheduleActionWakeLocked(turnID: turnID, now: now)
@@ -4274,6 +4745,7 @@ private actor EngineActor {
         runtimes[turnID]?.actionSchedule = nil
         guard turnCoordinator.isActive(turnID), canEmitPlaybackSyncEvents else { return }
         for action in remaining {
+            if runtimes[turnID]?.songID != nil { runtimes[turnID]?.songOpeningActionFired = true }
             emit(.assistantAction(action))
         }
     }
@@ -4325,6 +4797,7 @@ private actor EngineActor {
         let due = schedule.popDueActions(at: now)
         runtimes[turnID]?.actionSchedule = schedule
         for action in due {
+            if runtimes[turnID]?.songID != nil { runtimes[turnID]?.songOpeningActionFired = true }
             emit(.assistantAction(action))
         }
         rescheduleActionWakeLocked(turnID: turnID, now: now)
@@ -4345,6 +4818,9 @@ private actor EngineActor {
         runtimes[turnID] = runtime
         if !wasPlayed {
             completeGreetingStartWaiter(turnID: turnID, success: true)
+            if runtime.songNotice != nil {
+                completeSongStartWaiter(turnID: turnID, result: .started)
+            }
         }
     }
 
@@ -4354,27 +4830,67 @@ private actor EngineActor {
         continuation.resume(returning: success)
     }
 
-    private func discardGreetingContextIfQuestionNotAudible(turnID: UUID) {
-        guard let runtime = runtimes[turnID],
-              runtime.greetingTrigger != nil,
-              !runtime.greetingQuestionAudible
-        else { return }
-        discardActiveGreetingContextNoteAndScheduleClear()
+    private func completeSongStartWaiter(turnID: UUID, result: SongStartResult) {
+        guard let continuation = runtimes[turnID]?.songStartContinuation else { return }
+        runtimes[turnID]?.songStartContinuation = nil
+        continuation.resume(returning: result)
     }
 
-    private func discardActiveGreetingContextNoteAndScheduleClear() {
-        guard greetingContextTracker.activeNote != nil else { return }
-        greetingContextTracker.discardActiveNote()
-        scheduleGreetingContextClearIfNeeded()
+    private func resolveSongOutcome(turnID: UUID, outcome: SongPerformanceOutcome) {
+        cancelSongClosingActionTask(for: turnID)
+        guard let runtime = runtimes[turnID] else { return }
+        if let songID = runtime.songID {
+            if runtime.songAudioAudible {
+                if completedSongOutcomes[songID] == nil {
+                    completedSongOutcomes[songID] = outcome
+                    completedSongOutcomeOrder.append(songID)
+                    while completedSongOutcomeOrder.count > 16 {
+                        let oldest = completedSongOutcomeOrder.removeFirst()
+                        completedSongOutcomes.removeValue(forKey: oldest)
+                    }
+                }
+                activeSongIDs.remove(songID)
+                if let waiters = songEndWaiters.removeValue(forKey: songID) {
+                    let resolved = completedSongOutcomes[songID] ?? outcome
+                    for waiter in waiters {
+                        waiter.resume(returning: resolved)
+                    }
+                }
+            } else {
+                completeSongStartWaiter(
+                    turnID: turnID,
+                    result: outcome == .completed ? .emptyAudio : .interrupted
+                )
+                discardScriptedContextIfUnplayed(turnID: turnID)
+            }
+        } else if runtime.songNotice != nil {
+            if !runtime.hasPlayedAudio {
+                completeSongStartWaiter(turnID: turnID, result: .synthesisUnavailable)
+            }
+        }
     }
 
-    /// CX-7：note update 已发起到当前会话后，若问题尚未 audible 就失败/取消，
+    private func discardScriptedContextIfUnplayed(turnID: UUID) {
+        guard let runtime = runtimes[turnID] else { return }
+        let isUnplayedGreeting = runtime.greetingTrigger != nil && !runtime.greetingQuestionAudible
+        let isUnplayedSong = runtime.songID != nil && !runtime.songAudioAudible
+        guard isUnplayedGreeting || isUnplayedSong else { return }
+        discardActiveScriptedContextNoteAndScheduleClear()
+    }
+
+    private func discardActiveScriptedContextNoteAndScheduleClear() {
+        guard scriptedContextTracker.activeNote != nil else { return }
+        scriptedContextTracker.discardActiveNote()
+        scheduleScriptedContextClearIfNeeded()
+    }
+
+    /// CX-7 / CX-S3：note update 已发起到当前会话后，若问候问题或歌曲正文尚未 audible 就失败/取消，
     /// 必须 best-effort 发一次不含 note 的完整 instructions，避免污染不重连的普通后续对话。
     /// exactly-once 由 `clearScheduled` 保证；代际失配时宁可不清除，也不得误写旧 session。
-    private func scheduleGreetingContextClearIfNeeded() {
-        guard var remoteState = remoteGreetingContextNoteState, !remoteState.clearScheduled else { return }
+    private func scheduleScriptedContextClearIfNeeded() {
+        guard var remoteState = remoteScriptedContextNoteState, !remoteState.clearScheduled else { return }
         remoteState.clearScheduled = true
-        remoteGreetingContextNoteState = remoteState
+        remoteScriptedContextNoteState = remoteState
         guard remoteState.generation == sessionGeneration,
               let currentSession = session,
               connectionState == .connected,
@@ -4383,7 +4899,7 @@ private actor EngineActor {
 
         let instructions = makeCurrentInstructions()
         let generation = remoteState.generation
-        greetingContextClearTask = Task { [weak self] in
+        scriptedContextClearTask = Task { [weak self] in
             guard let self else { return }
             let stillCurrent = await self.canSendGreetingContextClear(generation: generation)
             guard stillCurrent, !Task.isCancelled else { return }
@@ -4413,7 +4929,10 @@ private actor EngineActor {
         guard turnCoordinator.isActive(turnID) else { return }
         let runtime = runtimes[turnID]
         completeGreetingStartWaiter(turnID: turnID, success: false)
-        discardGreetingContextIfQuestionNotAudible(turnID: turnID)
+        if runtime?.songAudioAudible != true {
+            resolveSongOutcome(turnID: turnID, outcome: .completed)
+        }
+        discardScriptedContextIfUnplayed(turnID: turnID)
 
         if runtime?.suppressedByHold == true, runtime?.hasPlayedAudio != true {
             // 先同步注销当前轮次并归档，再 await stopStopPhraseWindow()，防止并发重入误取消后续新轮次。
@@ -4467,9 +4986,9 @@ private actor EngineActor {
                 runtimes.removeValue(forKey: turnID)
             } else {
                 emit(.assistantSpeechEnded)
-                completeGreetingContextAfterFollowupTurnIfNeeded(turnID: turnID)
+                completeScriptedContextAfterFollowupTurnIfNeeded(turnID: turnID)
                 if runtime?.localTurn != true,
-                   runtime?.greetingTrigger == nil,
+                   runtime?.isScriptedPerformance != true,
                    runtime?.suppressedByHold != true,
                    !isMuted,
                    gazeDecision != .paused
@@ -4488,6 +5007,7 @@ private actor EngineActor {
         }
         // 自然播完时播放协程已在收尾；清空句柄，避免已完结 runtime 被误计为活跃播放任务。
         runtimes[turnID]?.playbackTask = nil
+        resolveSongOutcome(turnID: turnID, outcome: .completed)
         archiveTurnIfNeeded(turnID)
         emitCurrentDiagnostics(force: true)
         if runtime?.localTurn != true, refreshMemoryContext != nil, completedRecordingTurns - lastRollingAttemptTurns >= 20,
@@ -4499,11 +5019,11 @@ private actor EngineActor {
         }
     }
 
-    private func completeGreetingContextAfterFollowupTurnIfNeeded(turnID: UUID) {
-        guard runtimes[turnID]?.greetingTrigger == nil else { return }
-        guard greetingContextTracker.activeNote != nil else { return }
-        greetingContextTracker.completeFirstFollowupTurn()
-        scheduleGreetingContextClearIfNeeded()
+    private func completeScriptedContextAfterFollowupTurnIfNeeded(turnID: UUID) {
+        guard runtimes[turnID]?.isScriptedPerformance != true else { return }
+        guard scriptedContextTracker.activeNote != nil else { return }
+        scriptedContextTracker.completeFirstFollowupTurn()
+        scheduleScriptedContextClearIfNeeded()
     }
 
     private func recordGreetingContextClearFailure(_ error: any Error) {
@@ -4523,9 +5043,10 @@ private actor EngineActor {
         emit(.assistantSpeechEnded)
     }
 
-    private func cancelRuntimeAndPlayback(turnID: UUID) async {
+    private func cancelRuntimeAndPlayback(turnID: UUID, deferSongOutcomeResolution: Bool = false) async {
         if runtimes[turnID]?.localTurn == true, runtimes[turnID]?.cue == nil { cancelLocalAudio() }
         cancelActionSchedule(for: turnID)
+        cancelSongClosingActionTask(for: turnID)
         runtimes[turnID]?.fillerTask?.cancel()
         runtimes[turnID]?.fillerTask = nil
         if runtimes[turnID]?.isPlayingFiller == true || runtimes[turnID]?.hasPlayedFiller == true {
@@ -4545,9 +5066,13 @@ private actor EngineActor {
         }
         // 不跨 await 整块写回 TurnRuntime，避免覆盖并发写入或把已清理的 runtime 写回（B-3）。
         cancelActionSchedule(for: turnID)
+        cancelSongClosingActionTask(for: turnID)
         runtimes[turnID]?.playbackTask = nil
         completeGreetingStartWaiter(turnID: turnID, success: false)
-        discardGreetingContextIfQuestionNotAudible(turnID: turnID)
+        if !deferSongOutcomeResolution {
+            resolveSongOutcome(turnID: turnID, outcome: .cancelled)
+        }
+        discardScriptedContextIfUnplayed(turnID: turnID)
     }
 
     private func interruptActiveTurn(markPlaybackStopped: Bool) async {
@@ -4557,6 +5082,7 @@ private actor EngineActor {
         if let turnID = active.cancelledTurnID {
             finishRecordingTurn(turnID, interrupted: true)
             cancelActionSchedule(for: turnID)
+            cancelSongClosingActionTask(for: turnID)
             runtimes[turnID]?.fillerTask?.cancel()
             runtimes[turnID]?.fillerTask = nil
         }
@@ -4589,8 +5115,8 @@ private actor EngineActor {
             return
         }
 
-        await cancelRuntimeAndPlayback(turnID: turnID)
-        completeGreetingContextAfterFollowupTurnIfNeeded(turnID: turnID)
+        await cancelRuntimeAndPlayback(turnID: turnID, deferSongOutcomeResolution: true)
+        completeScriptedContextAfterFollowupTurnIfNeeded(turnID: turnID)
 
         if markPlaybackStopped {
             mutateMetrics(turnID: turnID) { metrics in
@@ -4601,6 +5127,7 @@ private actor EngineActor {
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded, turnID: turnID)
+        resolveSongOutcome(turnID: turnID, outcome: .cancelled)
         archiveTurnIfNeeded(turnID)
         emitCurrentDiagnostics(force: true)
     }
@@ -4822,6 +5349,9 @@ private actor EngineActor {
                 session = newSession
                 sessionGeneration &+= 1
                 let connectedGen = sessionGeneration
+                if scriptedContextTracker.activeNote != nil {
+                    remoteScriptedContextNoteState = RemoteScriptedContextNoteState(generation: connectedGen)
+                }
                 connectionState = .connected
                 isReconnecting = false
                 emit(.connectionStateChanged(.connected))
@@ -4922,18 +5452,19 @@ private actor EngineActor {
         // 再等待播放协程退出，避免重连或 stop 被多秒级播放排干阻塞。
         await audioIO.flush()
         await cancelSynthesis(for: turnID)
-        await cancelRuntimeAndPlayback(turnID: turnID)
+        await cancelRuntimeAndPlayback(turnID: turnID, deferSongOutcomeResolution: true)
         deactivatePlayback(emitZeroIfNeeded: false)
         latestEstimatedRemainingPlaybackDuration = nil
         latestIsResponseTextStreaming = false
         emitSafeTurnExitEvents(hadStartedAssistantSpeech: active.shouldEmitAssistantSpeechEnded, turnID: turnID)
+        resolveSongOutcome(turnID: turnID, outcome: .cancelled)
         archiveTurnIfNeeded(turnID)
     }
 
     private func makeCurrentInstructions() -> String {
         guard let context else { return "" }
         let base = context.persona.makeInstructions(extraInstructions: context.extraInstructions)
-        guard let suffix = greetingContextTracker.instructionsSuffix(), !suffix.isEmpty else { return base }
+        guard let suffix = scriptedContextTracker.instructionsSuffix(), !suffix.isEmpty else { return base }
         return base + "\n\n" + suffix
     }
 
@@ -5040,6 +5571,7 @@ private actor EngineActor {
     private func handleAudioSessionEvent(_ event: AudioSessionEvent) async {
         switch event {
         case .interruptionBegan:
+            clearSongComposingCueIfActive()
             isInterruptedBySystem = true
             if offline != nil {
                 await holdAdaptiveSession()
@@ -5242,13 +5774,17 @@ private actor EngineActor {
             greetingContextSyncStatus: greetingContextSyncStatus,
             lastGreetingFirstAudioLatencyMs: lastGreetingFirstAudioLatencyMs,
             greetingInterceptionStatus: lastGreetingInterceptionStatus,
-            isGreetingContextNoteActive: greetingContextTracker.activeNote != nil,
+            isGreetingContextNoteActive: scriptedContextTracker.isGreetingActive,
             fillerPolicy: config.fillerPolicy,
             presetCacheStatus: cachedPresetCacheStatus,
             preloadedPresetCount: cachedPreloadedPresetCount,
             isMouthVoiceGateEnabled: config.mouthVoiceGateEnabled,
             isUserMouthSpeaking: latestMouthSpeaking,
-            isCloudVoiceSuspended: isCloudVoiceSuspended
+            isCloudVoiceSuspended: isCloudVoiceSuspended,
+            songContextSyncStatus: songContextSyncStatus,
+            isSongContextNoteActive: scriptedContextTracker.isSongActive,
+            lastSongOrigin: lastSongOrigin,
+            isSongComposingCueActive: isSongComposingCueActive
         )
     }
 }
@@ -5554,6 +6090,9 @@ private extension EngineActor {
     func installOnlineSession(_ connected: any RealtimeTextSession) {
         session = connected
         sessionGeneration &+= 1
+        if scriptedContextTracker.activeNote != nil {
+            remoteScriptedContextNoteState = RemoteScriptedContextNoteState(generation: sessionGeneration)
+        }
         connectionState = .connected
         emit(.connectionStateChanged(.connected))
         if let adaptiveStartedAt { startRecordingSession(at: adaptiveStartedAt) }

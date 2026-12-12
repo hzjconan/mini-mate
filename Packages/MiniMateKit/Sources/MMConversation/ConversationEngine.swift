@@ -46,6 +46,15 @@ public protocol ConversationEngine: Sendable {
     /// 009：播放固定自我介绍问候。实现方可按连接/忙碌/闸门状态拒绝。
     func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult
 
+    /// 011：播放完整歌曲演出（可选开场白 + 预渲染整首 PCM 音频）。
+    func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult
+    /// 011：等待指定歌曲演出结束并返回结果；若 `songID` 从未开始演出则返回 `nil`。
+    func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome?
+    /// 011：切换写歌/渲染等待期的非阻塞 `assistantCue(.thinking)` 指示。
+    func setSongComposing(_ composing: Bool)
+    /// 011：播放固定唱歌说明脚本（写歌失败 / 能力不可用 / 歌单为空）。
+    func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult
+
     func stop() async
 }
 
@@ -57,6 +66,80 @@ public extension ConversationEngine {
     func performGreeting(trigger: GreetingTrigger) async -> GreetingPlaybackResult {
         .rejected(.unsupported)
     }
+
+    func performSong(_ request: SongPerformanceRequest) async -> SongPlaybackResult {
+        .rejected(.unsupported)
+    }
+
+    func waitForSongEnd(_ songID: UUID) async -> SongPerformanceOutcome? {
+        nil
+    }
+
+    func setSongComposing(_ composing: Bool) {}
+
+    func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
+        .rejected(.unsupported)
+    }
+}
+
+/// 011：一次完整歌曲演出的引擎输入请求。
+public struct SongPerformanceRequest: Sendable, Equatable {
+    public var songID: UUID
+    public var audio: SongAudio
+    public var songEmotion: EmotionTag
+    public var introLine: String?
+    public var introEmotion: EmotionTag
+    public var openingAction: ActionTag?
+    public var closingAction: ActionTag?
+    public var origin: SongPerformanceOrigin
+    public var contextNote: SongContextNote
+
+    public init(
+        songID: UUID,
+        audio: SongAudio,
+        songEmotion: EmotionTag,
+        introLine: String? = nil,
+        introEmotion: EmotionTag = .happy,
+        openingAction: ActionTag? = nil,
+        closingAction: ActionTag? = nil,
+        origin: SongPerformanceOrigin = .newSong,
+        contextNote: SongContextNote
+    ) {
+        self.songID = songID
+        self.audio = audio
+        self.songEmotion = songEmotion
+        self.introLine = introLine
+        self.introEmotion = introEmotion
+        self.openingAction = openingAction
+        self.closingAction = closingAction
+        self.origin = origin
+        self.contextNote = contextNote
+    }
+}
+
+/// 011：歌曲或说明脚本被引擎拒绝播放的原因。
+public enum SongRejectionReason: String, Sendable, Equatable {
+    case notConnected
+    case engineBusy
+    case mutedOrPaused
+    case offlineTransport
+    case emptyAudio
+    case synthesisUnavailable
+    case interrupted
+    case unsupported
+}
+
+/// 011：`performSong` / `performSongNotice` 的启动结果。
+public enum SongPlaybackResult: Sendable, Equatable {
+    case started(songID: UUID)
+    case rejected(SongRejectionReason)
+}
+
+/// 011：已开始歌曲演出的终态。
+public enum SongPerformanceOutcome: Sendable, Equatable {
+    case completed
+    case interrupted(BargeInReason)
+    case cancelled
 }
 
 /// US4 单轮被打断的触发来源（调试明细展示）。
@@ -84,6 +167,9 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
     public var metrics: TurnMetrics
     public var greetingTrigger: GreetingTrigger?
     public var fillerPhraseID: String?
+    public var songID: UUID?
+    public var songOrigin: SongPerformanceOrigin?
+    public var songNotice: SongNotice?
 
     public init(
         turnID: UUID,
@@ -100,7 +186,10 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         bargeInTrigger: BargeInTriggerKind? = nil,
         metrics: TurnMetrics,
         greetingTrigger: GreetingTrigger? = nil,
-        fillerPhraseID: String? = nil
+        fillerPhraseID: String? = nil,
+        songID: UUID? = nil,
+        songOrigin: SongPerformanceOrigin? = nil,
+        songNotice: SongNotice? = nil
     ) {
         self.turnID = turnID
         self.startedAt = startedAt
@@ -117,6 +206,9 @@ public struct TurnDebugRecord: Sendable, Equatable, Identifiable {
         self.metrics = metrics
         self.greetingTrigger = greetingTrigger
         self.fillerPhraseID = fillerPhraseID
+        self.songID = songID
+        self.songOrigin = songOrigin
+        self.songNotice = songNotice
     }
 }
 
@@ -193,6 +285,10 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
     public var isMouthVoiceGateEnabled: Bool
     public var isUserMouthSpeaking: Bool?
     public var isCloudVoiceSuspended: Bool
+    public var songContextSyncStatus: GreetingContextSyncStatus
+    public var isSongContextNoteActive: Bool
+    public var lastSongOrigin: SongPerformanceOrigin?
+    public var isSongComposingCueActive: Bool
 
     public init(
         connectionState: ConnectionState,
@@ -235,7 +331,11 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         preloadedPresetCount: Int = 0,
         isMouthVoiceGateEnabled: Bool = true,
         isUserMouthSpeaking: Bool? = nil,
-        isCloudVoiceSuspended: Bool = false
+        isCloudVoiceSuspended: Bool = false,
+        songContextSyncStatus: GreetingContextSyncStatus = .notNeeded,
+        isSongContextNoteActive: Bool = false,
+        lastSongOrigin: SongPerformanceOrigin? = nil,
+        isSongComposingCueActive: Bool = false
     ) {
         self.connectionState = connectionState
         self.gateState = gateState
@@ -278,6 +378,10 @@ public struct ConversationDiagnosticsSnapshot: Sendable {
         self.isMouthVoiceGateEnabled = isMouthVoiceGateEnabled
         self.isUserMouthSpeaking = isUserMouthSpeaking
         self.isCloudVoiceSuspended = isCloudVoiceSuspended
+        self.songContextSyncStatus = songContextSyncStatus
+        self.isSongContextNoteActive = isSongContextNoteActive
+        self.lastSongOrigin = lastSongOrigin
+        self.isSongComposingCueActive = isSongComposingCueActive
     }
 
     public static var initial: ConversationDiagnosticsSnapshot {
