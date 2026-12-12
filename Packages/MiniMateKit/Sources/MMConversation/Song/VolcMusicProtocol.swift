@@ -102,6 +102,35 @@ public enum VolcMusicProtocol {
         return "\(baselineTimbreSpec)；\(styleClause)；\(baselineAccompanimentSpec)"
     }
 
+    /// Estimates an appropriate Volc Music `Duration` (seconds, clamped to `30...50`) from lyric length and tempo
+    /// so longer or slower 6–8 line songs are not abruptly truncated near the end, while leaving headroom below
+    /// `VolcMusicSongRenderer.maxDuration` (60 s) for model duration overshoot.
+    public static func recommendedDuration(for draft: SongDraft) -> Int {
+        let lineCount = max(1, draft.lyrics.count)
+        let cjkCount = draft.lyrics.reduce(0) { acc, line in
+            acc + line.filter(ExplicitThemeDetector.isCJK).count
+        }
+        let baseSeconds: Double
+        let secondsPerLine: Double
+        let secondsPerChar: Double
+        switch draft.tempo {
+        case .lively:
+            baseSeconds = 10.0
+            secondsPerLine = 3.5
+            secondsPerChar = 0.36
+        case .medium:
+            baseSeconds = 12.0
+            secondsPerLine = 4.25
+            secondsPerChar = 0.42
+        case .slow:
+            baseSeconds = 14.0
+            secondsPerLine = 5.0
+            secondsPerChar = 0.48
+        }
+        let estimated = baseSeconds + max(Double(lineCount) * secondsPerLine, Double(cjkCount) * secondsPerChar)
+        return min(50, max(defaultDuration, Int(estimated.rounded(.up))))
+    }
+
     /// Signs a Volcengine OpenAPI V4 POST JSON request using raw SK key derivation:
     /// `kDate = HMAC(sk, shortDate)` -> `kRegion = HMAC(kDate, region)` -> `kService = HMAC(kRegion, service)` -> `kSigning = HMAC(kService, "request")`.
     public static func makeSignedPostRequest(

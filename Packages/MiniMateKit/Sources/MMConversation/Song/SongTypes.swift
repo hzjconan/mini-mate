@@ -106,10 +106,19 @@ public struct SongAmbientSignal: Sendable, Equatable {
 public struct SongRecentTheme: Sendable, Equatable {
     public var themeKey: String
     public var performedAt: Date
+    public var title: String?
+    public var usedMemoryIDs: [UUID]
 
-    public init(themeKey: String, performedAt: Date) {
+    public init(
+        themeKey: String,
+        performedAt: Date,
+        title: String? = nil,
+        usedMemoryIDs: [UUID] = []
+    ) {
         self.themeKey = themeKey
         self.performedAt = performedAt
+        self.title = title
+        self.usedMemoryIDs = usedMemoryIDs
     }
 }
 
@@ -148,11 +157,18 @@ public struct SongThemeCandidate: Sendable, Equatable {
     public var source: SongThemeSource
     public var summary: String
     public var memoryItemIDs: [UUID]
+    public var themeKey: String?
 
-    public init(source: SongThemeSource, summary: String, memoryItemIDs: [UUID] = []) {
+    public init(
+        source: SongThemeSource,
+        summary: String,
+        memoryItemIDs: [UUID] = [],
+        themeKey: String? = nil
+    ) {
         self.source = source
         self.summary = summary
         self.memoryItemIDs = memoryItemIDs
+        self.themeKey = themeKey
     }
 }
 
@@ -163,6 +179,7 @@ public struct SongBrief: Sendable, Equatable {
     public var detailPool: [String]
     public var allowedMemoryIDs: Set<UUID>
     public var excludedThemeKeys: Set<String>
+    public var recentSongTitles: [String]
     public var forbiddenFragments: [String]
     public var ambient: [SongAmbientSignal]
     public var promptVersion: String
@@ -174,6 +191,7 @@ public struct SongBrief: Sendable, Equatable {
         detailPool: [String] = [],
         allowedMemoryIDs: Set<UUID> = [],
         excludedThemeKeys: Set<String> = [],
+        recentSongTitles: [String] = [],
         forbiddenFragments: [String] = [],
         ambient: [SongAmbientSignal] = [],
         promptVersion: String = TextLLMSongComposer.promptVersion
@@ -184,6 +202,7 @@ public struct SongBrief: Sendable, Equatable {
         self.detailPool = detailPool
         self.allowedMemoryIDs = allowedMemoryIDs
         self.excludedThemeKeys = excludedThemeKeys
+        self.recentSongTitles = recentSongTitles
         self.forbiddenFragments = forbiddenFragments
         self.ambient = ambient
         self.promptVersion = promptVersion
@@ -498,6 +517,7 @@ public struct SongDiagnostics: Sendable, Equatable {
     public var transcriptMissing: Bool
     public var lastRequiredSource: SongThemeSource?
     public var lastDraftTitle: String?
+    public var lastDraftThemeKey: String?
     public var lastViolations: [SongDraftViolation]
     public var lastComposeMs: Double?
     public var lastRenderMs: Double?
@@ -517,6 +537,7 @@ public struct SongDiagnostics: Sendable, Equatable {
         transcriptMissing: Bool = false,
         lastRequiredSource: SongThemeSource? = nil,
         lastDraftTitle: String? = nil,
+        lastDraftThemeKey: String? = nil,
         lastViolations: [SongDraftViolation] = [],
         lastComposeMs: Double? = nil,
         lastRenderMs: Double? = nil,
@@ -535,6 +556,7 @@ public struct SongDiagnostics: Sendable, Equatable {
         self.transcriptMissing = transcriptMissing
         self.lastRequiredSource = lastRequiredSource
         self.lastDraftTitle = lastDraftTitle
+        self.lastDraftThemeKey = lastDraftThemeKey
         self.lastViolations = lastViolations
         self.lastComposeMs = lastComposeMs
         self.lastRenderMs = lastRenderMs

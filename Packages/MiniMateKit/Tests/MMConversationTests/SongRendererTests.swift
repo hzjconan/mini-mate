@@ -303,6 +303,39 @@ struct VolcMusicProtocolTests {
             _ = try VolcMusicProtocol.parseSubmitResponse(errorJSON)
         }
     }
+
+    @Test func recommendedDurationScalesWithLyricLengthAndTempoWithinSafeHeadroom() {
+        let shortLively = makeSampleDraft(tempo: .lively)
+        #expect(VolcMusicProtocol.recommendedDuration(for: shortLively) == 30)
+
+        let longSlow = SongDraft(
+            title: "长歌慢唱",
+            lyrics: Array(repeating: "微风轻轻吹过安静的夜晚街角", count: 8),
+            songEmotion: .gentle,
+            tempo: .slow,
+            styleHint: "温柔慢唱",
+            introLine: "给你写了一首温柔的晚安歌",
+            reasonLine: "想陪你慢慢放松下来",
+            themeSource: .preference,
+            themeKey: "preference.晚安的小星星"
+        )
+        let longSlowDuration = VolcMusicProtocol.recommendedDuration(for: longSlow)
+        #expect(longSlowDuration >= 45 && longSlowDuration <= 50)
+
+        let sixLineMedium = SongDraft(
+            title: "午后热茶",
+            lyrics: Array(repeating: "午后窗边飘来淡淡桂花茶香", count: 6),
+            songEmotion: .gentle,
+            tempo: .medium,
+            styleHint: "温暖民谣",
+            introLine: "给你写了一首午后热茶",
+            reasonLine: "想陪你一起歇一歇",
+            themeSource: .preference,
+            themeKey: "preference.午后的一杯热茶"
+        )
+        let mediumDuration = VolcMusicProtocol.recommendedDuration(for: sixLineMedium)
+        #expect(mediumDuration >= 38 && mediumDuration <= 50)
+    }
 }
 
 // MARK: - VolcMusicSongRenderer Tests

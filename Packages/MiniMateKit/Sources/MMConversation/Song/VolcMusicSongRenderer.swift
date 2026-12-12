@@ -21,7 +21,7 @@ public actor VolcMusicSongRenderer: SongRenderer {
     private let secretKey: String
     private let modelVersion: String
     private let billing: VolcMusicBillingMode
-    private let requestedDuration: Int
+    private let requestedDuration: Int?
     private let transport: any HTTPDataTransport
     private let clock: any MMCore.Clock
     private let pollInterval: Duration
@@ -34,7 +34,7 @@ public actor VolcMusicSongRenderer: SongRenderer {
         secretKey: String,
         modelVersion: String = VolcMusicProtocol.defaultModelVersion,
         billing: VolcMusicBillingMode = .postpaid,
-        requestedDuration: Int = VolcMusicProtocol.defaultDuration,
+        requestedDuration: Int? = nil,
         transport: any HTTPDataTransport = URLSessionHTTPDataTransport(),
         clock: any MMCore.Clock = SystemClock(),
         pollInterval: Duration = VolcMusicSongRenderer.defaultPollInterval
@@ -139,7 +139,7 @@ public actor VolcMusicSongRenderer: SongRenderer {
         secretKey: String,
         modelVersion: String,
         billing: VolcMusicBillingMode,
-        requestedDuration: Int,
+        requestedDuration: Int?,
         transport: any HTTPDataTransport,
         clock: any MMCore.Clock,
         pollInterval: Duration,
@@ -149,6 +149,7 @@ public actor VolcMusicSongRenderer: SongRenderer {
 
         // 1. Submit song generation task
         let prompt = VolcMusicProtocol.buildPrompt(for: draft)
+        let effectiveDuration = requestedDuration ?? VolcMusicProtocol.recommendedDuration(for: draft)
         let submitRequest: URLRequest
         do {
             submitRequest = try VolcMusicProtocol.makeSubmitRequest(
@@ -157,7 +158,7 @@ public actor VolcMusicSongRenderer: SongRenderer {
                 lyrics: draft.lyrics,
                 prompt: prompt,
                 modelVersion: modelVersion,
-                duration: requestedDuration,
+                duration: effectiveDuration,
                 accessKey: accessKey,
                 secretKey: secretKey,
                 date: clock.now

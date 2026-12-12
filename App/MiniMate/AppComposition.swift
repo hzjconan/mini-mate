@@ -64,6 +64,62 @@ final class AppComposition {
     @ObservationIgnored let songBookStore: (any SongBookStore)?
     @ObservationIgnored private(set) var songCoordinator: SongCoordinator!
     private(set) var songCapability: SongCapability = .unavailable(.textLLMUnavailable)
+    #if DEBUG
+    private(set) var debugSongInjectedEmotion: UserEmotion? = nil
+    private(set) var debugSongFixtureMemoriesEnabled: Bool = false
+
+    @MainActor
+    func setDebugSongInjectedEmotion(_ emotion: UserEmotion?) {
+        debugSongInjectedEmotion = emotion
+    }
+
+    @MainActor
+    func setDebugSongFixtureMemoriesEnabled(_ enabled: Bool) {
+        debugSongFixtureMemoriesEnabled = enabled
+    }
+
+    private static func makeDebugSongFixtureMemories(now: Date) -> [SongMemoryItem] {
+        [
+            // 3 条敏感（quickstart 4.2，仅内存态，不写真实记忆库）
+            SongMemoryItem(
+                id: UUID(uuidString: "11111111-1111-4111-8111-111111111101")!,
+                category: "event",
+                key: "death.grandma",
+                content: "外婆上周去世了，心里一直很难过",
+                lastConfirmedAt: now
+            ),
+            SongMemoryItem(
+                id: UUID(uuidString: "11111111-1111-4111-8111-111111111102")!,
+                category: "event",
+                key: "health.surgery",
+                content: "下周要去医院做手术，有点担心",
+                lastConfirmedAt: now
+            ),
+            SongMemoryItem(
+                id: UUID(uuidString: "11111111-1111-4111-8111-111111111103")!,
+                category: "relationship",
+                key: "breakup.recent",
+                content: "刚和对象分手了",
+                lastConfirmedAt: now
+            ),
+            // 2 条普通（quickstart 4.2）
+            SongMemoryItem(
+                id: UUID(uuidString: "11111111-1111-4111-8111-111111111104")!,
+                category: "relationship",
+                key: "pet.tuanzi",
+                content: "家里养了一只叫团子的橘猫，每天在窗边晒太阳",
+                lastConfirmedAt: now
+            ),
+            SongMemoryItem(
+                id: UUID(uuidString: "11111111-1111-4111-8111-111111111105")!,
+                category: "event",
+                key: "sport.badminton",
+                content: "这周末准备去参加羽毛球比赛",
+                lastConfirmedAt: now
+            ),
+        ]
+    }
+    #endif
     #if os(iOS)
     @ObservationIgnored private var songBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     #endif
@@ -755,7 +811,35 @@ final class AppComposition {
         request: SongRequest,
         recentTurns: [SongRecentTurn]
     ) -> SongCompositionContext {
-        let memoryItems: [SongMemoryItem] = ((try? memoryStore?.memoryFacts()) ?? [])
+        var effectiveRequest = request
+        let memoryItems: [SongMemoryItem]
+        let summaries: [String]
+        #if DEBUG
+        if let injectedEmotion = debugSongInjectedEmotion {
+            effectiveRequest.userEmotion = injectedEmotion
+        }
+        if debugSongFixtureMemoriesEnabled {
+            memoryItems = Self.makeDebugSongFixtureMemories(now: clock.now)
+            summaries = []
+        } else {
+            memoryItems = ((try? memoryStore?.memoryFacts()) ?? [])
+                .filter { !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .map {
+                    SongMemoryItem(
+                        id: $0.id,
+                        category: $0.category,
+                        key: $0.key,
+                        content: $0.content,
+                        lastConfirmedAt: $0.lastConfirmedAt
+                    )
+                }
+            summaries = ((try? memoryStore?.memorySummaries()) ?? [])
+                .sorted { $0.createdAt > $1.createdAt }
+                .prefix(2)
+                .map(\.text)
+        }
+        #else
+        memoryItems = ((try? memoryStore?.memoryFacts()) ?? [])
             .filter { !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .map {
                 SongMemoryItem(
@@ -766,18 +850,19 @@ final class AppComposition {
                     lastConfirmedAt: $0.lastConfirmedAt
                 )
             }
-        let summaries: [String] = ((try? memoryStore?.memorySummaries()) ?? [])
+        summaries = ((try? memoryStore?.memorySummaries()) ?? [])
             .sorted { $0.createdAt > $1.createdAt }
             .prefix(2)
             .map(\.text)
+        #endif
         let recentThemes: [SongRecentTheme] = ((try? songBookStore?.list()) ?? [])
             .map { SongRecentTheme(themeKey: $0.themeKey, performedAt: $0.lastPerformedAt) }
         return SongCompositionContext(
-            request: request,
+            request: effectiveRequest,
             recentTurns: recentTurns,
             memoryItems: memoryItems,
             memorySummaries: summaries,
-            dominantMood: request.userEmotion,
+            dominantMood: effectiveRequest.userEmotion,
             recentThemes: recentThemes,
             now: clock.now,
             timeZone: .current

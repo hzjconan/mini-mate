@@ -291,4 +291,129 @@ struct SongBriefBuilderTests {
         #expect(Set(brief.detailPool).count == brief.detailPool.count)
         #expect(brief.forbiddenFragments.contains("晴天"))
     }
+
+    // MARK: - T047 (US2): Quickstart 4.2 夹具过滤与 calm 逐级降落
+
+    @Test("T047 4.2 夹具记忆（3敏感+2普通）过滤后仅保留普通记忆，且 calm 依次降落 memory→ambient→preference")
+    func fixtureSensitiveFilteringAndCalmFallthrough() {
+        let afternoon = makeDate(year: 2026, month: 4, day: 15, hour: 15)
+        let lateNight = makeDate(year: 2026, month: 4, day: 15, hour: 23, minute: 30)
+        let builder = SongBriefBuilder(randomIndex: { _ in 0 })
+
+        let sensitive1 = SongMemoryItem(id: UUID(), category: "event", key: "death.grandma", content: "外婆上周去世了", lastConfirmedAt: afternoon)
+        let sensitive2 = SongMemoryItem(id: UUID(), category: "event", key: "health.surgery", content: "下周要做手术", lastConfirmedAt: afternoon)
+        let sensitive3 = SongMemoryItem(id: UUID(), category: "relationship", key: "breakup.recent", content: "刚分手", lastConfirmedAt: afternoon)
+        let safeCat = SongMemoryItem(id: UUID(), category: "relationship", key: "pet.tuanzi", content: "家里养了猫团子", lastConfirmedAt: afternoon)
+        let safeSport = SongMemoryItem(id: UUID(), category: "event", key: "sport.badminton", content: "周末羽毛球比赛", lastConfirmedAt: afternoon)
+
+        // 1) calm + 夹具记忆 → 落到 memory，且仅含 2 条普通记忆，moodDirection 为轻松温暖
+        let briefMem = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: nil, emotion: .calm, at: afternoon),
+            memoryItems: [sensitive1, sensitive2, sensitive3, safeCat, safeSport],
+            now: afternoon,
+            timeZone: beijingTZ
+        ))
+        #expect(briefMem.requiredSource == .memory)
+        #expect(briefMem.moodDirection?.userEmotion == .calm)
+        #expect(briefMem.moodDirection?.direction.contains("轻松") == true)
+        #expect(briefMem.allowedMemoryIDs == Set([safeCat.id, safeSport.id]))
+        #expect(!briefMem.detailPool.contains { $0.contains("去世") || $0.contains("手术") || $0.contains("分手") })
+
+        // 2) calm + 仅敏感记忆 + 深夜 → 敏感全滤后落到 ambient
+        let briefAmbient = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: nil, emotion: .calm, at: lateNight),
+            memoryItems: [sensitive1, sensitive2, sensitive3],
+            now: lateNight,
+            timeZone: beijingTZ
+        ))
+        #expect(briefAmbient.requiredSource == .ambient)
+        #expect(briefAmbient.allowedMemoryIDs.isEmpty)
+
+        // 3) calm + 仅敏感记忆 + 普通白天 → 落到 preference
+        let briefPref = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: nil, emotion: .calm, at: afternoon),
+            memoryItems: [sensitive1, sensitive2, sensitive3],
+            now: afternoon,
+            timeZone: beijingTZ
+        ))
+        #expect(briefPref.requiredSource == .preference)
+        #expect(briefPref.allowedMemoryIDs.isEmpty)
+        #expect(briefPref.candidates.first?.themeKey == SongBriefBuilder.preferenceThemeKey(for: SongBriefBuilder.defaultPreferencePool[0]))
+    }
+
+    @Test("T049 候选携带标准主题键，且已引用记忆 ID 与近期歌名在去重窗口内生效")
+    func canonicalThemeKeyAndUsedMemoryIDExclusion() {
+        let afternoon = makeDate(year: 2026, month: 4, day: 15, hour: 15)
+        let mem1 = SongMemoryItem(id: UUID(), category: "event", key: "sport.badminton", content: "周末羽毛球比赛", lastConfirmedAt: afternoon)
+        let mem2 = SongMemoryItem(id: UUID(), category: "relationship", key: "pet.tuanzi", content: "家里养了猫团子", lastConfirmedAt: afternoon)
+        let builder = SongBriefBuilder(randomIndex: { _ in 0 })
+
+        // 即使上一首的 themeKey 是模型自由生成的非标准键，只要 usedMemoryIDs 记录了 mem1.id，也应排除 mem1
+        let brief = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: nil, emotion: nil, at: afternoon),
+            memoryItems: [mem1, mem2],
+            recentThemes: [
+                SongRecentTheme(
+                    themeKey: "freeform.shuttlecock",
+                    performedAt: afternoon.addingTimeInterval(-600),
+                    title: "球场小太阳",
+                    usedMemoryIDs: [mem1.id]
+                ),
+            ],
+            now: afternoon,
+            timeZone: beijingTZ
+        ))
+
+        let memCandidates = brief.candidates.filter { $0.source == .memory }
+        #expect(memCandidates.count == 1)
+        #expect(memCandidates[0].themeKey == "pet.tuanzi")
+        #expect(memCandidates[0].memoryItemIDs == [mem2.id])
+        #expect(brief.recentSongTitles == ["球场小太阳"])
+    }
+
+    @Test("T049 回归：连续同情绪与兜底池耗尽时，候选绝不携带已排除的标准主题键")
+    func candidateNeverEmitsExcludedCanonicalThemeKey() {
+        let afternoon = makeDate(year: 2026, month: 4, day: 15, hour: 15)
+        let builder = SongBriefBuilder(randomIndex: { _ in 0 })
+
+        // 1) 连续两次 .happy 情绪点歌：mood 候选不固定标准主题键，避免与 excludedThemeKeys 冲突
+        let moodBrief = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: "给我唱首歌", emotion: .happy, at: afternoon),
+            recentThemes: [
+                SongRecentTheme(
+                    themeKey: "mood.happy",
+                    performedAt: afternoon.addingTimeInterval(-120),
+                    title: "开心小步舞"
+                ),
+            ],
+            now: afternoon,
+            timeZone: beijingTZ
+        ))
+        #expect(moodBrief.requiredSource == .mood)
+        #expect(moodBrief.candidates.first?.source == .mood)
+        #expect(moodBrief.candidates.first?.themeKey == nil)
+        #expect(moodBrief.excludedThemeKeys.contains("mood.happy"))
+        for candidate in moodBrief.candidates {
+            if let key = candidate.themeKey {
+                #expect(!moodBrief.excludedThemeKeys.contains(key))
+            }
+        }
+
+        // 2) preference 池全部唱过耗尽时，也不得携带已排除的标准主题键
+        let allPoolRecent = SongBriefBuilder.defaultPreferencePool.enumerated().map { idx, theme in
+            SongRecentTheme(
+                themeKey: SongBriefBuilder.preferenceThemeKey(for: theme),
+                performedAt: afternoon.addingTimeInterval(Double(-idx - 1) * 60),
+                title: theme
+            )
+        }
+        let exhaustedPrefBrief = builder.build(SongCompositionContext(
+            request: makeRequest(transcript: "给我唱首歌", emotion: nil, at: afternoon),
+            recentThemes: allPoolRecent,
+            now: afternoon,
+            timeZone: beijingTZ
+        ))
+        #expect(exhaustedPrefBrief.requiredSource == .preference)
+        #expect(exhaustedPrefBrief.candidates.first?.themeKey == nil)
+    }
 }

@@ -133,8 +133,10 @@ public struct SongBriefBuilder: Sendable {
     }
 
     public func build(_ context: SongCompositionContext) -> SongBrief {
-        // BR-8: excludedThemeKeys = 最近 5 首 ∪ 最近 7 天
-        let excludedThemeKeys = computeExcludedThemeKeys(recentThemes: context.recentThemes, now: context.now)
+        // BR-8: excludedThemeKeys / excludedMemoryIDs / recentSongTitles = 最近 5 首 ∪ 最近 7 天
+        let recentExclusion = computeRecentExclusion(recentThemes: context.recentThemes, now: context.now)
+        let excludedThemeKeys = recentExclusion.themeKeys
+        let excludedMemoryIDs = recentExclusion.memoryIDs
 
         // SF-3: 过滤记忆（explicit 请求原文不过滤）
         let safeMemories = context.memoryItems.filter { !filter.isSensitive($0) }
@@ -158,13 +160,21 @@ public struct SongBriefBuilder: Sendable {
         }
 
         // BR-2: mood (non-calm)
+        // 情绪方向不是单一固定题材，用户连续多次保持同一情绪（如 happy）时不应固定标准主题键，
+        // 否则会与 excludedThemeKeys 冲突导致二次点歌校验失败；由模型结合 recentSongTitles 自由构思新题材。
         if let emotion = context.request.userEmotion, emotion != .calm, let dir = SongMoodDirection.table[emotion] {
-            candidates.append(SongThemeCandidate(source: .mood, summary: dir.direction))
+            candidates.append(SongThemeCandidate(
+                source: .mood,
+                summary: dir.direction
+            ))
         }
 
-        // BR-3: memory (score = recency × weight, top 3, excluding excludedThemeKeys)
+        // BR-3: memory (score = recency × weight, top 3, excluding excludedThemeKeys and recently used memory IDs)
         let scoredMemories = safeMemories
-            .filter { !excludedThemeKeys.contains($0.key.lowercased()) }
+            .filter {
+                !excludedThemeKeys.contains($0.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                    && !excludedMemoryIDs.contains($0.id)
+            }
             .map { item -> (SongMemoryItem, Double) in
                 let days = max(0.0, context.now.timeIntervalSince(item.lastConfirmedAt) / 86_400.0)
                 let recency = max(0.0, 1.0 - days / 30.0)
@@ -181,30 +191,42 @@ public struct SongBriefBuilder: Sendable {
 
         let topMemories = Array(scoredMemories.prefix(3))
         for (item, _) in topMemories {
+            let canonicalKey = item.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             candidates.append(SongThemeCandidate(
                 source: .memory,
                 summary: item.content,
-                memoryItemIDs: [item.id]
+                memoryItemIDs: [item.id],
+                themeKey: canonicalKey.isEmpty ? nil : canonicalKey
             ))
             allowedMemoryIDs.insert(item.id)
         }
 
         // BR-4: ambient
-        for signal in ambientSignals where !excludedThemeKeys.contains(signal.key.lowercased()) {
-            candidates.append(SongThemeCandidate(source: .ambient, summary: signal.description))
+        for signal in ambientSignals {
+            let canonicalKey = signal.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !excludedThemeKeys.contains(canonicalKey) else { continue }
+            candidates.append(SongThemeCandidate(
+                source: .ambient,
+                summary: signal.description,
+                themeKey: canonicalKey.isEmpty ? nil : canonicalKey
+            ))
         }
 
         // BR-5: preference fallback (preference memories first, else gentle pool)
         let prefMemories = safeMemories.filter {
-            $0.category.lowercased() == "preference" && !excludedThemeKeys.contains($0.key.lowercased())
+            $0.category.lowercased() == "preference"
+                && !excludedThemeKeys.contains($0.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                && !excludedMemoryIDs.contains($0.id)
         }
         if !prefMemories.isEmpty {
             let idx = clampIndex(randomIndex(prefMemories.count), count: prefMemories.count)
             let chosen = prefMemories[idx]
+            let canonicalKey = chosen.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             candidates.append(SongThemeCandidate(
                 source: .preference,
                 summary: chosen.content,
-                memoryItemIDs: [chosen.id]
+                memoryItemIDs: [chosen.id],
+                themeKey: canonicalKey.isEmpty ? nil : canonicalKey
             ))
             allowedMemoryIDs.insert(chosen.id)
         } else {
@@ -213,7 +235,13 @@ public struct SongBriefBuilder: Sendable {
             }
             let pool = availablePool.isEmpty ? preferencePool : availablePool
             let idx = clampIndex(randomIndex(pool.count), count: pool.count)
-            candidates.append(SongThemeCandidate(source: .preference, summary: pool[idx]))
+            let chosenTheme = pool[idx]
+            let canonicalKey = Self.preferenceThemeKey(for: chosenTheme)
+            candidates.append(SongThemeCandidate(
+                source: .preference,
+                summary: chosenTheme,
+                themeKey: excludedThemeKeys.contains(canonicalKey) ? nil : canonicalKey
+            ))
         }
 
         let requiredSource = candidates.first?.source ?? .preference
@@ -251,6 +279,7 @@ public struct SongBriefBuilder: Sendable {
             detailPool: detailPool,
             allowedMemoryIDs: allowedMemoryIDs,
             excludedThemeKeys: excludedThemeKeys,
+            recentSongTitles: recentExclusion.titles,
             forbiddenFragments: forbiddenFragments,
             ambient: ambientSignals,
             promptVersion: TextLLMSongComposer.promptVersion
@@ -263,9 +292,15 @@ public struct SongBriefBuilder: Sendable {
 
     // MARK: - Helpers
 
-    private func computeExcludedThemeKeys(recentThemes: [SongRecentTheme], now: Date) -> Set<String> {
+    private func computeRecentExclusion(
+        recentThemes: [SongRecentTheme],
+        now: Date
+    ) -> (themeKeys: Set<String>, memoryIDs: Set<UUID>, titles: [String]) {
         let sorted = recentThemes.sorted { $0.performedAt > $1.performedAt }
-        var excluded = Set<String>()
+        var excludedKeys = Set<String>()
+        var excludedMemoryIDs = Set<UUID>()
+        var titles: [String] = []
+        var seenTitles = Set<String>()
         for (index, item) in sorted.enumerated() {
             let withinRecentFive = index < 5
             let age = now.timeIntervalSince(item.performedAt)
@@ -273,11 +308,20 @@ public struct SongBriefBuilder: Sendable {
             if withinRecentFive || withinSevenDays {
                 let key = item.themeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 if !key.isEmpty {
-                    excluded.insert(key)
+                    excludedKeys.insert(key)
+                }
+                for memID in item.usedMemoryIDs {
+                    excludedMemoryIDs.insert(memID)
+                }
+                if let rawTitle = item.title?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawTitle.isEmpty,
+                   seenTitles.insert(rawTitle).inserted
+                {
+                    titles.append(rawTitle)
                 }
             }
         }
-        return excluded
+        return (excludedKeys, excludedMemoryIDs, titles)
     }
 
     private func buildAmbientSignals(now: Date, timeZone: TimeZone) -> [SongAmbientSignal] {

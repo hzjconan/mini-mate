@@ -114,9 +114,9 @@ description: "011 小瓜唱歌的任务列表"
 
 **Independent Test**：quickstart 第 4 节。
 
-- [ ] T047 [P] [US2] `SongCoordinatorTests.swift` / `SongBriefBuilderTests.swift` 增补：`recentThemes` 由歌本提供并生效；`contextSource` 转换后的敏感事实被过滤；calm 落到下一级（先写）
-- [ ] T048 [US2] DEBUG“注入情绪”“注入夹具记忆”入口（仅 DEBUG，不写真实记忆库）
-- [ ] T049 [US2] 真机执行 quickstart 4.1–4.3（SC-003 / 004 / 005），结果写入 `research.md`；问题只改 builder / filter / prompt 与测试
+- [x] T047 [P] [US2] `SongCoordinatorTests.swift` / `SongBriefBuilderTests.swift` 增补：`recentThemes` 由歌本提供并生效；`contextSource` 转换后的敏感事实被过滤；calm 落到下一级（先写）
+- [x] T048 [US2] DEBUG“注入情绪”“注入夹具记忆”入口（仅 DEBUG，不写真实记忆库）
+- [x] T049 [US2] 真机执行 quickstart 4.1–4.3（SC-003 / 004 / 005），结果写入 `research.md`；问题只改 builder / filter / prompt 与测试
 
 **Checkpoint**：US2 可独立验收
 

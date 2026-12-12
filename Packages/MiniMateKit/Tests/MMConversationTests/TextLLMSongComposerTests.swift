@@ -273,4 +273,56 @@ struct TextLLMSongComposerTests {
         #expect(fmt1["name"] as? String == "song_draft")
         #expect(fmt1["strict"] as? Bool == true)
     }
+
+    @Test("T049 renderUserPrompt 展示候选标准主题键与近期已唱歌名")
+    func renderUserPromptIncludesCanonicalThemeKeyAndRecentTitles() {
+        let brief = SongBrief(
+            requiredSource: .memory,
+            candidates: [
+                SongThemeCandidate(
+                    source: .memory,
+                    summary: "周末羽毛球比赛",
+                    memoryItemIDs: [allowedID],
+                    themeKey: "sport.badminton"
+                ),
+            ],
+            detailPool: ["周末羽毛球比赛"],
+            allowedMemoryIDs: [allowedID],
+            excludedThemeKeys: ["pet.tuanzi"],
+            recentSongTitles: ["橘猫团子", "窗边暖阳"]
+        )
+        let prompt = TextLLMSongComposer.renderUserPrompt(brief: brief, context: makeContext())
+        #expect(prompt.contains("标准主题键：sport.badminton"))
+        #expect(prompt.contains("橘猫团子、窗边暖阳"))
+    }
+
+    @Test("T049 nonChinese 重试提示明确指出具体含英文字段并引导纯中文改写")
+    func nonChineseRetryPointsOutOffendingFieldsAndSucceeds() async throws {
+        let badObject: [String: Any] = [
+            "title": "球场小风",
+            "lyrics": Array(repeating: "微风轻轻吹过羽毛球场", count: 4),
+            "songEmotion": "happy",
+            "tempo": "lively",
+            "styleHint": "轻快童谣",
+            "introLine": "为你写了这首 AI 小歌",
+            "reasonLine": "看到你在做 Swift 项目，我想给你打打气",
+            "themeSource": "memory",
+            "themeKey": "event.badminton-match",
+            "usedMemoryIDs": [allowedID.uuidString],
+        ]
+        let badData = try JSONSerialization.data(withJSONObject: badObject)
+        let goodData = validDraftJSON()
+
+        let llm = ScriptedSongTextLLM { attempt, _ in
+            attempt == 0 ? badData : goodData
+        }
+        let composer = TextLLMSongComposer(provider: llm, clock: SongTestClock(now: now))
+
+        let draft = try await composer.compose(makeBrief(), context: makeContext(), timeout: .seconds(20))
+        #expect(draft.title == "球场小风")
+        #expect(llm.calls.count == 2)
+        #expect(llm.calls[0].system.contains("title、lyrics、introLine、reasonLine"))
+        #expect(llm.calls[1].user.contains("nonChinese"))
+        #expect(llm.calls[1].user.contains("introLine、reasonLine"))
+    }
 }

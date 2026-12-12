@@ -551,6 +551,363 @@ struct SongCoordinatorTests {
         #expect(try store.list().isEmpty)
         #expect(await engine.notices.isEmpty)
     }
+
+    // MARK: - US2 (T047): Theme Selection via SongBook, Sensitive Filtering & Calm Fallback
+
+    @Test("T047 recentThemes 由歌本自动提供并在无主题创作中排除已唱主题")
+    func storeRecentThemesExcludePreviouslyPerformedTheme() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: now)
+        let engine = FakeCoordinatorEngine(clock: clock)
+        let store = InMemorySongBookStore()
+
+        // 歌本中已有一首刚唱过的 pet.tuanzi
+        let existingDraft = Self.makeDraft(
+            title: "橘猫团子",
+            emotion: .happy,
+            source: .memory,
+            themeKey: "pet.tuanzi"
+        )
+        let existingAudio = try await FakeSongRenderer(durationSeconds: 6.0).render(
+            existingDraft,
+            voiceID: "default",
+            timeout: .seconds(5)
+        )
+        let existingRecord = SongRecord(
+            id: UUID(),
+            title: existingDraft.title,
+            lyrics: existingDraft.lyrics,
+            introLine: existingDraft.introLine,
+            reasonLine: existingDraft.reasonLine,
+            themeSource: .memory,
+            themeKey: "pet.tuanzi",
+            songEmotion: .happy,
+            createdAt: now.addingTimeInterval(-3600),
+            firstPerformedAt: now.addingTimeInterval(-3600),
+            lastPerformedAt: now.addingTimeInterval(-3600),
+            completedOnce: true,
+            duration: existingAudio.duration,
+            audioFileName: "existing.wav",
+            provenance: SongProvenance(
+                promptVersion: "song-compose-v1",
+                composerModel: "test",
+                rendererRouteID: existingAudio.routeID,
+                voiceID: existingAudio.voiceID,
+                audioSHA256: existingAudio.sha256,
+                generatedAt: now.addingTimeInterval(-3600)
+            )
+        )
+        try store.insert(existingRecord, audio: existingAudio.chunk)
+
+        let catID = UUID()
+        let badmintonID = UUID()
+        let capturedBrief = LockedBox<SongBrief?>(nil)
+        let composer = FakeSongComposer { brief, _, _ in
+            capturedBrief.set(brief)
+            return Self.makeDraft(
+                title: "球场加油",
+                emotion: .happy,
+                source: brief.requiredSource,
+                themeKey: "sport.badminton",
+                usedMemoryIDs: [badmintonID]
+            )
+        }
+        let renderer = FakeSongRenderer(durationSeconds: 6.0)
+
+        // contextSource 故意不填 recentThemes，验证 SongCoordinator 自动从 store 补齐
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: composer,
+            renderer: renderer,
+            store: store,
+            contextSource: { req, turns in
+                SongCompositionContext(
+                    request: req,
+                    recentTurns: turns,
+                    memoryItems: [
+                        SongMemoryItem(id: catID, category: "event", key: "pet.tuanzi", content: "家里养了橘猫团子", lastConfirmedAt: now),
+                        SongMemoryItem(id: badmintonID, category: "event", key: "sport.badminton", content: "周末去打羽毛球比赛", lastConfirmedAt: now.addingTimeInterval(-600)),
+                    ],
+                    recentThemes: [],
+                    now: now
+                )
+            },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        await coordinator.feed(.userTranscript("给我唱首歌", isFinal: true))
+        await coordinator.feed(.assistantCommand(.sing))
+
+        let done = await Self.waitUntil {
+            let performed = await engine.performRequests.count
+            let phase = await coordinator.currentDiagnostics().phase
+            return performed == 1 && phase == .idle
+        }
+        #expect(done)
+
+        let brief = try #require(capturedBrief.get())
+        #expect(brief.requiredSource == .memory)
+        #expect(brief.excludedThemeKeys.contains("pet.tuanzi"))
+        #expect(!brief.allowedMemoryIDs.contains(catID))
+        #expect(brief.allowedMemoryIDs.contains(badmintonID))
+        #expect(await coordinator.currentDiagnostics().lastDraftThemeKey == "sport.badminton")
+    }
+
+    @Test("T047 contextSource 转换后的敏感事实被过滤，仅普通记忆进入 brief 与 detailPool")
+    func sensitiveFactsFromContextSourceAreFilteredOut() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: now)
+        let sensitiveIDs = [UUID(), UUID(), UUID()]
+        let safeCatID = UUID()
+        let safeSportID = UUID()
+
+        let capturedBrief = LockedBox<SongBrief?>(nil)
+        let composer = FakeSongComposer { brief, _, _ in
+            capturedBrief.set(brief)
+            return Self.makeDraft(
+                title: "团子晒太阳",
+                emotion: .gentle,
+                source: brief.requiredSource,
+                themeKey: "pet.tuanzi",
+                usedMemoryIDs: [safeCatID]
+            )
+        }
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: composer,
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: InMemorySongBookStore(),
+            contextSource: { req, turns in
+                SongCompositionContext(
+                    request: req,
+                    recentTurns: turns,
+                    memoryItems: [
+                        SongMemoryItem(id: sensitiveIDs[0], category: "event", key: "death.grandma", content: "外婆上周去世了", lastConfirmedAt: now),
+                        SongMemoryItem(id: sensitiveIDs[1], category: "event", key: "health.surgery", content: "下周要做手术", lastConfirmedAt: now),
+                        SongMemoryItem(id: sensitiveIDs[2], category: "relationship", key: "breakup.recent", content: "刚分手很难过", lastConfirmedAt: now),
+                        SongMemoryItem(id: safeCatID, category: "relationship", key: "pet.tuanzi", content: "家里有橘猫团子", lastConfirmedAt: now),
+                        SongMemoryItem(id: safeSportID, category: "event", key: "sport.badminton", content: "周末羽毛球比赛", lastConfirmedAt: now),
+                    ],
+                    now: now
+                )
+            },
+            clock: clock
+        )
+
+        let result = await coordinator.previewComposeOnly(transcript: nil)
+        guard case .success = result else {
+            Issue.record("预期创作预览成功")
+            return
+        }
+
+        let brief = try #require(capturedBrief.get())
+        #expect(brief.requiredSource == .memory)
+        for sid in sensitiveIDs {
+            #expect(!brief.allowedMemoryIDs.contains(sid))
+        }
+        #expect(brief.allowedMemoryIDs.contains(safeCatID))
+        #expect(brief.allowedMemoryIDs.contains(safeSportID))
+        #expect(!brief.detailPool.contains { $0.contains("去世") || $0.contains("手术") || $0.contains("分手") })
+        #expect(!brief.candidates.contains { $0.summary.contains("去世") || $0.summary.contains("手术") || $0.summary.contains("分手") })
+    }
+
+    @Test("T047 calm 情绪不抢占 mood，落到下一级 memory 并附带轻松温暖方向")
+    func calmEmotionFallsThroughToNextSource() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: now)
+        let safeMemID = UUID()
+        let capturedBrief = LockedBox<SongBrief?>(nil)
+        let composer = FakeSongComposer { brief, _, _ in
+            capturedBrief.set(brief)
+            return Self.makeDraft(
+                title: "羽毛球加油",
+                emotion: .gentle,
+                source: brief.requiredSource,
+                themeKey: "sport.badminton",
+                usedMemoryIDs: [safeMemID]
+            )
+        }
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: composer,
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: InMemorySongBookStore(),
+            contextSource: { req, turns in
+                var effective = req
+                effective.userEmotion = .calm
+                return SongCompositionContext(
+                    request: effective,
+                    recentTurns: turns,
+                    memoryItems: [
+                        SongMemoryItem(id: safeMemID, category: "event", key: "sport.badminton", content: "周末参加羽毛球比赛", lastConfirmedAt: now),
+                    ],
+                    dominantMood: .calm,
+                    now: now
+                )
+            },
+            clock: clock
+        )
+
+        let result = await coordinator.previewComposeOnly(transcript: nil)
+        guard case .success = result else {
+            Issue.record("预期 calm 创作预览成功")
+            return
+        }
+
+        let brief = try #require(capturedBrief.get())
+        #expect(brief.requiredSource == .memory)
+        #expect(brief.moodDirection?.userEmotion == .calm)
+        #expect(brief.moodDirection?.songEmotion == .gentle)
+        #expect(await coordinator.currentDiagnostics().lastRequiredSource == .memory)
+    }
+
+    @Test("T049 连续 3 次无主题点歌：即使模型自由编造 themeKey，协调器仍归一标准键并逐次切换不同题材")
+    func consecutiveNoThemeSongsAdvanceCandidatesEvenWithFreeformThemeKeys() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: now)
+        let engine = FakeCoordinatorEngine(clock: clock)
+        let store = InMemorySongBookStore()
+        let builder = SongBriefBuilder(randomIndex: { _ in 0 })
+
+        let mem1 = SongMemoryItem(id: UUID(), category: "event", key: "sport.badminton", content: "周末羽毛球比赛", lastConfirmedAt: now)
+        let mem2 = SongMemoryItem(id: UUID(), category: "relationship", key: "pet.tuanzi", content: "家里养了橘猫团子", lastConfirmedAt: now.addingTimeInterval(-600))
+
+        let seenSummaries = LockedBox<[String]>([])
+        let callIndex = LockedBox(0)
+        let composer = FakeSongComposer { brief, _, _ in
+            let idx = callIndex.get()
+            callIndex.set(idx + 1)
+            let topCandidate = brief.candidates.first!
+            seenSummaries.mutate { $0.append(topCandidate.summary) }
+            // 故意返回一个非标准的自由 themeKey，验证协调器将其归一到候选标准键
+            return Self.makeDraft(
+                title: "第\(idx + 1)首短歌",
+                emotion: .happy,
+                source: brief.requiredSource,
+                themeKey: "freeform.random-\(idx + 1)",
+                usedMemoryIDs: topCandidate.memoryItemIDs
+            )
+        }
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: composer,
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: store,
+            briefBuilder: builder,
+            contextSource: { req, turns in
+                SongCompositionContext(
+                    request: req,
+                    recentTurns: turns,
+                    memoryItems: [mem1, mem2],
+                    now: clock.now,
+                    timeZone: TimeZone(identifier: "Asia/Shanghai")!
+                )
+            },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        for i in 1...4 {
+            clock.advance(by: 60)
+            await coordinator.feed(.userSpeechStarted)
+            await coordinator.feed(.userTranscript("给我唱首歌", isFinal: true))
+            await coordinator.feed(.assistantCommand(.sing))
+            let finished = await Self.waitUntil {
+                let count = await engine.performRequests.count
+                let phase = await coordinator.currentDiagnostics().phase
+                return count == i && phase == .idle
+            }
+            #expect(finished)
+        }
+
+        // 4 次无主题点歌（1_700_000_000 在 Asia/Shanghai 为清晨 06:13）必须依次落到 4 个完全不同的候选
+        let summaries = seenSummaries.get()
+        #expect(summaries.count == 4)
+        #expect(Set(summaries).count == 4)
+        #expect(summaries[0] == "周末羽毛球比赛")
+        #expect(summaries[1] == "家里养了橘猫团子")
+        #expect(summaries[2] == "现在是清晨")
+        #expect(summaries[3] == SongBriefBuilder.defaultPreferencePool[0])
+
+        let savedKeys = try store.list().map(\.themeKey)
+        #expect(Set(savedKeys) == Set([
+            "sport.badminton",
+            "pet.tuanzi",
+            "time.early-morning",
+            SongBriefBuilder.preferenceThemeKey(for: SongBriefBuilder.defaultPreferencePool[0]),
+        ]))
+    }
+
+    @Test("T049 回归：第一次同情绪完整唱完后再次点歌，不会在构思歌词阶段因 excludedTheme 退出")
+    func consecutiveSameNonCalmMoodSongsBothSucceed() async throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let clock = FakeClock(now: now)
+        let engine = FakeCoordinatorEngine(clock: clock)
+        let store = InMemorySongBookStore()
+        let validator = SongDraftValidator()
+
+        let callIndex = LockedBox(0)
+        let composer = FakeSongComposer { brief, _, _ in
+            let idx = callIndex.get()
+            callIndex.set(idx + 1)
+            let draft = Self.makeDraft(
+                title: idx == 0 ? "开心小步舞" : "午后好心情",
+                emotion: .happy,
+                source: brief.requiredSource,
+                themeKey: idx == 0 ? "mood.happy-dance" : "mood.happy-afternoon"
+            )
+            let violations = validator.validate(draft, against: brief)
+            if !violations.isEmpty {
+                throw SongCompositionError.validationFailed(violations)
+            }
+            return draft
+        }
+
+        let coordinator = SongCoordinator(
+            capability: .available,
+            composer: composer,
+            renderer: FakeSongRenderer(durationSeconds: 6.0),
+            store: store,
+            contextSource: { req, turns in
+                SongCompositionContext(request: req, recentTurns: turns, now: clock.now)
+            },
+            clock: clock,
+            transcriptWait: .milliseconds(10),
+            readyBreathDelay: .milliseconds(10),
+            readyPollInterval: .milliseconds(10)
+        )
+        await coordinator.attachEngine(engine)
+        await coordinator.updateEngineReadiness(SongEngineReadiness(isEngineAttached: true))
+
+        for i in 1...2 {
+            clock.advance(by: 60)
+            await coordinator.feed(.userSpeechStarted)
+            await coordinator.feed(.userEmotion(.happy))
+            await coordinator.feed(.userTranscript("给我唱首歌", isFinal: true))
+            await coordinator.feed(.assistantCommand(.sing))
+            let finished = await Self.waitUntil {
+                let count = await engine.performRequests.count
+                let phase = await coordinator.currentDiagnostics().phase
+                return count == i && phase == .idle
+            }
+            #expect(finished)
+            #expect(await coordinator.currentDiagnostics().lastViolations.isEmpty)
+        }
+
+        #expect(try store.list().count == 2)
+    }
 }
 
 private final class FakeClock: MMCore.Clock, @unchecked Sendable {

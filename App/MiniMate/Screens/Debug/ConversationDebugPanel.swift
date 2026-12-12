@@ -261,6 +261,7 @@ struct ConversationDebugPanel: View {
         LabeledContent("能力状态", value: songCapabilityLabel(diag.capability))
         LabeledContent("当前阶段", value: songPhaseLabel(diag.phase))
         LabeledContent("最近来源 / 歌名", value: "\(diag.lastRequiredSource?.rawValue ?? "—") · \(diag.lastDraftTitle ?? "—")")
+        LabeledContent("最近主题键", value: diag.lastDraftThemeKey ?? "—")
         LabeledContent(
             "分段耗时",
             value: "写词 \(formatSongMs(diag.lastComposeMs)) · 生成 \(formatSongMs(diag.lastRenderMs)) · 首音 \(formatSongMs(diag.lastCommandToFirstAudioMs))"
@@ -285,7 +286,53 @@ struct ConversationDebugPanel: View {
             Text(previewStatus)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .textSelection(.enabled)
         }
+        if let draft = scene.debugSongLastPreviewDraft {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("《\(draft.title)》 · \(draft.themeSource.rawValue) · \(draft.themeKey) · \(draft.songEmotion.rawValue)")
+                    .font(.caption.weight(.semibold))
+                Text("曲风：\(draft.styleHint) · 节奏：\(draft.tempo.rawValue) · 引用记忆：\(draft.usedMemoryIDs.count) 条")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text("唱前一句：\(draft.introLine)")
+                    .font(.caption2)
+                Text("缘由：\(draft.reasonLine)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(draft.lyrics.joined(separator: "\n"))
+                    .font(.caption)
+                    .padding(.top, 2)
+            }
+            .textSelection(.enabled)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+
+        Picker(
+            "注入情绪（仅内存态）",
+            selection: Binding<UserEmotion?>(
+                get: { scene.debugSongInjectedEmotion },
+                set: { scene.setDebugSongInjectedEmotion($0) }
+            )
+        ) {
+            Text("跟随真实情绪").tag(Optional<UserEmotion>.none)
+            Text("happy（开心）").tag(Optional(UserEmotion.happy))
+            Text("sad（难过）").tag(Optional(UserEmotion.sad))
+            Text("tired（疲惫）").tag(Optional(UserEmotion.tired))
+            Text("angry（生气）").tag(Optional(UserEmotion.angry))
+            Text("anxious（焦虑）").tag(Optional(UserEmotion.anxious))
+            Text("calm（平静 → 落下一级）").tag(Optional(UserEmotion.calm))
+        }
+
+        Toggle(
+            "注入夹具记忆（3敏感+2普通，不写库）",
+            isOn: Binding(
+                get: { scene.debugSongFixtureMemoriesEnabled },
+                set: { scene.setDebugSongFixtureMemoriesEnabled($0) }
+            )
+        )
 
         Toggle(
             "模拟创作失败（仅内存态）",
@@ -296,7 +343,7 @@ struct ConversationDebugPanel: View {
         )
 
         HStack(spacing: 10) {
-            Button("试写歌词") {
+            Button("创作预览（无主题）") {
                 scene.triggerDebugSongComposeOnly()
             }
             .buttonStyle(.bordered)

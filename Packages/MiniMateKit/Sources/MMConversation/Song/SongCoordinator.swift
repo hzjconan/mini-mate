@@ -249,7 +249,8 @@ public actor SongCoordinator {
             userEmotion: currentTurnUserEmotion,
             receivedAt: clock.now
         )
-        let context = await contextSource(request, recentTurns)
+        let rawContext = await contextSource(request, recentTurns)
+        let context = enrichContextWithStoreRecentThemes(rawContext)
         let brief = briefBuilder.build(context)
         diagnosticsState.lastRequiredSource = brief.requiredSource
         diagnosticsState.lastViolations = []
@@ -257,9 +258,11 @@ public actor SongCoordinator {
 
         let startedAt = clock.now
         do {
-            let draft = try await composer.compose(brief, context: context, timeout: composeTimeout)
+            let rawDraft = try await composer.compose(brief, context: context, timeout: composeTimeout)
+            let draft = Self.canonicalizeDraft(rawDraft, brief: brief)
             diagnosticsState.lastComposeMs = max(0, clock.now.timeIntervalSince(startedAt) * 1000.0)
             diagnosticsState.lastDraftTitle = draft.title
+            diagnosticsState.lastDraftThemeKey = draft.themeKey
             publishDiagnostics()
             return .success(draft)
         } catch let error as SongCompositionError {
@@ -473,8 +476,9 @@ public actor SongCoordinator {
             userEmotion: userEmotion,
             receivedAt: commandReceivedAt
         )
-        let context = await contextSource(request, recentTurns)
+        let rawContext = await contextSource(request, recentTurns)
         guard isCurrentRun(runID), !Task.isCancelled else { return }
+        let context = enrichContextWithStoreRecentThemes(rawContext)
 
         let brief = briefBuilder.build(context)
         diagnosticsState.lastRequiredSource = brief.requiredSource
@@ -492,7 +496,8 @@ public actor SongCoordinator {
             if simulateCompositionFailure {
                 throw SongCompositionError.unavailable
             }
-            draft = try await composer.compose(brief, context: context, timeout: composeTimeout)
+            let rawDraft = try await composer.compose(brief, context: context, timeout: composeTimeout)
+            draft = Self.canonicalizeDraft(rawDraft, brief: brief)
         } catch is CancellationError {
             return
         } catch SongCompositionError.cancelled {
@@ -508,6 +513,7 @@ public actor SongCoordinator {
         guard isCurrentRun(runID), !Task.isCancelled else { return }
         diagnosticsState.lastComposeMs = max(0, clock.now.timeIntervalSince(composeStart) * 1000.0)
         diagnosticsState.lastDraftTitle = draft.title
+        diagnosticsState.lastDraftThemeKey = draft.themeKey
         diagnosticsState.phase = .rendering
         engine?.setSongComposing(true)
         publishDiagnostics()
@@ -820,5 +826,75 @@ public actor SongCoordinator {
 
     private func isCurrentRun(_ runID: UUID) -> Bool {
         activeRunID == runID
+    }
+
+    /// 当非 explicit 草稿的模型输出 themeKey 偏离简报候选标准键时，按已引用记忆或唯一候选归一到标准主题键，
+    /// 确保下次选题时 SongBriefBuilder 能准确排除同一候选。
+    private static func canonicalizeDraft(_ draft: SongDraft, brief: SongBrief) -> SongDraft {
+        guard draft.themeSource != .explicit else { return draft }
+        let matchingCandidates = brief.candidates.filter { $0.source == draft.themeSource }
+        let normalizedDraftKey = draft.themeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if matchingCandidates.contains(where: { $0.themeKey?.lowercased() == normalizedDraftKey }) {
+            return draft
+        }
+        var resolvedKey: String?
+        if !draft.usedMemoryIDs.isEmpty {
+            let usedSet = Set(draft.usedMemoryIDs)
+            resolvedKey = matchingCandidates.first { candidate in
+                candidate.themeKey != nil && candidate.memoryItemIDs.contains(where: { usedSet.contains($0) })
+            }?.themeKey
+        }
+        if resolvedKey == nil, matchingCandidates.count == 1 {
+            resolvedKey = matchingCandidates[0].themeKey
+        }
+        guard let resolvedKey, !resolvedKey.isEmpty, !brief.excludedThemeKeys.contains(resolvedKey.lowercased()) else {
+            return draft
+        }
+        var normalized = draft
+        normalized.themeKey = resolvedKey
+        return normalized
+    }
+
+    /// 确保歌本中的近期主题键、歌名与已引用记忆始终合并进选题上下文，即使调用方未在 contextSource 中手动填充。
+    private func enrichContextWithStoreRecentThemes(_ context: SongCompositionContext) -> SongCompositionContext {
+        guard let records = try? store?.list(), !records.isEmpty else { return context }
+        var mergedByKey: [String: SongRecentTheme] = [:]
+        for item in context.recentThemes {
+            let key = item.themeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            if let existing = mergedByKey[key], existing.performedAt >= item.performedAt {
+                continue
+            }
+            mergedByKey[key] = item
+        }
+        for record in records {
+            let key = record.themeKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            let memIDs = record.memoryReferences.map(\.memoryID)
+            let candidate = SongRecentTheme(
+                themeKey: record.themeKey,
+                performedAt: record.lastPerformedAt,
+                title: record.title,
+                usedMemoryIDs: memIDs
+            )
+            if let existing = mergedByKey[key] {
+                let newerDate = max(existing.performedAt, candidate.performedAt)
+                let combinedMemIDs = Array(Set(existing.usedMemoryIDs + candidate.usedMemoryIDs))
+                let chosenTitle = candidate.performedAt >= existing.performedAt
+                    ? (candidate.title ?? existing.title)
+                    : (existing.title ?? candidate.title)
+                mergedByKey[key] = SongRecentTheme(
+                    themeKey: candidate.performedAt >= existing.performedAt ? candidate.themeKey : existing.themeKey,
+                    performedAt: newerDate,
+                    title: chosenTitle,
+                    usedMemoryIDs: combinedMemIDs
+                )
+            } else {
+                mergedByKey[key] = candidate
+            }
+        }
+        var enriched = context
+        enriched.recentThemes = Array(mergedByKey.values).sorted { $0.performedAt > $1.performedAt }
+        return enriched
     }
 }

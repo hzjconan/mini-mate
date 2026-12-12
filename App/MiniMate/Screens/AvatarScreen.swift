@@ -124,6 +124,7 @@ final class AvatarScene {
     @ObservationIgnored private var debugSongOverlayPreviewStartedAt: Date = Date()
     private(set) var debugSimulateSongComposeFailure: Bool = false
     private(set) var debugSongPreviewStatusMessage: String? = nil
+    private(set) var debugSongLastPreviewDraft: SongDraft? = nil
     #endif
     var effectiveSongOverlayPhase: SongCoordinatorPhase {
         #if DEBUG
@@ -2411,6 +2412,22 @@ final class AvatarScene {
     }
 
     #if DEBUG
+    var debugSongInjectedEmotion: UserEmotion? {
+        composition?.debugSongInjectedEmotion
+    }
+
+    var debugSongFixtureMemoriesEnabled: Bool {
+        composition?.debugSongFixtureMemoriesEnabled ?? false
+    }
+
+    func setDebugSongInjectedEmotion(_ emotion: UserEmotion?) {
+        composition?.setDebugSongInjectedEmotion(emotion)
+    }
+
+    func setDebugSongFixtureMemoriesEnabled(_ enabled: Bool) {
+        composition?.setDebugSongFixtureMemoriesEnabled(enabled)
+    }
+
     func setDebugSimulateSongComposeFailure(_ enabled: Bool) {
         debugSimulateSongComposeFailure = enabled
         guard let coordinator = composition?.songCoordinator else { return }
@@ -2431,14 +2448,17 @@ final class AvatarScene {
             debugSongPreviewStatusMessage = "协调器未就绪"
             return
         }
-        debugSongPreviewStatusMessage = "正在试写歌词…"
+        debugSongPreviewStatusMessage = "正在无主题创作预览…"
+        debugSongLastPreviewDraft = nil
         Task { @MainActor [weak self] in
-            let result = await coordinator.previewComposeOnly(transcript: "给我唱一首轻松愉快的歌")
+            let result = await coordinator.previewComposeOnly(transcript: nil)
             guard let self else { return }
             switch result {
             case .success(let draft):
-                self.debugSongPreviewStatusMessage = "写词成功：《\(draft.title)》（\(draft.lyrics.count) 句）"
+                self.debugSongLastPreviewDraft = draft
+                self.debugSongPreviewStatusMessage = "创作成功：《\(draft.title)》· \(draft.themeSource.rawValue) · \(draft.themeKey)"
             case .failure(let error):
+                self.debugSongLastPreviewDraft = nil
                 self.debugSongPreviewStatusMessage = "写词失败：\(error)"
             }
         }
