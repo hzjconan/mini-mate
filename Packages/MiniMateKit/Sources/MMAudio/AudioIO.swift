@@ -277,6 +277,7 @@ struct PlaybackLaneTracker: Sendable {
 public protocol AudioIO: Sendable {
     var input: AsyncStream<AudioChunk> { get }
     func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool) async
+    func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool, envelopeOverride: OutputLevelEnvelope?) async
     func flush() async
     func cancel(turnID: UUID) async
     var outputLevel: AsyncStream<Float> { get }
@@ -304,6 +305,10 @@ public extension AudioIO {
     /// AF-1：默认 `interruptible = true`。
     func enqueue(_ chunk: AudioChunk, turnID: UUID) async {
         await enqueue(chunk, turnID: turnID, interruptible: true)
+    }
+
+    func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool, envelopeOverride: OutputLevelEnvelope?) async {
+        await enqueue(chunk, turnID: turnID, interruptible: interruptible)
     }
 
     var sessionEvents: AsyncStream<AudioSessionEvent> {
@@ -1204,10 +1209,14 @@ public final class AVAudioEngineIO: AudioIO, @unchecked Sendable {
     }
 
     public func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool) async {
+        await enqueue(chunk, turnID: turnID, interruptible: interruptible, envelopeOverride: nil)
+    }
+
+    public func enqueue(_ chunk: AudioChunk, turnID: UUID, interruptible: Bool, envelopeOverride: OutputLevelEnvelope?) async {
         guard !chunk.samples.isEmpty, chunk.sampleRate > 0 else { return }
 
         let lane: PlaybackLane = interruptible ? .interruptible : .nonInterruptible
-        let envelope = OutputLevelEnvelope.build(from: chunk)
+        let envelope = envelopeOverride ?? OutputLevelEnvelope.build(from: chunk)
 
         lifecycleLock.withLock {
             guard let g = graph, let buffer = makePlaybackBuffer(from: chunk) else { return }

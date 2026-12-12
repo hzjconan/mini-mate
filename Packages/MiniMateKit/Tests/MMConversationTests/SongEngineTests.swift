@@ -697,19 +697,21 @@ struct SongEngineTests {
 
     // MARK: - T031: 1a/1b/UI interruption & M_bargein
 
-    @Test("T031/SP-6: 歌曲播放中支持 1a 注视插话打断，waitForSongEnd 返回 .interrupted(.userBargeIn) 且记 M_bargein")
-    func songAllows1aBargeInAndRecordsMBargeInWithoutTurnMetrics() async throws {
+    @Test("T031/SP-6: 歌曲播放中注视期普通说话不打断，仅明确停口令/取消词断播并记 M_bargein")
+    func songIgnoresOrdinarySpeechWhenLookingAndStopsOnlyOnExplicitPhrase() async throws {
         let clock = SongManualClock()
         let audioIO = FakeAudioIO(simulatedPlaybackDelay: .seconds(5), clock: clock)
         let session = SongControlledSession()
         let factory = SongSessionFactoryBox(sessions: [session])
         let tts = FakeTTSProvider(millisecondsPerCharacter: 10, clock: clock)
+        let stopRecognizer = FakeStopPhraseRecognizer(preparedStatus: .idle, clock: clock)
         let recorded = SongRecordedEvents()
         let engine = makeSongHarnessEngine(
             audioIO: audioIO,
             sessionFactory: factory,
             tts: tts,
             clock: clock,
+            stopPhraseRecognizer: stopRecognizer,
             recorded: recorded
         )
         let recorder = SongEventRecorder()
@@ -733,16 +735,24 @@ struct SongEngineTests {
         let waitTask = Task { await engine.waitForSongEnd(songID) }
         #expect(await spinUntil { recorder.count(of: .assistantSpeechStarted) == 1 && !audioIO.enqueuedItems.isEmpty })
 
-        for index in 0..<13 {
+        // 注视期间持续普通人声（>= 250ms）与普通夸赞转写：绝不走 1a 断播
+        for index in 0..<15 {
             audioIO.emitInput(makeSineChunk(dbfs: -15, hostTime: UInt64(9000 + index)))
         }
-        #expect(await spinUntil {
-            recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 1
-                && recorder.count(of: .userSpeechStarted) == 1
-        })
+        #expect(await spinUntilAsync { await engine.processedInputChunkCount() >= 15 })
+        stopRecognizer.emitTranscript("好好听呀", isFinal: false)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.userBargeIn)) == 0)
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 0)
+        #expect(recorder.count(of: .userSpeechStarted) == 0)
+        #expect(audioIO.flushCount == 0)
+
+        // 明确说取消/停播词（如“别唱了”）→ 立即断播并记 M_bargein
+        stopRecognizer.emitTranscript("别唱了", isFinal: false)
         let outcome = await waitTask.value
-        #expect(outcome == .interrupted(.userBargeIn))
+        #expect(outcome == .interrupted(.stopPhrase))
         #expect(audioIO.flushCount >= 1)
+        #expect(recorder.count(of: .assistantSpeechInterrupted(.stopPhrase)) == 1)
         #expect(recorder.count(of: .assistantAction(.nod)) == 0)
         #expect(recorded.turns.isEmpty)
 

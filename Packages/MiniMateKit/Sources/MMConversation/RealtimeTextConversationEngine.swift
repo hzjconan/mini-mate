@@ -153,6 +153,7 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     private let actor: EngineActor
     private let replyHoldTaskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private let mouthSpeakingSequenceLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    private let songComposingSequenceLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
     public convenience init(
         audioIO: any AudioIO,
@@ -300,7 +301,11 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
     }
 
     public func setSongComposing(_ composing: Bool) {
-        Task { await actor.setSongComposing(composing) }
+        let seq = songComposingSequenceLock.withLock { s -> UInt64 in
+            s &+= 1
+            return s
+        }
+        Task { await actor.setSongComposing(composing, sequence: seq) }
     }
 
     public func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
@@ -600,6 +605,7 @@ private actor EngineActor {
     private var songContextSyncStatus: GreetingContextSyncStatus = .notNeeded
     private var lastSongOrigin: SongPerformanceOrigin?
     private var isSongComposingCueActive = false
+    private var lastSongComposingSequence: UInt64 = 0
     private var songEndWaiters: [UUID: [CheckedContinuation<SongPerformanceOutcome?, Never>]] = [:]
     private var activeSongIDs: Set<UUID> = []
     private var completedSongOutcomes: [UUID: SongPerformanceOutcome] = [:]
@@ -1018,6 +1024,10 @@ private actor EngineActor {
         emitCurrentDiagnostics(force: true)
     }
 
+    private func isSongPlaybackTurn(_ turnID: UUID) -> Bool {
+        runtimes[turnID]?.songID != nil
+    }
+
     func setUserLookingAtScreen(_ isLooking: Bool?) async {
         let now = clock.now.timeIntervalSince1970
         gazeTracker.update(isLooking: isLooking, at: now)
@@ -1025,12 +1035,14 @@ private actor EngineActor {
             at: now,
             graceDuration: config.bargeInParams.gazeGraceDuration
         )
+        let isPlayingSong = turnCoordinator.activeTurnID.map { isSongPlaybackTurn($0) } ?? false
         if isMuted, !effectiveLooking {
             mutedWakeBuffer.clear()
             if isStopPhraseListening || isStopPhraseWindowStarting {
                 await stopStopPhraseWindow()
             }
         } else if playbackActive,
+                  !isPlayingSong,
                   (isStopPhraseListening || isStopPhraseWindowStarting),
                   effectiveLooking
         {
@@ -1370,7 +1382,11 @@ private actor EngineActor {
         return nil
     }
 
-    func setSongComposing(_ composing: Bool) {
+    func setSongComposing(_ composing: Bool, sequence: UInt64 = 0) {
+        if sequence > 0 {
+            guard sequence >= lastSongComposingSequence else { return }
+            lastSongComposingSequence = sequence
+        }
         if composing {
             guard isStarted, !isStopping, !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return }
             guard !isSongComposingCueActive else { return }
@@ -2282,8 +2298,10 @@ private actor EngineActor {
             at: now,
             graceDuration: config.bargeInParams.gazeGraceDuration
         )
+        // 011 高宽容度演唱保护：唱歌期间不走 1a 普通说话声学打断，无论是否注视都仅在命中明确停口令/取消词时断播。
+        let useExplicitStopPhraseOnly = isSongPlaybackTurn(activeTurnID)
 
-        if isLooking {
+        if isLooking && !useExplicitStopPhraseOnly {
             // 1a 轨：注视小瓜 + 播放期声学打断（≥ 250 ms）
             if isStopPhraseListening || isStopPhraseWindowStarting {
                 await stopStopPhraseWindow()
@@ -2323,7 +2341,7 @@ private actor EngineActor {
                 return
             }
         } else {
-            // 1b 轨：未注视小瓜 + 端侧中文停口令（PV-1 严禁上传云端）
+            // 1b 轨：未注视小瓜或唱歌期间，仅端侧明确停口令/取消词断播（PV-1 严禁上传云端）
             bargeInDetector.reset()
             updateGateState(resolvedClosedGateState())
             var didStartWindowNow = false
@@ -2339,10 +2357,10 @@ private actor EngineActor {
                   inputDiscardDepth == 0,
                   playbackActive,
                   turnCoordinator.activeTurnID == activeTurnID,
-                  !gazeTracker.isEffectivelyLooking(
+                  (useExplicitStopPhraseOnly || !gazeTracker.isEffectivelyLooking(
                       at: clock.now.timeIntervalSince1970,
                       graceDuration: config.bargeInParams.gazeGraceDuration
-                  )
+                  ))
             else {
                 emitCurrentDiagnostics()
                 return
@@ -2561,9 +2579,11 @@ private actor EngineActor {
         isStopPhraseWindowStarting = true
         defer { isStopPhraseWindowStarting = false }
 
-        // 1A 推荐态：1b 识别词表覆盖 纯停播词 ∪ 静音词，命中后仅停播不进持续静音
+        // 1A 推荐态：1b 识别词表覆盖 纯停播词 ∪ 静音词；唱歌期间额外纳入明确喊停词（别唱了/不要唱了等）
+        let isSongTurn = isSongPlaybackTurn(expectedTurnID)
+        let basePhrases = config.bargeInParams.stopPhrases + config.voiceCommandParams.mutePhrases
         let combined1bPhrases = Self.deduplicated(
-            config.bargeInParams.stopPhrases + config.voiceCommandParams.mutePhrases
+            isSongTurn ? (basePhrases + SongCancelIntentMatcher.cancelPhrases) : basePhrases
         )
         let playbackWindowStartedAt = clock.now.timeIntervalSince1970
         await recognizer.startListening(phrases: combined1bPhrases, contextualStrings: combined1bPhrases)
@@ -2580,10 +2600,10 @@ private actor EngineActor {
             && inputDiscardDepth == 0
             && playbackActive
             && turnCoordinator.activeTurnID == expectedTurnID
-            && !gazeTracker.isEffectivelyLooking(
+            && (isSongTurn || !gazeTracker.isEffectivelyLooking(
                 at: clock.now.timeIntervalSince1970,
                 graceDuration: config.bargeInParams.gazeGraceDuration
-            )
+            ))
 
         guard stillAllowed else {
             isStopPhraseListening = false
@@ -3772,6 +3792,8 @@ private actor EngineActor {
         }
         if playbackActive {
             guard let activeTurnID = turnCoordinator.activeTurnID else { return }
+            // 唱歌期间忽略服务端普通说话打断，仅响应明确停口令/UI 打断
+            guard !isSongPlaybackTurn(activeTurnID) else { return }
             let eligibility = await evaluateBargeInEligibility(turnID: activeTurnID)
             guard eligibility.eligible,
                   isStarted,
@@ -4240,6 +4262,7 @@ private actor EngineActor {
         let totalDuration = (item.audio.duration.isFinite && item.audio.duration > 0)
             ? item.audio.duration
             : computedDuration
+        let fullSingingEnvelope = OutputLevelEnvelope.buildForSinging(from: item.audio.chunk)
         var remaining = totalDuration
         runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
 
@@ -4258,6 +4281,9 @@ private actor EngineActor {
                 sampleRate: sampleRate,
                 hostTime: item.audio.chunk.hostTime
             )
+            let chunkStartTime = Double(offset) / Double(sampleRate)
+            let subDuration = subChunk.duration.isFinite ? max(0, subChunk.duration) : 0
+            let chunkEnvelope = fullSingingEnvelope.slice(fromTime: chunkStartTime, duration: subDuration)
             if !didStartSong {
                 didStartSong = true
                 playbackActive = true
@@ -4275,7 +4301,12 @@ private actor EngineActor {
                     emit(.assistantAction(opening))
                 }
             }
-            await audioIO.enqueue(subChunk, turnID: turnID, interruptible: true)
+            await audioIO.enqueue(
+                subChunk,
+                turnID: turnID,
+                interruptible: true,
+                envelopeOverride: chunkEnvelope.isEmpty ? nil : chunkEnvelope
+            )
             guard turnCoordinator.isActive(turnID), !Task.isCancelled else {
                 cancelSongClosingActionTask(for: turnID)
                 runtimes[turnID]?.activeSentenceRemaining = nil
@@ -4290,7 +4321,6 @@ private actor EngineActor {
                     scheduleSongClosingAction(turnID: turnID, action: closing, totalDuration: totalDuration)
                 }
             }
-            let subDuration = subChunk.duration.isFinite ? max(0, subChunk.duration) : 0
             remaining = max(0, remaining - subDuration)
             runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
             offset = end
@@ -4466,6 +4496,10 @@ private actor EngineActor {
             runtimes[turnID]?.activeSentenceRemaining = nil
             await waitForTurnPlaybackEndCancellable(turnID: turnID)
             if turnCoordinator.isActive(turnID) {
+                if latestOutputLevel > 0 {
+                    latestOutputLevel = 0
+                    emit(.assistantAudioLevel(0))
+                }
                 completeSentenceActionSchedule(turnID: turnID)
                 return .completed
             }
@@ -4555,6 +4589,10 @@ private actor EngineActor {
                 )
                 await waitForTurnPlaybackEndCancellable(turnID: turnID)
                 if turnCoordinator.isActive(turnID) {
+                    if latestOutputLevel > 0 {
+                        latestOutputLevel = 0
+                        emit(.assistantAudioLevel(0))
+                    }
                     completeSentenceActionSchedule(turnID: turnID)
                     return .completed
                 }

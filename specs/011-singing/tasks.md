@@ -96,11 +96,11 @@ description: "011 小瓜唱歌的任务列表"
 
 **Independent Test**：quickstart 第 3 节。
 
-- [ ] T040 [P] [US1] `SongCoordinatorTests.swift`：CO-2 转写等待 / 超时、CO-4 并发忽略、CO-5 各取消源不写歌本不播说明、CO-6 失败说明与忙时静默、CO-7 首块后入库与完成标记、CO-9 动作映射、CO-10 思考姿态时延（fake clock）（先写）
-- [ ] T041 [US1] `Kit/Sources/MMConversation/Song/SongCoordinator.swift`：实现 CO-1–CO-7、CO-9、CO-10 与 `SongDiagnostics`
-- [ ] T042 [US1] `App/MiniMate/AppComposition.swift`：计算 `SongCapability`；能力可用时把 `SongInstructions.text` 追加进 `extraInstructions`；组装 composer（独立 TextLLM 实例，遥测标记 song）、renderer、`FileSongBookStore`、coordinator；`contextSource` 在 MainActor 读取 MemoryStore 并转换为值类型
-- [ ] T043 [US1] `App/MiniMate/Screens/AvatarScreen.swift`：事件循环转发相关事件给 coordinator；静音、离页、后台、停止会话时 `cancel`
-- [ ] T044 [P] [US1] `ConversationDebugPanel.swift`：唱歌分组（capability、phase、分段耗时、来源、违规、sync 状态、模拟创作失败开关、唱歌预览 / 创作预览按钮）
+- [x] T040 [P] [US1] `SongCoordinatorTests.swift`：CO-2 转写等待 / 超时、CO-4 并发忽略、CO-5 各取消源不写歌本不播说明、CO-6 失败说明与忙时静默、CO-7 首块后入库与完成标记、CO-9 动作映射、CO-10 思考姿态时延（fake clock）（先写）
+- [x] T041 [US1] `Kit/Sources/MMConversation/Song/SongCoordinator.swift`：实现 CO-1–CO-7、CO-9、CO-10 与 `SongDiagnostics`
+- [x] T042 [US1] `App/MiniMate/AppComposition.swift`：计算 `SongCapability`；能力可用时把 `SongInstructions.text` 追加进 `extraInstructions`；组装 composer（独立 TextLLM 实例，遥测标记 song）、renderer、`FileSongBookStore`、coordinator；`contextSource` 在 MainActor 读取 MemoryStore 并转换为值类型
+- [x] T043 [US1] `App/MiniMate/Screens/AvatarScreen.swift`：事件循环转发相关事件给 coordinator；静音、离页、后台、停止会话时 `cancel`
+- [x] T044 [P] [US1] `ConversationDebugPanel.swift`：唱歌分组（capability、phase、分段耗时、来源、违规、sync 状态、模拟创作失败开关、唱歌预览 / 创作预览按钮）
 - [ ] T045 [US1] 真机 R3：记录 `<cmd:sing>` 与最终转写时间差 10 次，回写 `transcriptWait` 与 research
 - [ ] T046 [US1] 真机执行 quickstart 3.1–3.4（SC-001 / 002 / 006 / 010，R2 / R5 / R8），结果写入 `research.md`；R2 不达标时只调整说明文案并重测
 

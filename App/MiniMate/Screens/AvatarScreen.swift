@@ -110,6 +110,75 @@ final class AvatarScene {
     private(set) var greetingDebugPreviewStatusMessage: String?
     private var greetingDebugPreviewRequestSequence = 0
 
+    // MARK: - 011 唱歌编排只读状态
+    private(set) var songDiagnostics: SongDiagnostics = SongDiagnostics()
+    #if DEBUG
+    var debugSongOverlayPhaseOverride: SongCoordinatorPhase? = nil {
+        didSet {
+            if debugSongOverlayPhaseOverride == .performing {
+                debugSongOverlayPreviewStartedAt = Date()
+            }
+            syncSingingActiveToStateMachine()
+        }
+    }
+    @ObservationIgnored private var debugSongOverlayPreviewStartedAt: Date = Date()
+    private(set) var debugSimulateSongComposeFailure: Bool = false
+    private(set) var debugSongPreviewStatusMessage: String? = nil
+    #endif
+    var effectiveSongOverlayPhase: SongCoordinatorPhase {
+        #if DEBUG
+        return debugSongOverlayPhaseOverride ?? songDiagnostics.phase
+        #else
+        return songDiagnostics.phase
+        #endif
+    }
+    var effectiveSongOverlayTitle: String? {
+        #if DEBUG
+        if debugSongOverlayPhaseOverride == .performing, songDiagnostics.activeSongLyrics.isEmpty {
+            return "窗边的微风"
+        }
+        #endif
+        return songDiagnostics.lastDraftTitle
+    }
+    var effectiveSongOverlayLyrics: [String] {
+        #if DEBUG
+        if debugSongOverlayPhaseOverride == .performing, songDiagnostics.activeSongLyrics.isEmpty {
+            return [
+                "微风轻轻吹过窗台",
+                "暖暖阳光照在肩头",
+                "小瓜陪你慢慢往前",
+                "今天也要开开心心",
+            ]
+        }
+        #endif
+        return songDiagnostics.activeSongLyrics
+    }
+    var effectiveSongOverlayDuration: TimeInterval? {
+        #if DEBUG
+        if debugSongOverlayPhaseOverride == .performing, songDiagnostics.activeSongLyrics.isEmpty {
+            return 16.0
+        }
+        #endif
+        return songDiagnostics.activeSongDuration
+    }
+    var effectiveSongOverlayStartedAt: Date? {
+        #if DEBUG
+        if debugSongOverlayPhaseOverride == .performing, songDiagnostics.activeSongLyrics.isEmpty {
+            return debugSongOverlayPreviewStartedAt
+        }
+        #endif
+        return songDiagnostics.activeSongStartedAt
+    }
+    var isSongActive: Bool {
+        songDiagnostics.phase != .idle
+    }
+    @ObservationIgnored private var songDiagnosticsTask: Task<Void, Never>?
+    @ObservationIgnored private var songEventContinuation: AsyncStream<ConversationEvent>.Continuation?
+    @ObservationIgnored private var songEventForwardingTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSyncedSongReadiness: SongEngineReadiness?
+    @ObservationIgnored private var lastSyncedSongContextSyncStatus: GreetingContextSyncStatus?
+    @ObservationIgnored private var lastSyncedSingingActive: Bool?
+
     #if DEBUG
     // DEBUG 临时 TTS 网络探针状态；根因确认并修复后应移除。
     private(set) var isRunningTTSNetworkProbe: Bool = false
@@ -346,6 +415,9 @@ final class AvatarScene {
         self.stateMachine = composition.makeEmotionStateMachine()
         syncReactionCooldownToStateMachine()
         syncPoutSettingsToStateMachine()
+        startSongDiagnosticsObserver(coordinator: composition.songCoordinator)
+        syncSongReadiness()
+        syncSingingActiveToStateMachine()
     }
 
     func load() async {
@@ -459,6 +531,7 @@ final class AvatarScene {
                 guard let self else { return }
                 self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
                 self.applyPowerProfileIfNeeded()
+                self.syncSongReadiness()
             }
         )
         perceptionTask = Task { [weak self] in
@@ -544,6 +617,8 @@ final class AvatarScene {
         #if DEBUG
         cancelTTSNetworkProbe()
         #endif
+        composition?.beginBackgroundSongGraceIfNeeded()
+        syncSongReadiness()
         await stopConversation()
         guard sceneLifecycle.allowsBackgroundWork(generation: backgroundGeneration) else { return }
         composition?.limitBackgroundMemoryWork()
@@ -613,7 +688,9 @@ final class AvatarScene {
         }
         firstGreetingFailureCount = 0
         lastFirstGreetingFailureAt = nil
+        composition?.endBackgroundSongGraceIfNeeded()
         composition?.recoverMemory()
+        syncSongReadiness()
         if perceptionTask != nil {
             setIdleTimerDisabled(true)
         } else {
@@ -860,7 +937,7 @@ final class AvatarScene {
         return PresenceInputs(
             isFaceTracked: isFaceTracked,
             isAssistantSpeaking: isEventAssistantSpeaking || engineSpeaking,
-            isUserTurnActive: isEventUserTurnActive || engineTurnActive,
+            isUserTurnActive: isEventUserTurnActive || engineTurnActive || isSongActive,
             isDebugPanelPresented: isDebugPanelPresented,
             isPhotoFlowActive: photoFlowCoordinator.isPhotoFlowActive
         )
@@ -1126,6 +1203,7 @@ final class AvatarScene {
         refreshSystemPowerState(reapplyProfile: false, refreshDiagnosticsIfPresented: false)
         applyPowerProfileIfNeeded()
         evaluateFirstGreetingTrigger()
+        syncSongReadiness()
     }
 
     func handleScreenDisappear() {
@@ -1138,6 +1216,7 @@ final class AvatarScene {
         }
         usesAwayBackground = false
         lastAppliedPowerProfile = nil
+        syncSongReadiness()
         if !isDebugPanelPresented {
             #if DEBUG
             cancelTTSNetworkProbe()
@@ -1478,6 +1557,9 @@ final class AvatarScene {
         }
         conversationDiagnostics = diagnostics
         lastGreetingConnectionState = diagnostics.connectionState
+        let songCoordinator = composition.songCoordinator!
+        Task { await songCoordinator.attachEngine(engine) }
+        syncSongReadiness()
         startConversationStreamTasks(engine: engine)
         evaluateFirstGreetingTrigger()
     }
@@ -1488,6 +1570,10 @@ final class AvatarScene {
         isStartingConversation = false
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
+        songEventContinuation?.finish()
+        songEventContinuation = nil
+        songEventForwardingTask?.cancel()
+        songEventForwardingTask = nil
         firstGreetingTask?.cancel()
         firstGreetingTask = nil
         conversationStreamTask = nil
@@ -1496,6 +1582,12 @@ final class AvatarScene {
         turnRecorder = nil
         photoFlowCoordinator.attachConversationAudio(audioIO: nil, presetPlayer: nil)
         isConversationRunning = false
+        lastSyncedSongReadiness = nil
+        lastSyncedSongContextSyncStatus = nil
+        if let songCoordinator = composition?.songCoordinator {
+            Task { await songCoordinator.detachEngine() }
+        }
+        syncSongReadiness()
         conversationStatusMessage = nil
         isEventAssistantSpeaking = false
         isEventUserTurnActive = false
@@ -1690,11 +1782,52 @@ final class AvatarScene {
         evaluateFirstGreetingTrigger()
     }
 
+    private static func isSongCoordinatorRelevant(_ event: ConversationEvent) -> Bool {
+        switch event {
+        case .userSpeechStarted,
+             .userTranscript,
+             .userEmotion,
+             .assistantText,
+             .assistantSpeechEnded,
+             .assistantSpeechInterrupted,
+             .gateStateChanged,
+             .assistantCommand:
+            return true
+        case .userSpeechEnded,
+             .assistantSpeechStarted,
+             .assistantEmotion,
+             .assistantAction,
+             .assistantAudioLevel,
+             .assistantCue,
+             .assistantCueEnded,
+             .assistantReplyDiscarded,
+             .connectionStateChanged:
+            return false
+        }
+    }
+
     private func startConversationStreamTasks(
         engine: any ConversationEngine & ConversationEngineDiagnostics
     ) {
         conversationStreamTask?.cancel()
         conversationDiagnosticsTask?.cancel()
+        songEventContinuation?.finish()
+        songEventContinuation = nil
+        songEventForwardingTask?.cancel()
+        songEventForwardingTask = nil
+        lastSyncedSongReadiness = nil
+        lastSyncedSongContextSyncStatus = nil
+
+        if let songCoordinator = composition?.songCoordinator {
+            let (songStream, songCont) = AsyncStream<ConversationEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
+            songEventContinuation = songCont
+            songEventForwardingTask = Task {
+                for await event in songStream {
+                    if Task.isCancelled { break }
+                    await songCoordinator.feed(event)
+                }
+            }
+        }
 
         let events = engine.events
         let diagnostics = engine.diagnostics
@@ -1703,6 +1836,9 @@ final class AvatarScene {
             for await event in events {
                 guard let self, !Task.isCancelled else { break }
                 self.photoFlowCoordinator.feedConversationEvent(event)
+                if Self.isSongCoordinatorRelevant(event) {
+                    self.songEventContinuation?.yield(event)
+                }
                 self.enqueueConversationItem(.event(event))
             }
         }
@@ -1718,6 +1854,14 @@ final class AvatarScene {
                 if snapshot.turnPhase != self.lastObservedTurnPhase {
                     self.lastObservedTurnPhase = snapshot.turnPhase
                     self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
+                }
+                self.syncSongReadiness()
+                if let songCoordinator = self.composition?.songCoordinator,
+                   self.lastSyncedSongContextSyncStatus != snapshot.songContextSyncStatus
+                {
+                    self.lastSyncedSongContextSyncStatus = snapshot.songContextSyncStatus
+                    let status = snapshot.songContextSyncStatus
+                    Task { await songCoordinator.updateContextSyncStatus(status) }
                 }
                 self.mergeCompletedConversationMetrics(from: snapshot)
                 self.evaluateFirstGreetingTrigger()
@@ -2190,8 +2334,116 @@ final class AvatarScene {
         conversationEngine?.setMuted(muted)
         if muted {
             photoFlowCoordinator.sendControl(.muted)
+            if let songCoordinator = composition?.songCoordinator {
+                Task { await songCoordinator.cancel(reason: .muted) }
+            }
         }
     }
+
+    // MARK: - 011 唱歌编排接入与调试动作
+
+    private func startSongDiagnosticsObserver(coordinator: SongCoordinator) {
+        songDiagnosticsTask?.cancel()
+        songDiagnosticsTask = Task { [weak self] in
+            let stream = await coordinator.makeDiagnosticsStream()
+            for await snapshot in stream {
+                guard let self, !Task.isCancelled else { break }
+                let wasActive = self.songDiagnostics.phase != .idle
+                self.songDiagnostics = snapshot
+                self.syncSingingActiveToStateMachine()
+                let isActiveNow = snapshot.phase != .idle
+                if wasActive != isActiveNow {
+                    self.evaluatePresenceTier(at: self.clock.now.timeIntervalSinceReferenceDate)
+                }
+            }
+        }
+    }
+
+    private func syncSingingActiveToStateMachine() {
+        let isSinging = effectiveSongOverlayPhase == .performing
+        guard lastSyncedSingingActive != isSinging else { return }
+        lastSyncedSingingActive = isSinging
+        if let ruleBased = stateMachine as? RuleBasedEmotionStateMachine {
+            Task { await ruleBased.setSingingActive(isSinging) }
+        }
+    }
+
+    private func syncSongReadiness() {
+        guard let coordinator = composition?.songCoordinator else { return }
+        let isMuted: Bool
+        let isGazePaused: Bool
+        switch conversationDiagnostics.gateState {
+        case .muted:
+            isMuted = true
+            isGazePaused = false
+        case .paused:
+            isMuted = false
+            isGazePaused = true
+        case .closed, .open:
+            isMuted = false
+            isGazePaused = false
+        }
+        let isConnected: Bool
+        if case .connected = conversationDiagnostics.connectionState {
+            isConnected = true
+        } else {
+            isConnected = false
+        }
+        let readiness = SongEngineReadiness(
+            isEngineAttached: conversationEngine != nil && isConversationRunning,
+            isAvatarScreenVisible: isAvatarScreenVisible,
+            isAppActive: isSceneActive,
+            isTurnIdle: conversationDiagnostics.turnPhase == .idle,
+            isMuted: isMuted,
+            isGazePaused: isGazePaused,
+            isConnected: isConnected,
+            isOffline: conversationDiagnostics.offlineStatus != .inactive,
+            isPhotoFlowActive: photoFlowCoordinator.isPhotoFlowActive
+        )
+        guard readiness != lastSyncedSongReadiness else { return }
+        lastSyncedSongReadiness = readiness
+        Task { await coordinator.updateEngineReadiness(readiness) }
+    }
+
+    func cancelSongPreparation() {
+        guard let coordinator = composition?.songCoordinator else { return }
+        Task { await coordinator.cancel(reason: .userCancelled) }
+    }
+
+    #if DEBUG
+    func setDebugSimulateSongComposeFailure(_ enabled: Bool) {
+        debugSimulateSongComposeFailure = enabled
+        guard let coordinator = composition?.songCoordinator else { return }
+        Task { await coordinator.setSimulateCompositionFailure(enabled) }
+    }
+
+    func triggerDebugSongPreview() {
+        guard let coordinator = composition?.songCoordinator else {
+            debugSongPreviewStatusMessage = "协调器未就绪"
+            return
+        }
+        debugSongPreviewStatusMessage = "已触发唱歌预览…"
+        Task { await coordinator.triggerDebugPreview(origin: .debugPreview) }
+    }
+
+    func triggerDebugSongComposeOnly() {
+        guard let coordinator = composition?.songCoordinator else {
+            debugSongPreviewStatusMessage = "协调器未就绪"
+            return
+        }
+        debugSongPreviewStatusMessage = "正在试写歌词…"
+        Task { @MainActor [weak self] in
+            let result = await coordinator.previewComposeOnly(transcript: "给我唱一首轻松愉快的歌")
+            guard let self else { return }
+            switch result {
+            case .success(let draft):
+                self.debugSongPreviewStatusMessage = "写词成功：《\(draft.title)》（\(draft.lyrics.count) 句）"
+            case .failure(let error):
+                self.debugSongPreviewStatusMessage = "写词失败：\(error)"
+            }
+        }
+    }
+    #endif
 
     func setPreviewingMutePosture(_ enabled: Bool) {
         if enabled {
@@ -2506,6 +2758,7 @@ final class AvatarScene {
         }
 
         let headRotation = freezeIdle ? .zero : latestPose.headRotation
+        let bodyRotation = freezeIdle ? .zero : latestPose.bodyRotation
         let eyeTarget = freezeIdle ? .zero : latestPose.eyeTarget
         let earDroop: Float = freezeIdle ? 0 : max(latestPose.earDroop, isPreviewingMutePosture ? 1.0 : 0.0)
         let pose = AvatarPose(
@@ -2513,7 +2766,8 @@ final class AvatarScene {
             headRotation: headRotation,
             eyeTarget: eyeTarget,
             action: action,
-            earDroop: earDroop
+            earDroop: earDroop,
+            bodyRotation: bodyRotation
         )
         renderer.apply(pose)
         let currentPlayingAction = renderer.playingAction
@@ -2650,6 +2904,21 @@ struct AvatarScreen: View {
         }
         .overlay {
             PhotoFlowOverlaysView(coordinator: scene.photoFlowCoordinator)
+        }
+        .overlay {
+            SongOverlaysView(
+                phase: scene.effectiveSongOverlayPhase,
+                songEmotion: scene.songDiagnostics.activeSongEmotion,
+                songTitle: scene.effectiveSongOverlayTitle,
+                songLyrics: scene.effectiveSongOverlayLyrics,
+                songDuration: scene.effectiveSongOverlayDuration,
+                songStartedAt: scene.effectiveSongOverlayStartedAt,
+                thermalState: scene.thermalState,
+                isLowPowerMode: scene.isLowPowerModeEnabled,
+                onCancelPreparation: {
+                    scene.cancelSongPreparation()
+                }
+            )
         }
         .overlay(alignment: .top) {
             VStack(spacing: 6) {

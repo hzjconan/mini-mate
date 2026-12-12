@@ -547,4 +547,94 @@ struct AvatarCueTests {
         #expect(await sm.state.kind == .attending)
         #expect(await sm.state.heldCue == nil)
     }
+
+    // MARK: - 011 等待谱曲动态思考循环与唱歌自然律动
+
+    @Test("011 等待谱曲思考提示：2.4s 后切入动态构思头眼与上身微晃、保持闭合嘴形、周期触发轻动作，且不影响短时 .thinking")
+    func composingThinkingCueDynamicPonderAndPeriodicActions() async {
+        let clock = CueManualClock(seconds: 300.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 300.0)
+
+        let composingCue = AvatarCue(emotion: .gentle, action: .thinking, hold: true)
+        clock.set(301.0)
+        await sm.handle(ConversationEvent.assistantCue(composingCue))
+
+        // 首帧播放 .thinking，2.4s 内保持静态初始思考姿态且 bodyRotation 为 0
+        let poseStart = await sm.pose(at: 301.0)
+        #expect(poseStart.action == .play(.thinking))
+        #expect(poseStart.bodyRotation == .zero)
+
+        // 2.4s 后平滑进入动态构思循环：不同时间点头角、视线与上身姿态自然变化，且嘴部全部形态键仍归零
+        clock.set(305.0)
+        let posePonderA = await sm.pose(at: 305.0)
+        clock.set(307.2)
+        let posePonderB = await sm.pose(at: 307.2)
+        #expect(simd_length(posePonderA.bodyRotation) > 0.005)
+        #expect(simd_length(posePonderA.headRotation - posePonderB.headRotation) > 0.02)
+        #expect(simd_length(posePonderA.eyeTarget - posePonderB.eyeTarget) > 0.05)
+        for key in posePonderA.expressionWeights.keys {
+            #expect(!key.hasPrefix("mouth") && !key.hasPrefix("jaw") && key != "tongueOut")
+        }
+
+        // 9.0s 首次触发轻量 .nod，再过 9.5s 触发 .thinking
+        clock.set(310.0)
+        let poseNod = await sm.pose(at: 310.0)
+        #expect(poseNod.action == .play(.nod))
+
+        clock.set(319.5)
+        let poseReThink = await sm.pose(at: 319.5)
+        #expect(poseReThink.action == .play(.thinking))
+
+        // 结束谱曲提示后，短时闲聊 .thinking 仍保持静态姿态与零上身旋转
+        clock.set(320.0)
+        await sm.handle(ConversationEvent.assistantCueEnded)
+        clock.set(320.5)
+        await sm.handle(ConversationEvent.userSpeechStarted)
+        clock.set(321.0)
+        await sm.handle(ConversationEvent.userSpeechEnded)
+        #expect(await sm.state.kind == .thinking)
+        clock.set(325.0)
+        let shortThinkPose = await sm.pose(at: 325.0)
+        #expect(shortThinkPose.bodyRotation == .zero)
+        #expect(abs(shortThinkPose.eyeTarget.y - RuleBasedEmotionStateMachine.thinkingEyeTarget.y) < 1e-4)
+    }
+
+    @Test("011 唱歌自然律动：演唱期驱动上身微晃与身动眼稳头部点拍、随音量增强并呼应眉眼，结束后归零")
+    func singingGrooveDrivesBodyAndGazeStableHeadMotion() async {
+        let clock = CueManualClock(seconds: 400.0)
+        let sm = RuleBasedEmotionStateMachine(clock: clock, random: { 0.5 })
+        await enterAttending(sm, clock: clock, at: 400.0)
+
+        // 用户人脸偏向右侧，验证唱歌期间仍保持视线追踪
+        clock.set(401.0)
+        await sm.handle(makeFaceFeature(at: 401.0, position: SIMD3<Float>(0.18, 0, 0.5)))
+
+        clock.set(401.5)
+        await sm.handle(ConversationEvent.assistantSpeechStarted)
+        await sm.handle(ConversationEvent.assistantEmotion(.happy))
+        await sm.setSingingActive(true)
+
+        // 低音量前奏阶段：已有柔和上身轻晃，同时保持看向右侧用户
+        clock.set(402.5)
+        await sm.handle(ConversationEvent.assistantAudioLevel(0.0))
+        let introPose = await sm.pose(at: 402.5)
+        let introBodyMag = simd_length(introPose.bodyRotation)
+        #expect(introBodyMag > 0.01)
+        #expect(introPose.headRotation.y > 0.15)
+
+        // 高音量唱段：上身振幅随音量增大，且出现眉眼轻度呼应
+        clock.set(402.55)
+        await sm.handle(ConversationEvent.assistantAudioLevel(0.95))
+        let loudPose = await sm.pose(at: 402.55)
+        #expect(simd_length(loudPose.bodyRotation) > introBodyMag)
+        #expect((loudPose.expressionWeights["cheekSquintLeft"] ?? 0) >= 0.08)
+        #expect((loudPose.expressionWeights["browInnerUp"] ?? 0) >= 0.07)
+
+        // 演唱结束或关闭 singingActive 后，上身立即归零
+        await sm.setSingingActive(false)
+        clock.set(403.0)
+        let nonSingingPose = await sm.pose(at: 403.0)
+        #expect(nonSingingPose.bodyRotation == .zero)
+    }
 }

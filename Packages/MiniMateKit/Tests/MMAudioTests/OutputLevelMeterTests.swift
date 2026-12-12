@@ -384,4 +384,36 @@ struct OutputLevelMeterTests {
         tracker.flushInterruptible()
         #expect(tracker.rawOutputLevel(at: 20.01) == 0.0)
     }
+
+    @Test("011 buildForSinging 拉开小O↔大O张合动态、无过渡残影区并压制尾奏")
+    func singingEnvelopeContrastAndOutroSuppression() {
+        // 构造：高声人声（-12 dBFS @ 600 Hz）+ 句内短气口（0.25s, -26 dBFS @ 600 Hz）+ 高声人声 + 1 秒轻伴奏尾奏（-26 dBFS @ 180 Hz）
+        let vocal1 = synthSineSamples(dbfs: -12.0, duration: 0.4, frequency: 600)
+        let dip = synthSineSamples(dbfs: -26.0, duration: 0.25, frequency: 600)
+        let vocal2 = synthSineSamples(dbfs: -12.0, duration: 0.4, frequency: 600)
+        let outro = synthSineSamples(dbfs: -26.0, duration: 1.0, frequency: 180)
+        let combined = vocal1 + dip + vocal2 + outro
+
+        let env = OutputLevelEnvelope.buildForSinging(samples: combined, sampleRate: 24_000)
+        #expect(!env.isEmpty)
+
+        // 全曲绝不落在 (0, 0.24) 的 ω+O 残影过渡区
+        for level in env.levels {
+            #expect(level == 0.0 || level >= 0.24)
+        }
+
+        // 人声峰值大 O（>= 0.78），句内短气口保持小 O 托底（≈ 0.24）不掉回 ω 嘴
+        #expect(env.level(atOffset: 0.20) >= 0.78)
+        #expect(env.level(atOffset: 0.52) >= 0.24 && env.level(atOffset: 0.52) <= 0.30)
+        #expect(env.level(atOffset: 0.85) >= 0.78)
+
+        // 尾奏后半段干脆归零，避免唱完后长时间张嘴
+        #expect(env.level(atOffset: 1.50) == 0.0)
+        #expect(env.trailingLevel == 0.0)
+
+        // slice 切片与整曲包络一致
+        let sliced = env.slice(fromTime: 0.75, duration: 0.20)
+        #expect(!sliced.isEmpty)
+        #expect(sliced.level(atOffset: 0.10) >= 0.78)
+    }
 }

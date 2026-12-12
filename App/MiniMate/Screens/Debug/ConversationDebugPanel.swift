@@ -48,6 +48,10 @@ struct ConversationDebugPanel: View {
                 greetingRows
 
                 Divider()
+                DebugSubsectionHeader("小瓜唱歌（011）")
+                songRows
+
+                Divider()
                 DebugSubsectionHeader("对话保存")
                 savedTurnsRows
                 #endif
@@ -249,6 +253,108 @@ struct ConversationDebugPanel: View {
         Text("预览不消费首次机会，但会记录本次预览问题 ID；定向题仅用于 SC-006 诊断验收；重置用于真机重新验收 AT-1…AT-7。")
             .font(.caption2)
             .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var songRows: some View {
+        let diag = scene.songDiagnostics
+        LabeledContent("能力状态", value: songCapabilityLabel(diag.capability))
+        LabeledContent("当前阶段", value: songPhaseLabel(diag.phase))
+        LabeledContent("最近来源 / 歌名", value: "\(diag.lastRequiredSource?.rawValue ?? "—") · \(diag.lastDraftTitle ?? "—")")
+        LabeledContent(
+            "分段耗时",
+            value: "写词 \(formatSongMs(diag.lastComposeMs)) · 生成 \(formatSongMs(diag.lastRenderMs)) · 首音 \(formatSongMs(diag.lastCommandToFirstAudioMs))"
+        )
+        LabeledContent("上下文同步", value: greetingSyncLabel(scene.conversationDiagnostics.songContextSyncStatus))
+        LabeledContent(
+            "唱歌上下文 note",
+            value: scene.conversationDiagnostics.isSongContextNoteActive ? "活跃（重连会携带）" : "不携带"
+        )
+        if !diag.lastViolations.isEmpty {
+            LabeledContent("最近违规", value: diag.lastViolations.map(\.rawValue).joined(separator: ", "))
+        }
+        if let cancelReason = diag.lastCancelReason {
+            LabeledContent("最近取消原因", value: cancelReason.rawValue)
+        }
+        if let saveError = diag.lastSaveError, !saveError.isEmpty {
+            Text("歌本保存失败：\(saveError)")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        }
+        if let previewStatus = scene.debugSongPreviewStatusMessage, !previewStatus.isEmpty {
+            Text(previewStatus)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        Toggle(
+            "模拟创作失败（仅内存态）",
+            isOn: Binding(
+                get: { scene.debugSimulateSongComposeFailure },
+                set: { scene.setDebugSimulateSongComposeFailure($0) }
+            )
+        )
+
+        HStack(spacing: 10) {
+            Button("试写歌词") {
+                scene.triggerDebugSongComposeOnly()
+            }
+            .buttonStyle(.bordered)
+            .disabled(diag.capability != .available)
+
+            Button("唱歌预览") {
+                scene.triggerDebugSongPreview()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!scene.isConversationRunning || diag.capability != .available || diag.phase != .idle)
+
+            if diag.phase == .composing || diag.phase == .rendering || diag.phase == .readyToPerform {
+                Button("取消准备", role: .destructive) {
+                    scene.cancelSongPreparation()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .controlSize(.small)
+
+        Picker(
+            "主屏动效预览",
+            selection: Binding<SongCoordinatorPhase?>(
+                get: { scene.debugSongOverlayPhaseOverride },
+                set: { scene.debugSongOverlayPhaseOverride = $0 }
+            )
+        ) {
+            Text("跟随真实状态").tag(Optional<SongCoordinatorPhase>.none)
+            Text("等待：构思歌词").tag(Optional(SongCoordinatorPhase.composing))
+            Text("等待：谱曲录音").tag(Optional(SongCoordinatorPhase.rendering))
+            Text("等待：马上开唱").tag(Optional(SongCoordinatorPhase.readyToPerform))
+            Text("演唱：音符飘动").tag(Optional(SongCoordinatorPhase.performing))
+        }
+    }
+
+    private func songCapabilityLabel(_ capability: SongCapability) -> String {
+        switch capability {
+        case .available: return "可用"
+        case .unavailable(let reason): return "不可用（\(reason.rawValue)）"
+        }
+    }
+
+    private func songPhaseLabel(_ phase: SongCoordinatorPhase) -> String {
+        switch phase {
+        case .idle: return "空闲"
+        case .composing: return "构思歌词中"
+        case .rendering: return "谱曲录音中"
+        case .readyToPerform: return "写好待开唱"
+        case .performing: return "演唱中"
+        }
+    }
+
+    private func formatSongMs(_ ms: Double?) -> String {
+        guard let ms else { return "—" }
+        if ms >= 1000 {
+            return String(format: "%.1fs", ms / 1000.0)
+        }
+        return String(format: "%.0fms", ms)
     }
     #endif
     #if DEBUG

@@ -61,6 +61,12 @@ final class AppComposition {
     @ObservationIgnored let conversationLifecycle = ConversationLifecycleCoordinator()
     @ObservationIgnored let greetingStateStore: any GreetingStateStore = UserDefaultsGreetingStateStore()
     @ObservationIgnored let presetCacheStore: PresetCacheStore
+    @ObservationIgnored let songBookStore: (any SongBookStore)?
+    @ObservationIgnored private(set) var songCoordinator: SongCoordinator!
+    private(set) var songCapability: SongCapability = .unavailable(.textLLMUnavailable)
+    #if os(iOS)
+    @ObservationIgnored private var songBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    #endif
     private(set) var presetCacheStatus: PresetCacheStatus = .missing
     private(set) var presetSynthesisProgress: PresetSynthesisProgress?
     private(set) var isSynthesizingPresets: Bool = false
@@ -252,11 +258,20 @@ final class AppComposition {
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
         self.presetCacheStore = presetCacheStore ?? PresetCacheStore(catalog: Self.makeAppPresetCatalog())
+        self.songBookStore = Self.makeDefaultSongBookStore()
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-offlineIntentCalibration") {
             self.memoryStore = nil
             self.profileStore = InMemoryProviderProfileStore()
             self.profileStoreLoadError = nil
+            self.songCoordinator = SongCoordinator(
+                capability: .unavailable(.textLLMUnavailable),
+                composer: nil,
+                renderer: nil,
+                store: nil,
+                contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
+                clock: clock
+            )
             Task.detached(priority: .utility) {
                 print(OfflineConversationEngine.intentCalibrationReport())
             }
@@ -293,6 +308,29 @@ final class AppComposition {
                 self.profileStoreLoadError = SecretRedactor.sanitizedErrorMessage(error)
             }
         }
+        self.songCoordinator = SongCoordinator(
+            capability: .unavailable(.textLLMUnavailable),
+            composer: nil,
+            renderer: nil,
+            store: self.songBookStore,
+            contextSource: { [weak self] request, recentTurns in
+                await MainActor.run { [weak self] in
+                    self?.buildSongCompositionContext(request: request, recentTurns: recentTurns)
+                        ?? SongCompositionContext(request: request, recentTurns: recentTurns, now: clock.now)
+                }
+            },
+            voiceIDProvider: { [weak self] in
+                await MainActor.run { [weak self] in
+                    self?.activeSongVoiceID() ?? "default"
+                }
+            },
+            composerModelProvider: { [weak self] in
+                await MainActor.run { [weak self] in
+                    self?.activeSongComposerModel() ?? "unknown"
+                }
+            },
+            clock: clock
+        )
         reloadMemoryProvider()
         if retentionFailedOnLaunch {
             memoryMaintenanceStatus = "\(memoryMaintenanceStatus)（启动清理失败，下次整理重试）"
@@ -628,6 +666,160 @@ final class AppComposition {
             memoryMaintenanceStatus = "记忆模型配置无效：\(SecretRedactor.sanitizedErrorMessage(error, secrets: secretsToRedact))"
         }
         memoryRevision &+= 1
+        reloadSongProvider()
+    }
+
+    // MARK: - 011 Singing Capability & App-Level Coordinator (T042)
+
+    private static func makeDefaultSongBookStore() -> (any SongBookStore)? {
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let root = appSupport
+            .appendingPathComponent("MiniMate", isDirectory: true)
+            .appendingPathComponent("SongBook", isDirectory: true)
+        return try? FileSongBookStore(root: root)
+    }
+
+    @MainActor
+    func reloadSongProvider() {
+        let driverContext = DriverBuildContext(clock: clock)
+
+        // 1) 独立 TextLLMProvider（与记忆整理实例隔离）
+        var composer: (any SongComposer)? = nil
+        if let realtimeProfile = profileStore.activeProfile(for: .realtimeBrain),
+           let memoryModel = realtimeProfile.memoryModelName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !memoryModel.isEmpty
+        {
+            if let credentials = try? credentialStore.load(for: realtimeProfile.id),
+               let textLLM = try? providerRegistry.makeTextLLMProvider(
+                   profile: realtimeProfile,
+                   credentials: credentials,
+                   context: driverContext
+               )
+            {
+                composer = TextLLMSongComposer(provider: textLLM, clock: clock)
+            }
+        }
+
+        // 2) 歌声渲染器（豆包音乐 v5.0 Profile）
+        var renderer: (any SongRenderer)? = nil
+        if let songProfile = profileStore.activeProfile(for: .songRenderer) {
+            if let credentials = try? credentialStore.load(for: songProfile.id),
+               let built = try? providerRegistry.makeSongRenderer(
+                   profile: songProfile,
+                   credentials: credentials,
+                   context: driverContext
+               )
+            {
+                renderer = built
+            }
+        }
+
+        let capability: SongCapability
+        if composer == nil {
+            capability = .unavailable(.textLLMUnavailable)
+        } else if renderer == nil {
+            capability = .unavailable(.rendererUnavailable)
+        } else {
+            capability = .available
+        }
+
+        songCapability = capability
+        let coordinator = songCoordinator!
+        let store = songBookStore
+        Task {
+            await coordinator.updateDependencies(
+                capability: capability,
+                composer: composer,
+                renderer: renderer,
+                store: store
+            )
+        }
+    }
+
+    @MainActor
+    private func activeSongVoiceID() -> String {
+        let voice = profileStore.activeProfile(for: .songRenderer)?.voiceID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return voice.isEmpty ? "default" : voice
+    }
+
+    @MainActor
+    private func activeSongComposerModel() -> String {
+        let model = profileStore.activeProfile(for: .realtimeBrain)?.memoryModelName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return model.isEmpty ? "unknown" : model
+    }
+
+    @MainActor
+    private func buildSongCompositionContext(
+        request: SongRequest,
+        recentTurns: [SongRecentTurn]
+    ) -> SongCompositionContext {
+        let memoryItems: [SongMemoryItem] = ((try? memoryStore?.memoryFacts()) ?? [])
+            .filter { !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .map {
+                SongMemoryItem(
+                    id: $0.id,
+                    category: $0.category,
+                    key: $0.key,
+                    content: $0.content,
+                    lastConfirmedAt: $0.lastConfirmedAt
+                )
+            }
+        let summaries: [String] = ((try? memoryStore?.memorySummaries()) ?? [])
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(2)
+            .map(\.text)
+        let recentThemes: [SongRecentTheme] = ((try? songBookStore?.list()) ?? [])
+            .map { SongRecentTheme(themeKey: $0.themeKey, performedAt: $0.lastPerformedAt) }
+        return SongCompositionContext(
+            request: request,
+            recentTurns: recentTurns,
+            memoryItems: memoryItems,
+            memorySummaries: summaries,
+            dominantMood: request.userEmotion,
+            recentThemes: recentThemes,
+            now: clock.now,
+            timeZone: .current
+        )
+    }
+
+    @MainActor
+    private func appendSongInstructionsIfAvailable(_ base: String?) -> String? {
+        guard songCapability == .available else { return base }
+        let trimmed = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            return SongInstructions.text
+        }
+        return "\(trimmed)\n\n\(SongInstructions.text)"
+    }
+
+    /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
+    @MainActor
+    func beginBackgroundSongGraceIfNeeded() {
+        #if os(iOS)
+        let coordinator = songCoordinator!
+        Task { @MainActor [weak self] in
+            let diag = await coordinator.currentDiagnostics()
+            guard let self, diag.phase == .composing || diag.phase == .rendering else { return }
+            self.endBackgroundSongGraceIfNeeded()
+            self.songBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MiniMate.SongPreparation") { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.endBackgroundSongGraceIfNeeded()
+                }
+            }
+        }
+        #endif
+    }
+
+    @MainActor
+    func endBackgroundSongGraceIfNeeded() {
+        #if os(iOS)
+        guard songBackgroundTaskID != .invalid else { return }
+        let taskID = songBackgroundTaskID
+        songBackgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
+        #endif
     }
 
     func makePerceptionSource() -> (any PerceptionSource)? {
@@ -725,6 +917,7 @@ final class AppComposition {
             activeRecorders.append(WeakRecorder(value: recorder))
             return recorder
         }
+        reloadSongProvider()
         var extra: String? = nil
         do {
             try await recorder?.flush()
@@ -732,6 +925,7 @@ final class AppComposition {
         } catch {
             memoryPersonaDiagnostic = "记忆上下文降级（不影响对话）"
         }
+        extra = appendSongInstructionsIfAvailable(extra)
         let refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)?
         if let memoryStore {
             refresh = { [weak self] request in
@@ -756,7 +950,8 @@ final class AppComposition {
                 return try await MainActor.run {
                     guard let self else { throw CancellationError() }
                     _ = memoryStore // Keep this scene's selected store alive across the refresh.
-                    return try self.buildMemoryContext(persona: persona, currentSessionID: request.sessionID)
+                    let memoryExtra = try self.buildMemoryContext(persona: persona, currentSessionID: request.sessionID)
+                    return self.appendSongInstructionsIfAvailable(memoryExtra)
                 }
             }
         } else { refresh = nil }
@@ -795,7 +990,8 @@ final class AppComposition {
                 try Task.checkCancellation()
                 return try await MainActor.run {
                     guard let self else { throw CancellationError() }
-                    return try self.buildMemoryContext(persona: persona, currentSessionID: nil)
+                    let memoryExtra = try self.buildMemoryContext(persona: persona, currentSessionID: nil)
+                    return self.appendSongInstructionsIfAvailable(memoryExtra)
                 }
             },
             greetingStateStore: greetingStateStore,

@@ -84,6 +84,20 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     private var pendingActionIsAssistant: Bool = false
     private var hasActiveFaceSession: Bool = false
 
+    // 011 唱歌自然律动与等待谱曲动态思考状态
+    private var isSingingActive: Bool = false
+    private var singingStartedAt: TimeInterval?
+    private var nextComposingCueActionAt: TimeInterval?
+    private var composingCueActionStep: Int = 0
+
+    private static let composingInitialClipDuration: TimeInterval = 2.4
+    private static let composingPonderRampDuration: TimeInterval = 0.8
+    private static let composingPonderPeriod: TimeInterval = 7.2
+    private static let composingActionFirstDelay: TimeInterval = 9.0
+    private static let composingActionInterval: TimeInterval = 9.5
+    private static let singingRampInDuration: TimeInterval = 0.6
+    private static let maxBodyAngleRadians: Float = 8 * .pi / 180
+
     // US5（T051）持续静音姿态状态（嘟嘴 + 猫耳耷拉）
     private var isMutedPostureActive: Bool = false
     private var muteTransitionStart: TimeInterval?
@@ -544,6 +558,13 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         }
     }
 
+    /// 标记当前是否处于 011 唱歌演唱阶段；仅在 `.speaking` 期间启用上身微律动、身动眼稳头部微点拍与眉眼呼应。
+    public func setSingingActive(_ active: Bool) {
+        guard isSingingActive != active else { return }
+        isSingingActive = active
+        singingStartedAt = active ? currentEventTime() : nil
+    }
+
     /// 运行时热更新被打断嘟嘴持续时长（有限值夹紧 0.0...6.0；设为 0 立即清除当前嘟嘴）。
     public func updatePoutDuration(_ seconds: TimeInterval) {
         guard seconds.isFinite else { return }
@@ -625,6 +646,10 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         activeAudioLevel = nil
         pendingActionIsAssistant = false
         hasActiveFaceSession = false
+        isSingingActive = false
+        singingStartedAt = nil
+        nextComposingCueActionAt = nil
+        composingCueActionStep = 0
         currentState = AvatarState(
             kind: .idle,
             enteredAt: now,
@@ -714,7 +739,22 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
 
         switch currentState.kind {
         case .reacting(let reaction):
-            if let reactPreset = presets[reaction.expression] {
+            if isThinkingCueActive {
+                if currentState.baseEmotion == .neutral {
+                    if let gentlePreset = presets[.gentle] {
+                        for (name, value) in gentlePreset.weights {
+                            weights[name] = max(weights[name] ?? 0, value * 0.35)
+                        }
+                    }
+                } else if let basePreset = presets[currentState.baseEmotion] {
+                    for (name, value) in basePreset.weights {
+                        weights[name] = max(weights[name] ?? 0, value * 0.65)
+                    }
+                    if currentState.baseEmotion == .shy {
+                        shyFactor = max(shyFactor, 0.65)
+                    }
+                }
+            } else if let reactPreset = presets[reaction.expression] {
                 let factor = Self.reactionFactor(
                     for: reaction,
                     elapsed: evalTime - currentState.enteredAt,
@@ -832,9 +872,29 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             weights.removeValue(forKey: "mouthClose")
         }
 
-        // .thinking 静息 ω 嘴形强约束：清零全部 28 个嘴/颌/舌形态键，保留上半脸共情与视线
-        if case .thinking = currentState.kind {
+        // .thinking 或持久思考提示（如等待谱曲）静息 ω 嘴形强约束：清零全部 28 个嘴/颌/舌形态键，保留上半脸共情与视线
+        let isComposingPonderActive = isThinkingCueActive && activeAudioLevel == nil
+        let isHoldingThinkingPosture: Bool = {
+            if case .thinking = currentState.kind { return true }
+            return isComposingPonderActive
+        }()
+        if isHoldingThinkingPosture {
             weights = weights.filter { !Self.isMouthOrJawBlendShape($0.key) }
+        }
+
+        // 长时间等待谱曲时周期性触发轻量动作（点头捕捉灵感 / 轻托下巴），避免长时间僵直
+        if isComposingPonderActive && !isMutedPostureActive {
+            if nextComposingCueActionAt == nil {
+                nextComposingCueActionAt = currentState.enteredAt + Self.composingActionFirstDelay
+            } else if let due = nextComposingCueActionAt, evalTime + 1e-9 >= due {
+                let actionTag: ActionTag = (composingCueActionStep % 2 == 0) ? .nod : .thinking
+                composingCueActionStep += 1
+                setPerceptionAction(actionTag)
+                nextComposingCueActionAt = evalTime + Self.composingActionInterval
+            }
+        } else {
+            nextComposingCueActionAt = nil
+            composingCueActionStep = 0
         }
 
         // Step 5：待机层（呼吸 + 眨眼）
@@ -842,13 +902,21 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         weights["eyeBlinkLeft"] = max(weights["eyeBlinkLeft"] ?? 0, idleMotion.eyeBlink)
         weights["eyeBlinkRight"] = max(weights["eyeBlinkRight"] ?? 0, idleMotion.eyeBlink)
 
-        // Step 6：视线与头部朝向
+        // Step 6：视线、头部朝向与上身律动
         var gazePitch: Float
-        let gazeYaw: Float
+        var gazeYaw: Float
         var gazeRoll: Float = 0
-        let eyeTarget: SIMD2<Float>
+        var eyeTarget: SIMD2<Float>
+        var bodyRotation = SIMD3<Float>.zero
 
-        if case .thinking = currentState.kind {
+        if isComposingPonderActive {
+            let ponder = evaluateComposingPonder(at: evalTime)
+            gazePitch = ponder.headPitch
+            gazeYaw = ponder.headYaw
+            gazeRoll = ponder.headRoll
+            eyeTarget = ponder.eye
+            bodyRotation = ponder.body
+        } else if isHoldingThinkingPosture {
             gazePitch = Self.thinkingHeadPitchRadians
             gazeYaw = Self.thinkingHeadYawRadians
             gazeRoll = Self.thinkingHeadRollRadians
@@ -860,35 +928,31 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             }
 
             if isEngaged, let pos = latestFacePosition {
-                let dist = max(abs(pos.z), 0.15)
-                let rawYaw = atan2(pos.x, dist)
-                let rawPitch = -atan2(pos.y, dist)
-                let maxAngle = Self.maxHeadAngleRadians
-                let maxUpPitch: Float = 6 * .pi / 180
-                let maxDownPitch: Float = 12 * .pi / 180
-                let eyeRefAngle: Float = 10 * .pi / 180
-
-                // 人脸暂时丢失（尚未满 3s 回 Idle）时，0.5s~1.5s 内平滑回中，避免切 Idle 触发 lookAround 时头角突跳闪烁
-                let lostFade: Float
-                if !wasFaceTracked, let lastSeen = currentState.lastFaceSeenAt {
-                    let lostDuration = evalTime - lastSeen
-                    let progress = Self.clamp((lostDuration - 0.5) / 1.0, 0.0, 1.0)
-                    lostFade = Float(1.0 - progress * progress * (3.0 - 2.0 * progress))
-                } else {
-                    lostFade = 1.0
-                }
-
-                gazeYaw = Self.clamp(rawYaw * 3.2, -maxAngle, maxAngle) * lostFade
-                gazePitch = Self.clamp(rawPitch * 0.8, -maxUpPitch, maxDownPitch) * lostFade
-                eyeTarget = SIMD2<Float>(
-                    Self.clamp(rawYaw / eyeRefAngle, -1, 1) * lostFade,
-                    Self.clamp(atan2(pos.y, dist) / eyeRefAngle, -1, 1) * lostFade
-                )
+                let tracked = evaluateFaceTrackingGaze(for: pos, at: evalTime)
+                gazeYaw = tracked.yaw
+                gazePitch = tracked.pitch
+                eyeTarget = tracked.eye
             } else {
                 let wander = evaluateIdleWander(at: evalTime)
                 gazePitch = wander.pitch
                 gazeYaw = wander.yaw
                 eyeTarget = wander.eye
+            }
+        }
+
+        // 011 唱歌自然微动作：上身轻晃 + 身动眼稳头部反向补偿与微点拍 + 高能量眉眼微呼应
+        if isSingingActive, case .speaking(let singingEmotion) = currentState.kind {
+            let groove = evaluateSingingGroove(emotion: singingEmotion, at: evalTime)
+            bodyRotation = groove.body
+            gazePitch += groove.headPitchOffset
+            gazeYaw += groove.headYawOffset
+            gazeRoll += groove.headRollOffset
+            if groove.cheekSquintBoost > 0 {
+                weights["cheekSquintLeft"] = max(weights["cheekSquintLeft"] ?? 0, groove.cheekSquintBoost)
+                weights["cheekSquintRight"] = max(weights["cheekSquintRight"] ?? 0, groove.cheekSquintBoost)
+            }
+            if groove.browInnerUpBoost > 0 {
+                weights["browInnerUp"] = max(weights["browInnerUp"] ?? 0, groove.browInnerUpBoost)
             }
         }
 
@@ -902,6 +966,12 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             Self.clamp(gazePitch + idleMotion.headRotation.x, -maxAngle, maxAngle),
             Self.clamp(gazeYaw + idleMotion.headRotation.y, -maxAngle, maxAngle),
             Self.clamp(gazeRoll + idleMotion.headRotation.z, -maxAngle, maxAngle)
+        )
+        let maxBodyAngle = Self.maxBodyAngleRadians
+        bodyRotation = SIMD3<Float>(
+            Self.clamp(bodyRotation.x, -maxBodyAngle, maxBodyAngle),
+            Self.clamp(bodyRotation.y, -maxBodyAngle, maxBodyAngle),
+            Self.clamp(bodyRotation.z, -maxBodyAngle, maxBodyAngle)
         )
 
         // 映射 eyeTarget 到 8 个 eyeLook* 形态键（缩放系数 0.85）
@@ -943,7 +1013,8 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             headRotation: headRotation,
             eyeTarget: eyeTarget,
             action: cmd,
-            earDroop: Self.clamp(mutedFactor, 0, 1)
+            earDroop: Self.clamp(mutedFactor, 0, 1),
+            bodyRotation: bodyRotation
         )
     }
 
@@ -1364,6 +1435,169 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
         }
     }
 
+    private func evaluateFaceTrackingGaze(
+        for pos: SIMD3<Float>,
+        at evalTime: TimeInterval
+    ) -> (pitch: Float, yaw: Float, eye: SIMD2<Float>) {
+        let dist = max(abs(pos.z), 0.15)
+        let rawYaw = atan2(pos.x, dist)
+        let rawPitch = -atan2(pos.y, dist)
+        let maxAngle = Self.maxHeadAngleRadians
+        let maxUpPitch: Float = 6 * .pi / 180
+        let maxDownPitch: Float = 12 * .pi / 180
+        let eyeRefAngle: Float = 10 * .pi / 180
+
+        // 人脸暂时丢失（尚未满 3s 回 Idle）时，0.5s~1.5s 内平滑回中，避免切 Idle 触发 lookAround 时头角突跳闪烁
+        let lostFade: Float
+        if !wasFaceTracked, let lastSeen = currentState.lastFaceSeenAt {
+            let lostDuration = evalTime - lastSeen
+            let progress = Self.clamp((lostDuration - 0.5) / 1.0, 0.0, 1.0)
+            lostFade = Float(1.0 - progress * progress * (3.0 - 2.0 * progress))
+        } else {
+            lostFade = 1.0
+        }
+
+        let yaw = Self.clamp(rawYaw * 3.2, -maxAngle, maxAngle) * lostFade
+        let pitch = Self.clamp(rawPitch * 0.8, -maxUpPitch, maxDownPitch) * lostFade
+        let eye = SIMD2<Float>(
+            Self.clamp(rawYaw / eyeRefAngle, -1, 1) * lostFade,
+            Self.clamp(atan2(pos.y, dist) / eyeRefAngle, -1, 1) * lostFade
+        )
+        return (pitch: pitch, yaw: yaw, eye: eye)
+    }
+
+    /// 011 等待谱曲动态思考循环：首段 2.4s 播手托下巴动作，随后平滑切入自然构思循环（微晃、换边歪头、偶回看用户），避免抬头僵直。
+    private func evaluateComposingPonder(
+        at evalTime: TimeInterval
+    ) -> (headPitch: Float, headYaw: Float, headRoll: Float, eye: SIMD2<Float>, body: SIMD3<Float>) {
+        let elapsed = max(0, evalTime - currentState.enteredAt)
+        if elapsed < Self.composingInitialClipDuration {
+            return (
+                headPitch: Self.thinkingHeadPitchRadians,
+                headYaw: Self.thinkingHeadYawRadians,
+                headRoll: Self.thinkingHeadRollRadians,
+                eye: Self.thinkingEyeTarget,
+                body: .zero
+            )
+        }
+
+        let ponderElapsed = elapsed - Self.composingInitialClipDuration
+        let rawRamp = Float(Self.clamp(ponderElapsed / Self.composingPonderRampDuration, 0, 1))
+        let ramp = rawRamp * rawRamp * (3 - 2 * rawRamp)
+
+        let deg: Float = .pi / 180
+        let omega = Float(2.0 * .pi / Self.composingPonderPeriod)
+        let t = Float(ponderElapsed)
+
+        // 自然平视略微低回的思考节律，不再长时间卡在上扬角度
+        let dynamicPitch = (-0.5 + 2.2 * sin(t * omega)) * deg
+        let dynamicYaw = (5.2 * sin(t * omega + 0.6)) * deg
+        let dynamicRoll = (6.2 * cos(t * omega)) * deg
+        let dynamicEye = SIMD2<Float>(
+            0.28 * sin(t * omega + 0.9),
+            0.12 + 0.16 * cos(t * omega * 1.33)
+        )
+
+        var headPitch = Self.thinkingHeadPitchRadians + (dynamicPitch - Self.thinkingHeadPitchRadians) * ramp
+        var headYaw = Self.thinkingHeadYawRadians + (dynamicYaw - Self.thinkingHeadYawRadians) * ramp
+        var headRoll = Self.thinkingHeadRollRadians + (dynamicRoll - Self.thinkingHeadRollRadians) * ramp
+        var eye = Self.thinkingEyeTarget + (dynamicEye - Self.thinkingEyeTarget) * ramp
+
+        // 每个周期尾段（0.72...0.92）温和回看用户一眼，再回到构思状态
+        let cyclePhase = (ponderElapsed / Self.composingPonderPeriod).truncatingRemainder(dividingBy: 1.0)
+        if cyclePhase >= 0.72 && cyclePhase <= 0.92, let pos = latestFacePosition {
+            let u = Float((cyclePhase - 0.72) / 0.20)
+            let glance = sin(u * .pi) * 0.65 * ramp
+            let tracked = evaluateFaceTrackingGaze(for: pos, at: evalTime)
+            headPitch = headPitch + (tracked.pitch - headPitch) * glance
+            headYaw = headYaw + (tracked.yaw - headYaw) * glance
+            headRoll *= (1 - 0.55 * glance)
+            eye = eye + (tracked.eye - eye) * glance
+        }
+
+        let body = SIMD3<Float>(
+            (0.6 * sin(t * omega * 1.33)) * deg,
+            (1.4 * sin(t * omega + 0.4)) * deg,
+            (1.8 * cos(t * omega)) * deg
+        ) * ramp
+
+        return (headPitch: headPitch, headYaw: headYaw, headRoll: headRoll, eye: eye, body: body)
+    }
+
+    /// 011 唱歌期自然律动：上身随曲风节奏轻晃，头部反向补偿保持“身动眼稳”并叠加微点拍，高音能量帧轻抬眉眼。
+    private func evaluateSingingGroove(
+        emotion: EmotionTag,
+        at evalTime: TimeInterval
+    ) -> (
+        body: SIMD3<Float>,
+        headPitchOffset: Float,
+        headYawOffset: Float,
+        headRollOffset: Float,
+        cheekSquintBoost: Float,
+        browInnerUpBoost: Float
+    ) {
+        let anchor = singingStartedAt ?? currentState.enteredAt
+        let elapsed = max(0, evalTime - anchor)
+        let rawRamp = Float(Self.clamp(elapsed / Self.singingRampInDuration, 0, 1))
+        let ramp = rawRamp * rawRamp * (3 - 2 * rawRamp)
+
+        let deg: Float = .pi / 180
+        let swayFreq: Float
+        let maxRoll: Float
+        let maxYaw: Float
+        let maxPitch: Float
+        let beatNodAmp: Float
+        switch emotion {
+        case .happy, .playful, .surprised:
+            swayFreq = 0.55
+            maxRoll = 4.2 * deg
+            maxYaw = 3.2 * deg
+            maxPitch = 1.6 * deg
+            beatNodAmp = 2.4 * deg
+        case .gentle, .concerned, .sad:
+            swayFreq = 0.36
+            maxRoll = 3.0 * deg
+            maxYaw = 2.2 * deg
+            maxPitch = 1.2 * deg
+            beatNodAmp = 1.6 * deg
+        case .neutral, .shy:
+            swayFreq = 0.44
+            maxRoll = 3.5 * deg
+            maxYaw = 2.6 * deg
+            maxPitch = 1.4 * deg
+            beatNodAmp = 1.9 * deg
+        }
+
+        let vocalLevel = Self.clamp(activeAudioLevel ?? 0, 0, 1)
+        let energyScale = (0.55 + 0.45 * vocalLevel) * ramp
+        let phase = Float(elapsed) * 2.0 * .pi * swayFreq
+
+        let bodyRoll = sin(phase) * maxRoll * energyScale
+        let bodyYaw = sin(phase - 0.35) * maxYaw * energyScale
+        let bodyPitch = (0.5 - 0.5 * cos(phase * 2.0)) * maxPitch * energyScale
+        let body = SIMD3<Float>(bodyPitch, bodyYaw, bodyRoll)
+
+        // 身动眼稳：头部对上身转动做部分反向补偿，同时叠加 2 倍频轻点拍与滞后小歪头
+        let beatNod = sin(phase * 2.0 - 0.25) * beatNodAmp * energyScale
+        let headPitchOffset = -bodyPitch * 0.45 + beatNod
+        let headYawOffset = -bodyYaw * 0.65
+        let headRollOffset = -bodyRoll * 0.40 + sin(phase - 0.45) * (1.8 * deg * energyScale)
+
+        // 高音量唱段增加轻微笑肌与眉峰呼应，不触碰任何嘴部形态键
+        let vocalBoost = Self.clamp((vocalLevel - 0.25) / 0.75, 0, 1) * ramp
+        let cheekSquintBoost = 0.12 * vocalBoost
+        let browInnerUpBoost = 0.10 * vocalBoost
+
+        return (
+            body: body,
+            headPitchOffset: headPitchOffset,
+            headYawOffset: headYawOffset,
+            headRollOffset: headRollOffset,
+            cheekSquintBoost: cheekSquintBoost,
+            browInnerUpBoost: browInnerUpBoost
+        )
+    }
+
     private func evaluateIdleWander(at time: TimeInterval) -> (pitch: Float, yaw: Float, eye: SIMD2<Float>) {
         if nextWanderAt == nil {
             wanderStartedAt = time
@@ -1506,13 +1740,17 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
             if prevFactor > 0, fadeOut > 0 {
                 var snapshot: [String: Float] = [:]
                 for (name, val) in prevPreset.weights {
+                    // 说话/唱歌结束后保留眉眼与微笑淡出，但不把 jawOpen / mouthFunnel 带入淡出层，避免下巴持续张开
+                    guard name != "jawOpen", name != "mouthFunnel" else { continue }
                     snapshot[name] = val * prevFactor
                 }
-                fadingLayers.append(FadingLayer(
-                    weights: snapshot,
-                    startedAt: evalTime,
-                    fadeOutDuration: fadeOut
-                ))
+                if !snapshot.isEmpty {
+                    fadingLayers.append(FadingLayer(
+                        weights: snapshot,
+                        startedAt: evalTime,
+                        fadeOutDuration: fadeOut
+                    ))
+                }
             }
         }
     }
@@ -1534,6 +1772,13 @@ public actor RuleBasedEmotionStateMachine: EmotionStateMachine {
     private var isCueActive: Bool {
         if case .reacting(let reaction) = currentState.kind {
             return reaction.isCue
+        }
+        return false
+    }
+
+    private var isThinkingCueActive: Bool {
+        if case .reacting(let reaction) = currentState.kind {
+            return reaction.isCue && reaction.holdsUntilEnded && reaction.action == .thinking
         }
         return false
     }

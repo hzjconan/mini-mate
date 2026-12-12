@@ -91,6 +91,8 @@ struct SettingsView: View {
                                 resetAutoAttempt: true
                             )
                         }
+                    } else if context.role == .songRenderer {
+                        composition.reloadSongProvider()
                     }
                 }
             )
@@ -221,6 +223,8 @@ struct SettingsView: View {
                     autoSynthesizeIfNeeded: true,
                     resetAutoAttempt: true
                 )
+            } else if profile.role == .songRenderer {
+                composition.reloadSongProvider()
             }
         } catch {
             errorMessage = SecretRedactor.sanitizedErrorMessage(error)
@@ -230,11 +234,14 @@ struct SettingsView: View {
     private func deleteProfiles(at offsets: IndexSet, in profiles: [ProviderProfile]) {
         let previousActiveTTSID = activeIDByRole[.emotionalTTS]
         var affectedRealtimeBrain = false
+        var affectedSongRenderer = false
         var deletedActiveEmotionalTTS = false
         defer {
             refresh()
             if affectedRealtimeBrain {
                 composition.reloadMemoryProvider()
+            } else if affectedSongRenderer {
+                composition.reloadSongProvider()
             }
             let newActiveTTSID = activeIDByRole[.emotionalTTS]
             if deletedActiveEmotionalTTS || newActiveTTSID != previousActiveTTSID {
@@ -250,6 +257,8 @@ struct SettingsView: View {
                 let profile = profiles[index]
                 if profile.role == .realtimeBrain {
                     affectedRealtimeBrain = true
+                } else if profile.role == .songRenderer {
+                    affectedSongRenderer = true
                 } else if profile.role == .emotionalTTS, profile.id == previousActiveTTSID {
                     deletedActiveEmotionalTTS = true
                 }

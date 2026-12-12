@@ -77,6 +77,126 @@ public struct OutputLevelEnvelope: Sendable, Equatable {
         )
     }
 
+    /// 011 唱歌专用口型包络：
+    /// 1) 250 Hz 一阶高通抑制低频伴奏/底鼓；
+    /// 2) 基于全曲有效帧分位数自适应动态范围（拉开人声吐字峰值与间隙低谷差距）；
+    /// 3) 尾奏低能量段平滑归零，避免伴奏/混响拖尾导致唱完后长时间张嘴。
+    public static func buildForSinging(
+        samples: [Int16],
+        sampleRate: Int,
+        hopDuration: TimeInterval = defaultHopDuration
+    ) -> OutputLevelEnvelope {
+        guard !samples.isEmpty, sampleRate > 0, hopDuration.isFinite, hopDuration > 0 else {
+            return .empty
+        }
+
+        let hopSamples = max(1, Int((Double(sampleRate) * hopDuration).rounded()))
+        let dt = 1.0 / Double(sampleRate)
+        let rc = 1.0 / (2.0 * Double.pi * 250.0)
+        let hpAlpha = Float(rc / (rc + dt))
+
+        var frameDBs: [Float] = []
+        frameDBs.reserveCapacity((samples.count + hopSamples - 1) / hopSamples)
+
+        var prevX: Float = 0
+        var prevY: Float = 0
+        var start = 0
+        while start < samples.count {
+            let end = min(start + hopSamples, samples.count)
+            let count = end - start
+            var sumSquares: Float = 0
+            for index in start..<end {
+                let x = Float(samples[index]) / 32768.0
+                let y = hpAlpha * (prevY + x - prevX)
+                prevX = x
+                prevY = y
+                sumSquares += y * y
+            }
+            let rms = sqrt(sumSquares / Float(count))
+            let db: Float = (rms <= 1e-6) ? -120.0 : (20.0 * log10(rms))
+            frameDBs.append(db)
+            start = end
+        }
+
+        let activeDBs = frameDBs.filter { $0 > -55.0 }.sorted()
+        guard !activeDBs.isEmpty else {
+            return OutputLevelEnvelope(hopDuration: hopDuration, levels: Array(repeating: 0, count: frameDBs.count))
+        }
+
+        let p22 = activeDBs[min(activeDBs.count - 1, max(0, Int(Float(activeDBs.count - 1) * 0.22)))]
+        let p94 = activeDBs[min(activeDBs.count - 1, max(0, Int(Float(activeDBs.count - 1) * 0.94)))]
+        let floorDB = max(-30.0, p22)
+        let ceilingDB = max(floorDB + 12.0, p94)
+        let spanDB = ceilingDB - floorDB
+
+        // 006 嘴部模型在 jawOpen ∈ (0, ~0.16) 区间处于 ω 与 O 过渡区，易露出两侧 W 嘴黑线残影；
+        // 因此活跃演唱帧统一映射到 [0.24, 1.00]（小 O ↔ 大 O，jawOpen ∈ [0.19, 0.80]），杜绝半开残影。
+        let smallOFloor: Float = 0.24
+        let activeCutoff: Float = 0.06
+        var levels: [Float] = frameDBs.map { db in
+            let norm = min(1.0, max(0.0, (db - floorDB) / spanDB))
+            if norm <= activeCutoff { return 0 }
+            let scaled = (norm - activeCutoff) / (1.0 - activeCutoff)
+            return min(1.0, smallOFloor + (1.0 - smallOFloor) * pow(scaled, 1.35))
+        }
+
+        // 句内短气口/辅音间隙（<= 0.35 s）用小 O 托底，防止唱句中途频繁 ω ↔ O 切换；
+        // 仅在真正的前奏、长间奏（> 0.35 s）与尾奏切回 0（ω 闭嘴）。
+        let maxBridgeFrames = max(1, Int((0.35 / hopDuration).rounded()))
+        var index = 0
+        while index < levels.count {
+            if levels[index] == 0 {
+                let gapStart = index
+                while index < levels.count && levels[index] == 0 {
+                    index += 1
+                }
+                let gapEnd = index
+                let hasLeftVocal = gapStart > 0 && levels[gapStart - 1] >= smallOFloor
+                let hasRightVocal = gapEnd < levels.count && levels[gapEnd] >= smallOFloor
+                if hasLeftVocal && hasRightVocal && (gapEnd - gapStart) <= maxBridgeFrames {
+                    for fill in gapStart..<gapEnd {
+                        levels[fill] = smallOFloor
+                    }
+                }
+            } else {
+                index += 1
+            }
+        }
+
+        // 尾奏压制：最后一次明显人声（>= 0.42）之后 0.12 s 直接清零（避免在 (0, 0.24) 过渡区拖尾），
+        // 交给 OutputLevelSmoother 与 assistantSpeechEnded 干脆闭嘴。
+        if let lastVocalIndex = levels.lastIndex(where: { $0 >= 0.42 }) {
+            let holdTailFrames = max(1, Int((0.12 / hopDuration).rounded()))
+            let cutStart = lastVocalIndex + holdTailFrames
+            if cutStart < levels.count {
+                for tailIndex in cutStart..<levels.count {
+                    levels[tailIndex] = 0
+                }
+            }
+        }
+
+        return OutputLevelEnvelope(hopDuration: hopDuration, levels: levels)
+    }
+
+    public static func buildForSinging(
+        from chunk: AudioChunk,
+        hopDuration: TimeInterval = defaultHopDuration
+    ) -> OutputLevelEnvelope {
+        buildForSinging(samples: chunk.samples, sampleRate: chunk.sampleRate, hopDuration: hopDuration)
+    }
+
+    /// 截取 `[startTime, startTime + duration)` 区间对应的子包络，供预计算整曲包络按块入队时使用。
+    public func slice(fromTime startTime: TimeInterval, duration: TimeInterval) -> OutputLevelEnvelope {
+        guard !levels.isEmpty,
+              startTime.isFinite, duration.isFinite, duration > 0
+        else { return .empty }
+        let safeStart = max(0, startTime)
+        let startIndex = min(levels.count - 1, max(0, Int(floor(safeStart / hopDuration))))
+        let endTime = safeStart + duration
+        let endIndex = min(levels.count, max(startIndex + 1, Int(ceil(endTime / hopDuration))))
+        return OutputLevelEnvelope(hopDuration: hopDuration, levels: Array(levels[startIndex..<endIndex]))
+    }
+
     /// 返回偏移时刻 `offset`（秒）对应的包络电平；越界夹紧至首/尾窗，空包络或非有限值返回 0。
     public func level(atOffset offset: TimeInterval) -> Float {
         guard !levels.isEmpty, offset.isFinite else { return 0 }

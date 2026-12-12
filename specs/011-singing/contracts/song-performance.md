@@ -47,7 +47,7 @@
 | CO-2 | 维护本轮 `sourceTurnID` 的最新最终 `userTranscript` 与 `userEmotion`；收到 `sing` 时若最终转写未到，最多等待 `transcriptWait`（初值 1.5 s，R3 实测后回写），超时以 `requestTranscript = nil` 继续并标记 `transcriptMissing`。 |
 | CO-3 | 维护当前会话最近 ≤ 4 轮 `(userText, assistantText)` 的环形缓冲，供 `contextSource` 使用；会话停止时清空。 |
 | CO-4 | 同一时刻只允许一个流程（`phase != .idle` 时新 `sing` / `singAgain` 忽略并记诊断）。 |
-| CO-5 | `composing` / `rendering` 阶段收到 `userSpeechStarted`、静音、断线、离线、离开形象页或 `stop` → `cancel(reason:)`：取消 composer / renderer、`setSongComposing(false)`、丢弃临时文件、不写歌本、不播放说明。 |
+| CO-5 | 准备期（`composing` / `rendering` / `readyToPerform`）遵循“能不取消就不取消”原则：`userSpeechStarted`、普通聊天、离页、短暂切后台、实时连接波动与注视暂停均不取消（`SongCoordinator` 归属 App 级并在引擎重连后动态重绑）；歌曲生成完成时若引擎忙或不可立即开唱，进入 `readyToPerform`，等回到形象页且对话轮自然空闲后留 500 ms 换气停顿再开唱（仅前台已连接时累计 60 s 上限，超时静默丢弃）。仅用户明确喊停（转写命中明确取消词或轻点等待胶囊 `×`）、明确静音或切换离线模式时触发 `cancel(reason:)`：取消 composer / renderer、`setSongComposing(false)`、丢弃临时结果、不写歌本、不播说明。 |
 | CO-6 | 创作或生成失败（含校验失败、超时、异常音频）→ `setSongComposing(false)` 后播放 `SongNotice.compositionFailed`；引擎忙 / 离线 / 未连接时不播放说明，只记诊断。 |
 | CO-7 | `performSong` 返回 `.started` 后立即 `store.insert`（录音 + 条目），`firstPerformedAt = lastPerformedAt = now`、`completedOnce = false`；随后 `waitForSongEnd`，`.completed` 时 `markPerformed(completed: true)`。存储失败只记诊断，不影响演唱。 |
 | CO-8 | `singAgain`：`store.mostRecent()` 为空 → `SongNotice.songBookEmpty`；否则加载录音经 `performSong(origin: .replay, introLine: nil)` 播放；`.started` 后 `markPerformed(at: now, completed: false)`，完成时 `completed: true`；不新增条目。 |

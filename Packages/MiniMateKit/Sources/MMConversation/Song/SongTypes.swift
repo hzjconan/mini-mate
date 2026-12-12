@@ -418,21 +418,82 @@ public enum SongCoordinatorPhase: String, Sendable, Equatable {
     case idle
     case composing
     case rendering
+    case readyToPerform
     case performing
 }
 
 public enum SongCancelReason: String, Sendable, Equatable {
     case userSpoke
+    case userCancelled
     case muted
     case leftAvatarScreen
     case disconnected
     case offline
     case stopped
+    case readyTimeout
+}
+
+public struct SongEngineReadiness: Sendable, Equatable {
+    public var isEngineAttached: Bool
+    public var isAvatarScreenVisible: Bool
+    public var isAppActive: Bool
+    public var isTurnIdle: Bool
+    public var isMuted: Bool
+    public var isGazePaused: Bool
+    public var isConnected: Bool
+    public var isOffline: Bool
+    public var isPhotoFlowActive: Bool
+
+    public init(
+        isEngineAttached: Bool = false,
+        isAvatarScreenVisible: Bool = true,
+        isAppActive: Bool = true,
+        isTurnIdle: Bool = true,
+        isMuted: Bool = false,
+        isGazePaused: Bool = false,
+        isConnected: Bool = true,
+        isOffline: Bool = false,
+        isPhotoFlowActive: Bool = false
+    ) {
+        self.isEngineAttached = isEngineAttached
+        self.isAvatarScreenVisible = isAvatarScreenVisible
+        self.isAppActive = isAppActive
+        self.isTurnIdle = isTurnIdle
+        self.isMuted = isMuted
+        self.isGazePaused = isGazePaused
+        self.isConnected = isConnected
+        self.isOffline = isOffline
+        self.isPhotoFlowActive = isPhotoFlowActive
+    }
+
+    public var canPerformNow: Bool {
+        isEngineAttached
+            && isAvatarScreenVisible
+            && isAppActive
+            && isConnected
+            && !isOffline
+            && !isMuted
+            && !isGazePaused
+            && !isPhotoFlowActive
+            && isTurnIdle
+    }
+
+    public var shouldTickReadyTimeout: Bool {
+        isEngineAttached
+            && isAvatarScreenVisible
+            && isAppActive
+            && isConnected
+            && !isOffline
+    }
 }
 
 public struct SongDiagnostics: Sendable, Equatable {
     public var capability: SongCapability
     public var phase: SongCoordinatorPhase
+    public var activeSongEmotion: EmotionTag?
+    public var activeSongLyrics: [String]
+    public var activeSongDuration: TimeInterval?
+    public var activeSongStartedAt: Date?
     public var lastRequestKind: SongRequestKind?
     public var transcriptMissing: Bool
     public var lastRequiredSource: SongThemeSource?
@@ -448,6 +509,10 @@ public struct SongDiagnostics: Sendable, Equatable {
     public init(
         capability: SongCapability = .unavailable(.textLLMUnavailable),
         phase: SongCoordinatorPhase = .idle,
+        activeSongEmotion: EmotionTag? = nil,
+        activeSongLyrics: [String] = [],
+        activeSongDuration: TimeInterval? = nil,
+        activeSongStartedAt: Date? = nil,
         lastRequestKind: SongRequestKind? = nil,
         transcriptMissing: Bool = false,
         lastRequiredSource: SongThemeSource? = nil,
@@ -462,6 +527,10 @@ public struct SongDiagnostics: Sendable, Equatable {
     ) {
         self.capability = capability
         self.phase = phase
+        self.activeSongEmotion = activeSongEmotion
+        self.activeSongLyrics = activeSongLyrics
+        self.activeSongDuration = activeSongDuration
+        self.activeSongStartedAt = activeSongStartedAt
         self.lastRequestKind = lastRequestKind
         self.transcriptMissing = transcriptMissing
         self.lastRequiredSource = lastRequiredSource
