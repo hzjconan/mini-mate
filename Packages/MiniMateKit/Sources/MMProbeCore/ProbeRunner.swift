@@ -64,14 +64,24 @@ public struct ProbeRunner: Sendable {
         self.songComposeTransport = songComposeTransport
     }
 
+    public func run(arguments: [String]) async -> ProbeExecutionResult {
+        if arguments.first == "treasure" {
+            return await runTreasure(arguments: arguments) { key in
+                getenv(key).map { String(cString: $0) }
+            }
+        }
+        return await run(arguments: arguments, environment: ProcessInfo.processInfo.environment)
+    }
+
     public func run(
         arguments: [String],
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String]
     ) async -> ProbeExecutionResult {
         let command: ProbeCommand
         do {
             command = try ProbeArguments.parse(arguments)
         } catch {
+            if Self.isLLMRetrieval(arguments) { return TreasureLLMRetrieval.invalidArguments() }
             return ProbeExecutionResult(exitCode: 2, stderr: "\(error)\n")
         }
 
@@ -102,23 +112,42 @@ public struct ProbeRunner: Sendable {
         }
     }
 
+    private static func isLLMRetrieval(_ arguments: [String]) -> Bool {
+        arguments.first == "treasure" && zip(arguments, arguments.dropFirst()).contains {
+            $0 == "--suite" && $1 == TreasureProbeOptions.Suite.llmRetrieval.rawValue
+        }
+    }
+
     public func runTreasure(
         arguments: [String], lookup: @Sendable (String) -> String?
     ) async -> ProbeExecutionResult {
         guard arguments.first == "treasure",
               let options = try? TreasureProbeOptions.parse(Array(arguments.dropFirst())) else {
+            if Self.isLLMRetrieval(arguments) { return TreasureLLMRetrieval.invalidArguments() }
             return ProbeExecutionResult(exitCode: 2, stderr: "Invalid treasure arguments.\n")
         }
         return await executeTreasure(options, lookup: lookup)
     }
 
+    static func treasureProfile(
+        suite: TreasureProbeOptions.Suite, driverID: String, model: String?
+    ) throws -> ProviderProfile {
+        let endpoint = suite == .llmRetrieval ? TreasureLLMRetrieval.serviceBase(driverID: driverID) : nil
+        return try ProviderProfile(role: .realtimeBrain, name: "treasure", driverID: driverID,
+                                   customEndpoint: endpoint, memoryModelName: model).validatedAndNormalized()
+    }
+
     private func executeTreasure(
         _ options: TreasureProbeOptions, lookup: @Sendable (String) -> String?
     ) async -> ProbeExecutionResult {
+        if options.suite == .retrieval {
+            return await TreasureRetrievalProbe.run(options: options)
+        }
         var dependencies = TreasureDependencies(clock: clock, date: clock.now)
         if options.mode == .live {
             guard let id = options.driverID, let descriptor = registry.descriptor(id: id),
                   descriptor.role == .realtimeBrain, !descriptor.isBuiltInMock else {
+                if options.suite == .llmRetrieval { return TreasureLLMRetrieval.blocked(.driver, dependencies: dependencies) }
                 return .init(exitCode: 2, stderr: "driver\n")
             }
             let primary = "MM_TREASURE_KEY"
@@ -129,16 +158,20 @@ public struct ProbeRunner: Sendable {
             do {
                 let (credentials, _) = try resolveCredentials(descriptor: descriptor, keyEnv: primary,
                                                               secondaryEnv: secondary, environment: environment)
-                let model = options.suite == .text
+                let requiresText = options.suite == .text || options.suite == .llmRetrieval
+                let model = requiresText
                     ? lookup("MM_TREASURE_TEXT_MODEL")?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-                guard options.suite != .text || model?.isEmpty == false else {
+                guard !requiresText || model?.isEmpty == false else {
+                    if options.suite == .llmRetrieval { return TreasureLLMRetrieval.blocked(.capability, dependencies: dependencies) }
                     return .init(exitCode: 2, stderr: "capability\n")
                 }
-                let profile = try ProviderProfile(role: .realtimeBrain, name: "treasure", driverID: id,
-                                                  memoryModelName: model).validatedAndNormalized()
+                let profile = try Self.treasureProfile(suite: options.suite, driverID: id, model: model)
                 let authentication = OSAllocatedUnfairLock(initialState: false)
+                let failure = OSAllocatedUnfairLock<TextLLMCallFailureCategory?>(initialState: nil)
+                dependencies.textFailure = { failure.withLock { $0 } }
                 dependencies.authenticationFailed = { authentication.withLock { $0 } }
                 let context = DriverBuildContext(clock: clock, textLLMTelemetryHandler: { telemetry in
+                    failure.withLock { $0 = telemetry.failureCategory }
                     if telemetry.failureCategory == .authentication || telemetry.failureCategory == .permission {
                         authentication.withLock { $0 = true }
                     }
@@ -154,8 +187,12 @@ public struct ProbeRunner: Sendable {
                     return provider
                 }
             } catch {
+                if options.suite == .llmRetrieval { return TreasureLLMRetrieval.blocked(.credentials, dependencies: dependencies) }
                 return .init(exitCode: 2, stderr: "credentials\n")
             }
+        }
+        if options.suite == .llmRetrieval {
+            return await TreasureLLMRetrieval.run(options: options, dependencies: dependencies)
         }
         return await TreasureProbe.run(options: options, dependencies: dependencies)
     }

@@ -1,0 +1,14 @@
+{
+  "version": "BC-v3-replay-1",
+  "prompts": ["B", "C1", "v3"],
+  "thinking": false,
+  "output": "strict-json",
+  "sampling": "unrecorded",
+  "seed": 14,
+  "round": 1,
+  "shuffle": "splitmix64-v1",
+  "retrieval": "R9-E-positive-max-four",
+  "tie": "id-ascending",
+  "k": 5,
+  "control": "sha256-sort-v1"
+}

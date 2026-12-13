@@ -4,7 +4,7 @@
 
 ## 实现前 · 探针验收
 
-依 [探针契约](contracts/probe.md) 的命令分开跑离线夹具、实时语音与文本套件。按 [研究矩阵](research.md) 填入每轮结果与阻断项。Phase 0 命令已实现，检索套件待 T005a；下文 Q0–Q8 用于实际功能验收。
+依 [探针契约](contracts/probe.md) 的命令分开跑离线夹具、实时语音与文本套件。按 [研究矩阵](research.md) 填入每轮结果与阻断项。Phase 0 与本地检索命令已实现；下文 Q0–Q8 用于实际功能验收。
 
 ## Q0 · 单测与构建
 
@@ -46,4 +46,18 @@ xcodebuild -quiet -project App/MiniMate.xcodeproj -scheme MiniMate -configuratio
 
 ## Q8 · 检索、提示与时序
 
-当前已可按 [离线实验附录](retrieval-pilot.md) 独立复核小样本。T005a 后在 Kit 下执行 swift run mm-probe treasure --suite retrieval --mode local --split dev --seed 14。冻结参数后换 holdout。按 [R9–R11](contracts/retrieval.md) 比较选定路线的候选召回、注入与最终回答。生产验收另用未参与调参的合成集，核对删除、更正、注入后改口、停用与断网。单列缺失能力和未通过门槛，不以开发集代替。
+先按 [P4](contracts/probe.md#p4-检索实验扩展) 跑 fixture、release dev 和冻结后的 holdout。对照 [初测](retrieval-pilot.md) 与 [正式矩阵](retrieval-results.md)。检查每个 split 的双轮四档，每格 150 问，逐项查看 failed、blocked、cases、resources 和 EOff 与 E 的差异。退出 1 时保留低分结果，退出 2 时检查缺失能力。禁止根据留出得分调整冻结值。
+
+T005c 当前暂缓。新留出集双轮达到适用质量门槛后，真机用 Xcode 打开 Kit，选择 MiniMateKit-Package 与已授权的隔离 iPhone，只运行 MMConversationTests/TreasureProbeRetrievalDeviceTests。Test 设 Release 并启用测试可见性，关闭并行和调试器。仅在该次测试进程设 MM_R9_DEVICE，先 dev 再 holdout，分别启动。缺少此键或值不符时跳过，模拟器不编译实测体。每次保存 r9.json 和强制无向量的 r9-off.json 附件，比较 macOS 排序、热查、内存、首查及降级，注明型号代号、系统、优化与签名情况。不可把无签名编译或测试进程内存作为生产验收。
+
+后续按 [R9–R11](contracts/retrieval.md) 比较真实提取、注入与最终回答。生产验收另用未参与调参的合成集，核对删除、更正、注入后改口、停用与断网。
+
+### Q8 补充 · 仅 P5 开发实验
+
+在仓库根运行离线脚本，核对每轮 150 问、130 次模拟选择、20 次本地拒绝、外部调用零。见 [实验记录](llm-retrieval-results.md)。
+
+```sh
+swift run --package-path Packages/MiniMateKit -c release mm-probe treasure --suite llm-retrieval --mode fixture --split dev --seed 14
+```
+
+仅在本次授权的隔离进程内，将 fixture 改为 live 并追加 `--driver <指定测试驱动ID>`。仅按键提供 MM_TREASURE_KEY、驱动声明需要时的 MM_TREASURE_SECONDARY_KEY 和明确指定的 MM_TREASURE_TEXT_MODEL。禁止打印或扫描环境。须先确认授权覆盖 260 次调用，文本协议不保证 token 数、底层 HTTP 次数或金额。无法落实授权上限则不启动。只保存脱敏汇总，停止后不补跑。

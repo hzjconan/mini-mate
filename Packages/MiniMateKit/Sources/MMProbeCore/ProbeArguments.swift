@@ -215,6 +215,8 @@ public enum ProbeArguments {
     Usage:
       mm-probe --help | -h
       mm-probe treasure --suite all|realtime|text --mode fixture|live --split dev|holdout --seed <uint64> [--driver <id> (live only)]
+      mm-probe treasure --suite retrieval --mode local|fixture --split dev|holdout --seed <uint64>
+      mm-probe treasure --suite llm-retrieval --mode fixture|live --split dev --seed 14 [--driver <id> (live only)]
       mm-probe list-drivers [--role <realtime|tts>]
       mm-probe realtime --driver <id> --input <path.wav> [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>]
       mm-probe tone-suite --driver <id> [--samples-dir <dir>] [--endpoint <url>] [--model <id>] [--key-env <VAR>] [--secondary-env <VAR>] [--chunk-ms <100>] [--silence-ms <1200>] [--pace <1.0>] [--timeout-s <30>] [--allow-partial]

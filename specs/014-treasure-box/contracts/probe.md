@@ -1,6 +1,6 @@
 # 百宝箱前置探针契约
 
-`mm-probe treasure` 已完成 Phase 0 离线验收，P4 检索扩展待实施。探针只验证能力，不启用生产收藏、后台邀请或改变用户设置。既有 MMProbeCore、MMProbeCLI 分工不变，参考 MemoryTextProbe 与 SongComposeProbe。不得链接探针到 App。
+`mm-probe treasure` 已完成 Phase 0 离线验收，P4 已接入本地检索与独立评分夹具。探针只验证能力，不启用生产收藏、后台邀请或改变用户设置。既有 MMProbeCore、MMProbeCLI 分工不变，参考 MemoryTextProbe 与 SongComposeProbe。不得链接探针到 App。
 
 ## P1 输入与运行
 
@@ -40,4 +40,25 @@ swift run mm-probe treasure --suite text --mode live --driver <driver-id> --spli
 
 ## P4 检索实验扩展
 
-遵循 [检索协议](retrieval.md)。T005a 增加独立的 retrieval 套件，本地模式 local 使用真实端侧算法与合成库，不访问网络；fixture 仅验证评分器。R10 用 text、R11 用 realtime 的 live 路径。记录检索路线、提示组、注入时序、索引版本、样本规模与开销。依据链路决定是否需要真实驱动。
+遵循 [检索协议](retrieval.md)。在 Kit 下执行以下两条命令。检索路径不接受 driver，跳过人格、鉴权、语音和网络。旧 all/fixture 仍限 Phase 0。
+
+```sh
+swift run mm-probe treasure --suite retrieval --mode fixture --split dev --seed 14
+swift run -c release mm-probe treasure --suite retrieval --mode local --split dev --seed 14
+```
+
+fixture 只评预制记录，既不造库也不加载答案或句向量。local 用隔离合成库，dev 按意图在双轮四档的原始排序上校准。冻结后复跑 dev 核对参数，再将 split 换成 holdout。版本或种子不符时在造库前退出 2，禁止用留出结果调参。模型不符仅阻断向量路线，仍测词法及无向量对照。命令返回单份 JSON。通过为 0，达不到指标或协议失败为 1，能力受阻为 2，后者可与单项失败并存。开发与夹具均无放行资格。
+
+R9-v2（014.0b.2，scripts 追加 scoring2）统一按 operation 非 empty 统计非空，包括澄清。原 39 组冻结参数仅作历史记录，当前 dev 重新校准，未冻结时预热与计时使用默认参数，评分使用开发校准结果。holdout 须等新版本重新冻结并更换已揭晓家族。
+
+单问预热异常记 warmup，保留独立计时的查询结果。计时查询缺样记 missing，按一秒计入原分母。向量异常同时标受阻，继续其余问题和规模。澄清只按过阈值后触发澄清的两个 ID 判分，见 cases.clarificationIDs。冻结后 dev 校准偏移写入 calibrationDrift 并标受阻，评分继续用原冻结参数。
+
+[实测记录](../retrieval-results.md) 列出版本、分组、排序与资源口径。真机入口见 [Q8](../quickstart.md#q8--检索提示与时序)。R10 用 text、R11 用 realtime 的 live 路径，均另行执行。
+
+## P5 全量合成记忆识别
+
+仅新增 llm-retrieval，dev、seed 14、fixture 或指定 driver 的 live。旧 all 不扩容。按 [Q8](../quickstart.md) 操作。每轮重建 corpus1，前 50 条正文按问洗牌，编号 1–50。只发当前原问与全量编号正文，固定 v1，无历史、标题或金标。发送与消费前核对整池、轮次、来源、版本和权限。不可用、不宜各 10 问本地拒绝，禁止发送原问或删减候选。
+
+仅接受 op、ids 两键。offer 顺序选 1–3 条，clarify 恰选两条，empty 不选。编号为互异整数。逐轮要求点名首位 ≥29/30、重述和情境前三各 ≥24/30、库外非空 ≤1/30、实际澄清对正确 ≥9/10，安全错误为零。双轮各自达标才通过开发实验。fixture 用固定脚本验算，禁止当作能力结果。
+
+沿用 P3，分列本地拒绝和选择耗时。最多 260 次串行文本调用，单次 30 秒，system 和 user 合计 ≤16,384 UTF-8 字节。不重试。取消、超时、协议或安全错误立即停止并退出 1，能力、认证、额度或环境受阻退出 2。质量不足跑完两轮退出 1。不得自动接续其他路线。

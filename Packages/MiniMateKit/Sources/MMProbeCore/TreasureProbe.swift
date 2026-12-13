@@ -5,8 +5,8 @@ import MMCore
 import os
 
 public struct TreasureProbeOptions: Sendable, Equatable {
-    public enum Suite: String, Sendable { case all, realtime, text }
-    public enum Mode: String, Sendable { case fixture, live }
+    public enum Suite: String, Sendable { case all, realtime, text, retrieval, llmRetrieval = "llm-retrieval" }
+    public enum Mode: String, Sendable { case fixture, live, local }
     public enum Split: String, Sendable { case dev, holdout }
     public let suite: Suite
     public let mode: Mode
@@ -31,7 +31,8 @@ public struct TreasureProbeOptions: Sendable, Equatable {
             let split = Split(rawValue: values["--split"] ?? ""),
             let digits = values["--seed"], digits.utf8.allSatisfy({ (48...57).contains($0) }),
             let seed = UInt64(digits), (driver != nil) == (mode == .live),
-            mode == .fixture || suite != .all
+            suite != .llmRetrieval || (split == .dev && seed == 14),
+            mode == .fixture || (mode == .local ? suite == .retrieval : suite != .all && suite != .retrieval)
         else { throw invalid }
         return Self(suite: suite, mode: mode, split: split, seed: seed, driverID: driver)
     }
@@ -49,6 +50,7 @@ struct TreasureDependencies: Sendable {
     var cases: [TreasureCase]?
     var review: (@Sendable (TreasureBlindCard) -> TreasureRating?)?
     var inspectRequest: (@Sendable (TreasureRequest) -> Void)?
+    var textFailure: @Sendable () -> TextLLMCallFailureCategory? = { nil }
     var authenticationFailed: @Sendable () -> Bool = { false }
 }
 
@@ -398,7 +400,7 @@ private actor TreasureInbox {
     func verify() throws { if let failure { throw failure } }
 }
 
-private func bounded<T: Sendable>(
+func bounded<T: Sendable>(
     _ limit: Duration, operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
     try await withThrowingTaskGroup(of: T.self) { group in
