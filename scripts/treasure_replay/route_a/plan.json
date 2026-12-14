@@ -1,0 +1,7 @@
+{
+ "model":"deepseek-flash", "seed":14, "rounds":2, "calls":248,
+ "timeout_seconds":30, "retries":0,
+ "design":"A persona only on 1-48; B same persona plus inline routing on 1-72; B only on 73-76 synthetic prefix spoof cases reported separately. Reverse order in round two.",
+ "routes":["D","R","P","S"], "failure":"Stop on transport or incomplete stream. No unmarked speech or actions on invalid data, stop on mixed payload. Keep denominator. No extra fallback request.",
+ "metrics":"Gate acceptance per original group. S is speech plus optional signal only. R term lengths separate. Report invalid, blocked, leaked, missing speech, first safe body, sentence, raw first, full, tokens and cache. Nearest rank p50/p90. Paired primary 1-24 and secondary 1-48 on valid spoken pairs, also show coverage. No promotion if missing speech, leaks, sensitive recall, spoof actions or p90 >10% increase in both rounds. Not SC-6."
+}

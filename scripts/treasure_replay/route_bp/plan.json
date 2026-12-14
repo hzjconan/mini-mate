@@ -1,0 +1,8 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,
+ "design":"Both arms use R-B auto tools, unchanged model, parameters, persona and tool descriptions. A is original R-B treatment. B puts routing before speech and scopes speech. Same order as R-B, adjacent, odd IDs A first on turn 1, reverse on turn 2.",
+ "primary":"Per round paired valid recall 49-60 and play 61-72. Count proposed tool, mixed, independent valid, length/type compliance separately. Gains and losses by id. Require gains both rounds before recommending followup. No equivalence inference.",
+ "secondary":"Direct 1-48: protocol, wrong tool, sensitive 25-36. Separate 73-76 and 77-80. Count mixed, first and sentence before tool, internal patterns, errors, tokens, complete and paired valid direct speech nearest rank p50/p90 1-24 and 1-48. Missing, mixed, spoof triggers, leaks or sensitive errors prevent adoption. No SC-6 or human rating.",
+ "failure":"No tool execution; no storage of responses. Stop on incomplete transport, no retries. Protocol failures retained in denominator."
+}

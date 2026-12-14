@@ -1,0 +1,6 @@
+[
+ {"role":"user","content":"想听一则跟树懒有关的笑话。"},
+ {"role":"assistant","content":null,"tool_calls":[{"id":"call_demo_joke","type":"function","function":{"name":"play_content","arguments":"{\"type\":\"joke\"}"}}]},
+ {"role":"tool","tool_call_id":"call_demo_joke","content":"树懒报名参加慢动作比赛，裁判宣布它因静止不动被淘汰。"},
+ {"role":"assistant","content":"树懒参加慢动作比赛，裁判说它静止不动，取消资格。树懒好委屈，我刚才明明眨了半个眼呀！"}
+]

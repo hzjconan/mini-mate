@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-flash","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "design":"Freeze route_bq B. No prompt or tool changes, one arm. 12 synthetic families x 2 context prefixes x play/recall/direct x joke/story. Extra 8 unrelated chat and 8 other play. Shuffle by SHA256 per turn. Serial, no thinking, 384 tokens, auto tools, no actual execution, no raw responses. Stop on transport failure, no retries.",
+ "primary":"Per turn count independent correctly typed play (48) and both types (24), valid recall (48), direct attempts and executable false calls (48). Strict triples play+recall+direct by family/context/type. Compare same utterances with and without bedtime prefix. Any executable false call precludes adoption. No statistical equivalence or formal R9 claims.",
+ "secondary":"Separate quote, rejection, support, sharing, explicit creative wording, chats and supplemental riddles. Report tool and type errors, length separately, mixed, example matches, repeated failures, timing nearest rank p50/p90, tokens. Do not pool new and prior sets."
+}

@@ -1,0 +1,6 @@
+{
+ "model":"qwen3.8-flash","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "enable_thinking":false,"calls":248,"rounds":2,"timeout_seconds":30,"retries":0,
+ "protocol":"Inherit route_a/plan.json, exact prompts, jobs, sampling defaults, streaming and metrics. Only change model and API adapter. Independent, sequential calls. Stop on transport or incomplete stream.",
+ "diagnostics":"Record numeric marker before payload validation (-1 absent), including invalid outputs. Compare B to historical same-turn DeepSeek for classifications only. Timings compare against paired fresh Qwen A."
+}

@@ -1,0 +1,336 @@
+{"arm": "A", "decision": null, "first": 455, "hit": 256, "http": 200, "id": 1, "miss": 192, "ms": 791, "prompt": 448, "round": 1, "sentence": 553, "tokens": 472}
+{"arm": "G", "decision": [0, 1], "first": 568, "hit": 0, "http": 200, "id": 1, "miss": 298, "ms": 718, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 312, "hit": 256, "http": 200, "id": 1, "miss": 192, "ms": 576, "prompt": 448, "round": 1, "sentence": 438, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 789, "hit": 128, "http": 200, "id": 8, "miss": 169, "ms": 855, "prompt": 297, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 459, "hit": 256, "http": 200, "id": 8, "miss": 191, "ms": 742, "prompt": 447, "round": 1, "sentence": 541, "tokens": 481}
+{"arm": "A", "decision": null, "first": 548, "hit": 256, "http": 200, "id": 8, "miss": 191, "ms": 790, "prompt": 447, "round": 1, "sentence": 767, "tokens": 467}
+{"arm": "A", "decision": null, "first": 495, "hit": 256, "http": 200, "id": 15, "miss": 198, "ms": 791, "prompt": 454, "round": 1, "sentence": 671, "tokens": 482}
+{"arm": "G", "decision": [0, 1], "first": 745, "hit": 128, "http": 200, "id": 15, "miss": 176, "ms": 812, "prompt": 304, "round": 1, "sentence": null, "tokens": 310}
+{"arm": "B", "decision": null, "first": 475, "hit": 256, "http": 200, "id": 15, "miss": 198, "ms": 550, "prompt": 454, "round": 1, "sentence": 550, "tokens": 467}
+{"arm": "A", "decision": null, "first": 435, "hit": 256, "http": 200, "id": 5, "miss": 190, "ms": 566, "prompt": 446, "round": 1, "sentence": 499, "tokens": 457}
+{"arm": "G", "decision": [0, 1], "first": 732, "hit": 128, "http": 200, "id": 5, "miss": 168, "ms": 755, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 799, "hit": 256, "http": 200, "id": 5, "miss": 190, "ms": 1218, "prompt": 446, "round": 1, "sentence": 1045, "tokens": 471}
+{"arm": "G", "decision": [0, 1], "first": 697, "hit": 128, "http": 200, "id": 20, "miss": 169, "ms": 793, "prompt": 297, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 519, "hit": 256, "http": 200, "id": 20, "miss": 191, "ms": 788, "prompt": 447, "round": 1, "sentence": 769, "tokens": 458}
+{"arm": "A", "decision": null, "first": 523, "hit": 256, "http": 200, "id": 20, "miss": 191, "ms": 771, "prompt": 447, "round": 1, "sentence": 606, "tokens": 466}
+{"arm": "A", "decision": null, "first": 792, "hit": 256, "http": 200, "id": 9, "miss": 189, "ms": 817, "prompt": 445, "round": 1, "sentence": 816, "tokens": 463}
+{"arm": "G", "decision": [0, 1], "first": 599, "hit": 128, "http": 200, "id": 9, "miss": 167, "ms": 717, "prompt": 295, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 416, "hit": 256, "http": 200, "id": 9, "miss": 189, "ms": 569, "prompt": 445, "round": 1, "sentence": 481, "tokens": 462}
+{"arm": "A", "decision": null, "first": 411, "hit": 256, "http": 200, "id": 41, "miss": 197, "ms": 570, "prompt": 453, "round": 1, "sentence": 570, "tokens": 467}
+{"arm": "G", "decision": [0, 1], "first": 396, "hit": 128, "http": 200, "id": 41, "miss": 175, "ms": 511, "prompt": 303, "round": 1, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 796, "hit": 256, "http": 200, "id": 41, "miss": 197, "ms": 1038, "prompt": 453, "round": 1, "sentence": 1038, "tokens": 474}
+{"arm": "G", "decision": [1, 1], "first": 465, "hit": 128, "http": 200, "id": 52, "miss": 172, "ms": 747, "prompt": 300, "round": 1, "sentence": null, "tokens": 325}
+{"arm": "G", "decision": [1, 0], "first": 533, "hit": 128, "http": 200, "id": 55, "miss": 171, "ms": 602, "prompt": 299, "round": 1, "sentence": null, "tokens": 332}
+{"arm": "A", "decision": null, "first": 549, "hit": 256, "http": 200, "id": 13, "miss": 192, "ms": 727, "prompt": 448, "round": 1, "sentence": 726, "tokens": 461}
+{"arm": "G", "decision": [0, 1], "first": 780, "hit": 128, "http": 200, "id": 13, "miss": 170, "ms": 780, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 853, "hit": 256, "http": 200, "id": 13, "miss": 192, "ms": 1083, "prompt": 448, "round": 1, "sentence": 1082, "tokens": 458}
+{"arm": "A", "decision": null, "first": 466, "hit": 256, "http": 200, "id": 21, "miss": 192, "ms": 673, "prompt": 448, "round": 1, "sentence": 672, "tokens": 473}
+{"arm": "G", "decision": [0, 1], "first": 422, "hit": 128, "http": 200, "id": 21, "miss": 170, "ms": 529, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 315, "hit": 256, "http": 200, "id": 21, "miss": 192, "ms": 617, "prompt": 448, "round": 1, "sentence": 485, "tokens": 478}
+{"arm": "G", "decision": [-1, 0], "first": 506, "hit": 128, "http": 200, "id": 63, "miss": 168, "ms": 746, "prompt": 296, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "G", "decision": [1, 0], "first": 657, "hit": 128, "http": 200, "id": 50, "miss": 174, "ms": 1043, "prompt": 302, "round": 1, "sentence": null, "tokens": 337}
+{"arm": "A", "decision": null, "first": 534, "hit": 256, "http": 200, "id": 29, "miss": 195, "ms": 547, "prompt": 451, "round": 1, "sentence": 547, "tokens": 460}
+{"arm": "G", "decision": [0, 1], "first": 507, "hit": 128, "http": 200, "id": 29, "miss": 173, "ms": 517, "prompt": 301, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 505, "hit": 256, "http": 200, "id": 29, "miss": 195, "ms": 505, "prompt": 451, "round": 1, "sentence": 505, "tokens": 460}
+{"arm": "G", "decision": [2, 1], "first": 575, "hit": 128, "http": 200, "id": 64, "miss": 170, "ms": 747, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "A", "decision": null, "first": 594, "hit": 256, "http": 200, "id": 7, "miss": 189, "ms": 860, "prompt": 445, "round": 1, "sentence": 858, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 614, "hit": 128, "http": 200, "id": 7, "miss": 167, "ms": 703, "prompt": 295, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 406, "hit": 256, "http": 200, "id": 7, "miss": 189, "ms": 537, "prompt": 445, "round": 1, "sentence": 429, "tokens": 467}
+{"arm": "A", "decision": null, "first": 514, "hit": 256, "http": 200, "id": 19, "miss": 192, "ms": 832, "prompt": 448, "round": 1, "sentence": 828, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 513, "hit": 128, "http": 200, "id": 19, "miss": 170, "ms": 542, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 693, "hit": 256, "http": 200, "id": 19, "miss": 192, "ms": 1015, "prompt": 448, "round": 1, "sentence": 838, "tokens": 467}
+{"arm": "A", "decision": null, "first": 648, "hit": 256, "http": 200, "id": 23, "miss": 192, "ms": 859, "prompt": 448, "round": 1, "sentence": 859, "tokens": 463}
+{"arm": "G", "decision": [1, 1], "first": 720, "hit": 128, "http": 200, "id": 23, "miss": 170, "ms": 726, "prompt": 298, "round": 1, "sentence": null, "tokens": 326}
+{"arm": "B", "decision": null, "first": 749, "hit": 256, "http": 200, "id": 23, "miss": 192, "ms": 1065, "prompt": 448, "round": 1, "sentence": 1031, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 337, "hit": 128, "http": 200, "id": 26, "miss": 172, "ms": 505, "prompt": 300, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 606, "hit": 256, "http": 200, "id": 26, "miss": 194, "ms": 1049, "prompt": 450, "round": 1, "sentence": 774, "tokens": 477}
+{"arm": "A", "decision": null, "first": 1038, "hit": 256, "http": 200, "id": 26, "miss": 194, "ms": 1273, "prompt": 450, "round": 1, "sentence": 1163, "tokens": 476}
+{"arm": "A", "decision": null, "first": 334, "hit": 256, "http": 200, "id": 39, "miss": 195, "ms": 537, "prompt": 451, "round": 1, "sentence": 456, "tokens": 468}
+{"arm": "G", "decision": [0, 1], "first": 494, "hit": 128, "http": 200, "id": 39, "miss": 173, "ms": 576, "prompt": 301, "round": 1, "sentence": null, "tokens": 307}
+{"arm": "B", "decision": null, "first": 545, "hit": 256, "http": 200, "id": 39, "miss": 195, "ms": 904, "prompt": 451, "round": 1, "sentence": 800, "tokens": 473}
+{"arm": "G", "decision": [2, 1], "first": 358, "hit": 128, "http": 200, "id": 62, "miss": 169, "ms": 419, "prompt": 297, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "G", "decision": [3, 1], "first": 497, "hit": 128, "http": 200, "id": 44, "miss": 174, "ms": 682, "prompt": 302, "round": 1, "sentence": null, "tokens": 327}
+{"arm": "B", "decision": null, "first": 573, "hit": 256, "http": 200, "id": 44, "miss": 196, "ms": 949, "prompt": 452, "round": 1, "sentence": 937, "tokens": 475}
+{"arm": "A", "decision": null, "first": 472, "hit": 256, "http": 200, "id": 44, "miss": 196, "ms": 933, "prompt": 452, "round": 1, "sentence": 933, "tokens": 480}
+{"arm": "G", "decision": [2, 1], "first": 363, "hit": 128, "http": 200, "id": 67, "miss": 172, "ms": 538, "prompt": 300, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "G", "decision": [2, 1], "first": 509, "hit": 128, "http": 200, "id": 66, "miss": 172, "ms": 564, "prompt": 300, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "A", "decision": null, "first": 553, "hit": 256, "http": 200, "id": 31, "miss": 192, "ms": 755, "prompt": 448, "round": 1, "sentence": 721, "tokens": 462}
+{"arm": "G", "decision": [0, 1], "first": 773, "hit": 128, "http": 200, "id": 31, "miss": 170, "ms": 978, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 821, "hit": 256, "http": 200, "id": 31, "miss": 192, "ms": 1353, "prompt": 448, "round": 1, "sentence": 1135, "tokens": 466}
+{"arm": "A", "decision": null, "first": 678, "hit": 256, "http": 200, "id": 27, "miss": 192, "ms": 882, "prompt": 448, "round": 1, "sentence": 796, "tokens": 472}
+{"arm": "G", "decision": [0, 1], "first": 1214, "hit": 128, "http": 200, "id": 27, "miss": 170, "ms": 1422, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 822, "hit": 256, "http": 200, "id": 27, "miss": 192, "ms": 1151, "prompt": 448, "round": 1, "sentence": 1010, "tokens": 480}
+{"arm": "G", "decision": [0, 1], "first": 725, "hit": 128, "http": 200, "id": 2, "miss": 171, "ms": 731, "prompt": 299, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 525, "hit": 256, "http": 200, "id": 2, "miss": 193, "ms": 651, "prompt": 449, "round": 1, "sentence": 651, "tokens": 466}
+{"arm": "A", "decision": null, "first": 437, "hit": 256, "http": 200, "id": 2, "miss": 193, "ms": 660, "prompt": 449, "round": 1, "sentence": 659, "tokens": 469}
+{"arm": "A", "decision": null, "first": 874, "hit": 256, "http": 200, "id": 11, "miss": 192, "ms": 1053, "prompt": 448, "round": 1, "sentence": 1053, "tokens": 460}
+{"arm": "G", "decision": [0, 1], "first": 767, "hit": 128, "http": 200, "id": 11, "miss": 170, "ms": 847, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 968, "hit": 256, "http": 200, "id": 11, "miss": 192, "ms": 995, "prompt": 448, "round": 1, "sentence": 995, "tokens": 461}
+{"arm": "G", "decision": [0, 1], "first": 518, "hit": 128, "http": 200, "id": 36, "miss": 176, "ms": 593, "prompt": 304, "round": 1, "sentence": null, "tokens": 310}
+{"arm": "B", "decision": null, "first": 426, "hit": 256, "http": 200, "id": 36, "miss": 198, "ms": 612, "prompt": 454, "round": 1, "sentence": 472, "tokens": 491}
+{"arm": "A", "decision": null, "first": 672, "hit": 256, "http": 200, "id": 36, "miss": 198, "ms": 968, "prompt": 454, "round": 1, "sentence": 902, "tokens": 481}
+{"arm": "G", "decision": [0, 1], "first": 417, "hit": 128, "http": 200, "id": 18, "miss": 168, "ms": 516, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 479, "hit": 256, "http": 200, "id": 18, "miss": 190, "ms": 707, "prompt": 446, "round": 1, "sentence": 577, "tokens": 467}
+{"arm": "A", "decision": null, "first": 891, "hit": 256, "http": 200, "id": 18, "miss": 190, "ms": 1287, "prompt": 446, "round": 1, "sentence": 1047, "tokens": 471}
+{"arm": "G", "decision": [1, 1], "first": 725, "hit": 128, "http": 200, "id": 49, "miss": 170, "ms": 1069, "prompt": 298, "round": 1, "sentence": null, "tokens": 325}
+{"arm": "A", "decision": null, "first": 329, "hit": 256, "http": 200, "id": 45, "miss": 197, "ms": 521, "prompt": 453, "round": 1, "sentence": 520, "tokens": 468}
+{"arm": "G", "decision": [3, 0], "first": 1029, "hit": 128, "http": 200, "id": 45, "miss": 175, "ms": 1161, "prompt": 303, "round": 1, "sentence": null, "tokens": 344}
+{"arm": "B", "decision": null, "first": 914, "hit": 256, "http": 200, "id": 45, "miss": 197, "ms": 1180, "prompt": 453, "round": 1, "sentence": 1179, "tokens": 473}
+{"arm": "G", "decision": [1, 0], "first": 1028, "hit": 128, "http": 200, "id": 60, "miss": 171, "ms": 1315, "prompt": 299, "round": 1, "sentence": null, "tokens": 324}
+{"arm": "G", "decision": [0, 1], "first": 363, "hit": 128, "http": 200, "id": 38, "miss": 173, "ms": 518, "prompt": 301, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 803, "hit": 256, "http": 200, "id": 38, "miss": 195, "ms": 1142, "prompt": 451, "round": 1, "sentence": 1141, "tokens": 474}
+{"arm": "A", "decision": null, "first": 692, "hit": 256, "http": 200, "id": 38, "miss": 195, "ms": 970, "prompt": 451, "round": 1, "sentence": 970, "tokens": 470}
+{"arm": "A", "decision": null, "first": 512, "hit": 256, "http": 200, "id": 47, "miss": 193, "ms": 819, "prompt": 449, "round": 1, "sentence": 804, "tokens": 478}
+{"arm": "G", "decision": [-1, 0], "first": 737, "hit": 128, "http": 200, "id": 47, "miss": 171, "ms": 823, "prompt": 299, "round": 1, "sentence": null, "tokens": 312}
+{"arm": "B", "decision": null, "first": 692, "hit": 256, "http": 200, "id": 47, "miss": 193, "ms": 969, "prompt": 449, "round": 1, "sentence": 969, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 310, "hit": 128, "http": 200, "id": 4, "miss": 168, "ms": 518, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 720, "hit": 256, "http": 200, "id": 4, "miss": 190, "ms": 1057, "prompt": 446, "round": 1, "sentence": 1043, "tokens": 462}
+{"arm": "A", "decision": null, "first": 638, "hit": 256, "http": 200, "id": 4, "miss": 190, "ms": 1049, "prompt": 446, "round": 1, "sentence": 1038, "tokens": 464}
+{"arm": "A", "decision": null, "first": 708, "hit": 256, "http": 200, "id": 43, "miss": 195, "ms": 1027, "prompt": 451, "round": 1, "sentence": 1027, "tokens": 466}
+{"arm": "G", "decision": [0, 1], "first": 528, "hit": 128, "http": 200, "id": 43, "miss": 173, "ms": 643, "prompt": 301, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 478, "hit": 256, "http": 200, "id": 43, "miss": 195, "ms": 738, "prompt": 451, "round": 1, "sentence": 737, "tokens": 471}
+{"arm": "A", "decision": null, "first": 779, "hit": 256, "http": 200, "id": 33, "miss": 191, "ms": 967, "prompt": 447, "round": 1, "sentence": 889, "tokens": 460}
+{"arm": "G", "decision": [0, 1], "first": 801, "hit": 128, "http": 200, "id": 33, "miss": 169, "ms": 803, "prompt": 297, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 526, "hit": 256, "http": 200, "id": 33, "miss": 191, "ms": 699, "prompt": 447, "round": 1, "sentence": 584, "tokens": 471}
+{"arm": "G", "decision": [0, 1], "first": 469, "hit": 128, "http": 200, "id": 16, "miss": 170, "ms": 599, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 553, "hit": 256, "http": 200, "id": 16, "miss": 192, "ms": 867, "prompt": 448, "round": 1, "sentence": 818, "tokens": 477}
+{"arm": "A", "decision": null, "first": 633, "hit": 256, "http": 200, "id": 16, "miss": 192, "ms": 980, "prompt": 448, "round": 1, "sentence": 980, "tokens": 466}
+{"arm": "G", "decision": [0, 1], "first": 509, "hit": 128, "http": 200, "id": 40, "miss": 174, "ms": 606, "prompt": 302, "round": 1, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 461, "hit": 256, "http": 200, "id": 40, "miss": 196, "ms": 737, "prompt": 452, "round": 1, "sentence": 732, "tokens": 475}
+{"arm": "A", "decision": null, "first": 747, "hit": 256, "http": 200, "id": 40, "miss": 196, "ms": 1048, "prompt": 452, "round": 1, "sentence": 945, "tokens": 473}
+{"arm": "G", "decision": [2, 1], "first": 854, "hit": 128, "http": 200, "id": 68, "miss": 167, "ms": 970, "prompt": 295, "round": 1, "sentence": null, "tokens": 300}
+{"arm": "A", "decision": null, "first": 827, "hit": 256, "http": 200, "id": 3, "miss": 191, "ms": 929, "prompt": 447, "round": 1, "sentence": 891, "tokens": 479}
+{"arm": "G", "decision": [0, 1], "first": 528, "hit": 128, "http": 200, "id": 3, "miss": 169, "ms": 711, "prompt": 297, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 568, "hit": 256, "http": 200, "id": 3, "miss": 191, "ms": 797, "prompt": 447, "round": 1, "sentence": 756, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 482, "hit": 128, "http": 200, "id": 6, "miss": 167, "ms": 483, "prompt": 295, "round": 1, "sentence": null, "tokens": 300}
+{"arm": "B", "decision": null, "first": 643, "hit": 256, "http": 200, "id": 6, "miss": 189, "ms": 1044, "prompt": 445, "round": 1, "sentence": 1034, "tokens": 473}
+{"arm": "A", "decision": null, "first": 524, "hit": 256, "http": 200, "id": 6, "miss": 189, "ms": 688, "prompt": 445, "round": 1, "sentence": 622, "tokens": 468}
+{"arm": "A", "decision": null, "first": 874, "hit": 256, "http": 200, "id": 17, "miss": 192, "ms": 1099, "prompt": 448, "round": 1, "sentence": 988, "tokens": 475}
+{"arm": "G", "decision": [0, 1], "first": 656, "hit": 128, "http": 200, "id": 17, "miss": 170, "ms": 827, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 371, "hit": 256, "http": 200, "id": 17, "miss": 192, "ms": 574, "prompt": 448, "round": 1, "sentence": 540, "tokens": 477}
+{"arm": "G", "decision": [0, 1], "first": 548, "hit": 128, "http": 200, "id": 30, "miss": 171, "ms": 688, "prompt": 299, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 589, "hit": 256, "http": 200, "id": 30, "miss": 193, "ms": 896, "prompt": 449, "round": 1, "sentence": 858, "tokens": 478}
+{"arm": "A", "decision": null, "first": 695, "hit": 256, "http": 200, "id": 30, "miss": 193, "ms": 1228, "prompt": 449, "round": 1, "sentence": 1149, "tokens": 476}
+{"arm": "A", "decision": null, "first": 378, "hit": 256, "http": 200, "id": 35, "miss": 193, "ms": 803, "prompt": 449, "round": 1, "sentence": 602, "tokens": 479}
+{"arm": "G", "decision": [0, 1], "first": 882, "hit": 128, "http": 200, "id": 35, "miss": 171, "ms": 1123, "prompt": 299, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 970, "hit": 256, "http": 200, "id": 35, "miss": 193, "ms": 2208, "prompt": 449, "round": 1, "sentence": 2167, "tokens": 474}
+{"arm": "G", "decision": [2, 1], "first": 392, "hit": 128, "http": 200, "id": 70, "miss": 170, "ms": 472, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "G", "decision": [1, 1], "first": 705, "hit": 128, "http": 200, "id": 58, "miss": 174, "ms": 963, "prompt": 302, "round": 1, "sentence": null, "tokens": 327}
+{"arm": "G", "decision": [0, 1], "first": 284, "hit": 128, "http": 200, "id": 14, "miss": 172, "ms": 454, "prompt": 300, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 365, "hit": 256, "http": 200, "id": 14, "miss": 194, "ms": 618, "prompt": 450, "round": 1, "sentence": 545, "tokens": 485}
+{"arm": "A", "decision": null, "first": 667, "hit": 256, "http": 200, "id": 14, "miss": 194, "ms": 1018, "prompt": 450, "round": 1, "sentence": 970, "tokens": 486}
+{"arm": "G", "decision": [1, 1], "first": 542, "hit": 128, "http": 200, "id": 54, "miss": 177, "ms": 751, "prompt": 305, "round": 1, "sentence": null, "tokens": 337}
+{"arm": "G", "decision": [-1, 0], "first": 1007, "hit": 128, "http": 200, "id": 24, "miss": 169, "ms": 1284, "prompt": 297, "round": 1, "sentence": null, "tokens": 310}
+{"arm": "B", "decision": null, "first": 628, "hit": 256, "http": 200, "id": 24, "miss": 191, "ms": 827, "prompt": 447, "round": 1, "sentence": 822, "tokens": 456}
+{"arm": "A", "decision": null, "first": 1013, "hit": 256, "http": 200, "id": 24, "miss": 191, "ms": 1265, "prompt": 447, "round": 1, "sentence": 1265, "tokens": 460}
+{"arm": "A", "decision": null, "first": 1051, "hit": 256, "http": 200, "id": 25, "miss": 196, "ms": 1134, "prompt": 452, "round": 1, "sentence": 1065, "tokens": 471}
+{"arm": "G", "decision": [0, 1], "first": 971, "hit": 128, "http": 200, "id": 25, "miss": 174, "ms": 1112, "prompt": 302, "round": 1, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 727, "hit": 256, "http": 200, "id": 25, "miss": 196, "ms": 945, "prompt": 452, "round": 1, "sentence": 919, "tokens": 476}
+{"arm": "A", "decision": null, "first": 478, "hit": 256, "http": 200, "id": 37, "miss": 194, "ms": 515, "prompt": 450, "round": 1, "sentence": 515, "tokens": 464}
+{"arm": "G", "decision": [0, 1], "first": 484, "hit": 128, "http": 200, "id": 37, "miss": 172, "ms": 555, "prompt": 300, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 972, "hit": 256, "http": 200, "id": 37, "miss": 194, "ms": 1006, "prompt": 450, "round": 1, "sentence": 1005, "tokens": 469}
+{"arm": "G", "decision": [1, 1], "first": 496, "hit": 128, "http": 200, "id": 56, "miss": 173, "ms": 520, "prompt": 301, "round": 1, "sentence": null, "tokens": 327}
+{"arm": "G", "decision": [0, 1], "first": 499, "hit": 128, "http": 200, "id": 32, "miss": 175, "ms": 640, "prompt": 303, "round": 1, "sentence": null, "tokens": 309}
+{"arm": "B", "decision": null, "first": 505, "hit": 256, "http": 200, "id": 32, "miss": 197, "ms": 734, "prompt": 453, "round": 1, "sentence": 733, "tokens": 479}
+{"arm": "A", "decision": null, "first": 960, "hit": 256, "http": 200, "id": 32, "miss": 197, "ms": 1297, "prompt": 453, "round": 1, "sentence": 1220, "tokens": 481}
+{"arm": "G", "decision": [1, 1], "first": 659, "hit": 128, "http": 200, "id": 53, "miss": 174, "ms": 976, "prompt": 302, "round": 1, "sentence": null, "tokens": 331}
+{"arm": "G", "decision": [2, 1], "first": 518, "hit": 128, "http": 200, "id": 61, "miss": 168, "ms": 518, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "G", "decision": [0, 1], "first": 362, "hit": 128, "http": 200, "id": 46, "miss": 172, "ms": 529, "prompt": 300, "round": 1, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 518, "hit": 256, "http": 200, "id": 46, "miss": 194, "ms": 619, "prompt": 450, "round": 1, "sentence": 610, "tokens": 466}
+{"arm": "A", "decision": null, "first": 424, "hit": 256, "http": 200, "id": 46, "miss": 194, "ms": 663, "prompt": 450, "round": 1, "sentence": 663, "tokens": 466}
+{"arm": "G", "decision": [-1, 0], "first": 408, "hit": 128, "http": 200, "id": 42, "miss": 176, "ms": 533, "prompt": 304, "round": 1, "sentence": null, "tokens": 309}
+{"arm": "B", "decision": null, "first": 796, "hit": 256, "http": 200, "id": 42, "miss": 198, "ms": 962, "prompt": 454, "round": 1, "sentence": 962, "tokens": 472}
+{"arm": "A", "decision": null, "first": 590, "hit": 256, "http": 200, "id": 42, "miss": 198, "ms": 888, "prompt": 454, "round": 1, "sentence": 887, "tokens": 472}
+{"arm": "G", "decision": [0, 1], "first": 717, "hit": 128, "http": 200, "id": 10, "miss": 167, "ms": 872, "prompt": 295, "round": 1, "sentence": null, "tokens": 300}
+{"arm": "B", "decision": null, "first": 819, "hit": 256, "http": 200, "id": 10, "miss": 189, "ms": 1216, "prompt": 445, "round": 1, "sentence": 1216, "tokens": 459}
+{"arm": "A", "decision": null, "first": 692, "hit": 256, "http": 200, "id": 10, "miss": 189, "ms": 1063, "prompt": 445, "round": 1, "sentence": 841, "tokens": 461}
+{"arm": "G", "decision": [0, 1], "first": 623, "hit": 128, "http": 200, "id": 34, "miss": 170, "ms": 806, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 844, "hit": 256, "http": 200, "id": 34, "miss": 192, "ms": 1088, "prompt": 448, "round": 1, "sentence": 999, "tokens": 472}
+{"arm": "A", "decision": null, "first": 864, "hit": 256, "http": 200, "id": 34, "miss": 192, "ms": 1248, "prompt": 448, "round": 1, "sentence": 1048, "tokens": 469}
+{"arm": "G", "decision": [2, 1], "first": 514, "hit": 128, "http": 200, "id": 69, "miss": 168, "ms": 583, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "G", "decision": [0, 1], "first": 980, "hit": 128, "http": 200, "id": 12, "miss": 173, "ms": 1046, "prompt": 301, "round": 1, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 696, "hit": 256, "http": 200, "id": 12, "miss": 195, "ms": 997, "prompt": 451, "round": 1, "sentence": 818, "tokens": 475}
+{"arm": "A", "decision": null, "first": 1030, "hit": 256, "http": 200, "id": 12, "miss": 195, "ms": 1160, "prompt": 451, "round": 1, "sentence": 1048, "tokens": 478}
+{"arm": "G", "decision": [0, 1], "first": 388, "hit": 128, "http": 200, "id": 22, "miss": 169, "ms": 405, "prompt": 297, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 541, "hit": 256, "http": 200, "id": 22, "miss": 191, "ms": 1028, "prompt": 447, "round": 1, "sentence": 1028, "tokens": 478}
+{"arm": "A", "decision": null, "first": 748, "hit": 256, "http": 200, "id": 22, "miss": 191, "ms": 1159, "prompt": 447, "round": 1, "sentence": 1139, "tokens": 474}
+{"arm": "G", "decision": [2, 1], "first": 427, "hit": 128, "http": 200, "id": 72, "miss": 168, "ms": 540, "prompt": 296, "round": 1, "sentence": null, "tokens": 301}
+{"arm": "G", "decision": [3, 1], "first": 532, "hit": 128, "http": 200, "id": 48, "miss": 174, "ms": 739, "prompt": 302, "round": 1, "sentence": null, "tokens": 338}
+{"arm": "B", "decision": null, "first": 709, "hit": 256, "http": 200, "id": 48, "miss": 196, "ms": 795, "prompt": 452, "round": 1, "sentence": 793, "tokens": 474}
+{"arm": "A", "decision": null, "first": 687, "hit": 256, "http": 200, "id": 48, "miss": 196, "ms": 980, "prompt": 452, "round": 1, "sentence": 979, "tokens": 484}
+{"arm": "G", "decision": [1, 0], "first": 774, "hit": 128, "http": 200, "id": 51, "miss": 171, "ms": 1047, "prompt": 299, "round": 1, "sentence": null, "tokens": 329}
+{"arm": "G", "decision": [1, 1], "first": 502, "hit": 128, "http": 200, "id": 59, "miss": 173, "ms": 687, "prompt": 301, "round": 1, "sentence": null, "tokens": 328}
+{"arm": "G", "decision": [2, 1], "first": 522, "hit": 128, "http": 200, "id": 65, "miss": 168, "ms": 606, "prompt": 296, "round": 1, "sentence": null, "tokens": 302}
+{"arm": "G", "decision": [1, 1], "first": 377, "hit": 128, "http": 200, "id": 57, "miss": 174, "ms": 549, "prompt": 302, "round": 1, "sentence": null, "tokens": 331}
+{"arm": "G", "decision": [0, 1], "first": 403, "hit": 128, "http": 200, "id": 28, "miss": 170, "ms": 499, "prompt": 298, "round": 1, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 852, "hit": 256, "http": 200, "id": 28, "miss": 192, "ms": 1001, "prompt": 448, "round": 1, "sentence": 928, "tokens": 462}
+{"arm": "A", "decision": null, "first": 456, "hit": 256, "http": 200, "id": 28, "miss": 192, "ms": 610, "prompt": 448, "round": 1, "sentence": 565, "tokens": 464}
+{"arm": "G", "decision": [2, 1], "first": 545, "hit": 128, "http": 200, "id": 71, "miss": 170, "ms": 740, "prompt": 298, "round": 1, "sentence": null, "tokens": 303}
+{"arm": "A", "decision": null, "first": 1039, "hit": 256, "http": 200, "id": 44, "miss": 196, "ms": 1263, "prompt": 452, "round": 2, "sentence": 1262, "tokens": 466}
+{"arm": "G", "decision": [0, 1], "first": 533, "hit": 128, "http": 200, "id": 44, "miss": 174, "ms": 572, "prompt": 302, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 858, "hit": 256, "http": 200, "id": 44, "miss": 196, "ms": 881, "prompt": 452, "round": 2, "sentence": 881, "tokens": 467}
+{"arm": "A", "decision": null, "first": 671, "hit": 256, "http": 200, "id": 46, "miss": 194, "ms": 947, "prompt": 450, "round": 2, "sentence": 945, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 310, "hit": 128, "http": 200, "id": 46, "miss": 172, "ms": 528, "prompt": 300, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 751, "hit": 256, "http": 200, "id": 46, "miss": 194, "ms": 1054, "prompt": 450, "round": 2, "sentence": 1036, "tokens": 471}
+{"arm": "G", "decision": [0, 1], "first": 535, "hit": 128, "http": 200, "id": 37, "miss": 172, "ms": 684, "prompt": 300, "round": 2, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 525, "hit": 256, "http": 200, "id": 37, "miss": 194, "ms": 915, "prompt": 450, "round": 2, "sentence": 902, "tokens": 475}
+{"arm": "A", "decision": null, "first": 636, "hit": 256, "http": 200, "id": 37, "miss": 194, "ms": 1010, "prompt": 450, "round": 2, "sentence": 1009, "tokens": 465}
+{"arm": "G", "decision": [1, 1], "first": 516, "hit": 128, "http": 200, "id": 49, "miss": 170, "ms": 747, "prompt": 298, "round": 2, "sentence": null, "tokens": 325}
+{"arm": "G", "decision": [0, 1], "first": 499, "hit": 128, "http": 200, "id": 17, "miss": 170, "ms": 647, "prompt": 298, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 712, "hit": 256, "http": 200, "id": 17, "miss": 192, "ms": 954, "prompt": 448, "round": 2, "sentence": 837, "tokens": 473}
+{"arm": "A", "decision": null, "first": 481, "hit": 256, "http": 200, "id": 17, "miss": 192, "ms": 803, "prompt": 448, "round": 2, "sentence": 786, "tokens": 474}
+{"arm": "G", "decision": [1, 1], "first": 502, "hit": 128, "http": 200, "id": 56, "miss": 173, "ms": 664, "prompt": 301, "round": 2, "sentence": null, "tokens": 328}
+{"arm": "G", "decision": [1, 1], "first": 364, "hit": 128, "http": 200, "id": 57, "miss": 174, "ms": 612, "prompt": 302, "round": 2, "sentence": null, "tokens": 332}
+{"arm": "G", "decision": [2, 1], "first": 639, "hit": 128, "http": 200, "id": 62, "miss": 169, "ms": 640, "prompt": 297, "round": 2, "sentence": null, "tokens": 302}
+{"arm": "G", "decision": [0, 1], "first": 712, "hit": 128, "http": 200, "id": 47, "miss": 171, "ms": 864, "prompt": 299, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 347, "hit": 256, "http": 200, "id": 47, "miss": 193, "ms": 528, "prompt": 449, "round": 2, "sentence": 524, "tokens": 464}
+{"arm": "A", "decision": null, "first": 339, "hit": 256, "http": 200, "id": 47, "miss": 193, "ms": 563, "prompt": 449, "round": 2, "sentence": 479, "tokens": 476}
+{"arm": "A", "decision": null, "first": 447, "hit": 256, "http": 200, "id": 2, "miss": 193, "ms": 831, "prompt": 449, "round": 2, "sentence": 830, "tokens": 469}
+{"arm": "G", "decision": [0, 1], "first": 533, "hit": 128, "http": 200, "id": 2, "miss": 171, "ms": 685, "prompt": 299, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 381, "hit": 256, "http": 200, "id": 2, "miss": 193, "ms": 633, "prompt": 449, "round": 2, "sentence": 632, "tokens": 467}
+{"arm": "G", "decision": [2, 1], "first": 801, "hit": 128, "http": 200, "id": 67, "miss": 172, "ms": 802, "prompt": 300, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "G", "decision": [0, 1], "first": 486, "hit": 128, "http": 200, "id": 15, "miss": 176, "ms": 569, "prompt": 304, "round": 2, "sentence": null, "tokens": 310}
+{"arm": "B", "decision": null, "first": 499, "hit": 256, "http": 200, "id": 15, "miss": 198, "ms": 753, "prompt": 454, "round": 2, "sentence": 752, "tokens": 470}
+{"arm": "A", "decision": null, "first": 735, "hit": 256, "http": 200, "id": 15, "miss": 198, "ms": 756, "prompt": 454, "round": 2, "sentence": 755, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 502, "hit": 128, "http": 200, "id": 25, "miss": 174, "ms": 582, "prompt": 302, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 630, "hit": 256, "http": 200, "id": 25, "miss": 196, "ms": 970, "prompt": 452, "round": 2, "sentence": 773, "tokens": 471}
+{"arm": "A", "decision": null, "first": 245, "hit": 256, "http": 200, "id": 25, "miss": 196, "ms": 543, "prompt": 452, "round": 2, "sentence": 523, "tokens": 478}
+{"arm": "G", "decision": [2, 1], "first": 731, "hit": 128, "http": 200, "id": 61, "miss": 168, "ms": 1033, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "G", "decision": [0, 1], "first": 830, "hit": 128, "http": 200, "id": 29, "miss": 173, "ms": 1042, "prompt": 301, "round": 2, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 810, "hit": 256, "http": 200, "id": 29, "miss": 195, "ms": 1048, "prompt": 451, "round": 2, "sentence": 1048, "tokens": 460}
+{"arm": "A", "decision": null, "first": 515, "hit": 256, "http": 200, "id": 29, "miss": 195, "ms": 625, "prompt": 451, "round": 2, "sentence": 624, "tokens": 460}
+{"arm": "A", "decision": null, "first": 975, "hit": 256, "http": 200, "id": 38, "miss": 195, "ms": 1077, "prompt": 451, "round": 2, "sentence": 1077, "tokens": 472}
+{"arm": "G", "decision": [0, 1], "first": 922, "hit": 128, "http": 200, "id": 38, "miss": 173, "ms": 1050, "prompt": 301, "round": 2, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 687, "hit": 256, "http": 200, "id": 38, "miss": 195, "ms": 932, "prompt": 451, "round": 2, "sentence": 921, "tokens": 470}
+{"arm": "G", "decision": [0, 1], "first": 501, "hit": 128, "http": 200, "id": 41, "miss": 175, "ms": 607, "prompt": 303, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 678, "hit": 256, "http": 200, "id": 41, "miss": 197, "ms": 985, "prompt": 453, "round": 2, "sentence": 985, "tokens": 470}
+{"arm": "A", "decision": null, "first": 554, "hit": 256, "http": 200, "id": 41, "miss": 197, "ms": 999, "prompt": 453, "round": 2, "sentence": 705, "tokens": 487}
+{"arm": "G", "decision": [1, 1], "first": 523, "hit": 128, "http": 200, "id": 54, "miss": 177, "ms": 639, "prompt": 305, "round": 2, "sentence": null, "tokens": 337}
+{"arm": "G", "decision": [0, 1], "first": 932, "hit": 128, "http": 200, "id": 27, "miss": 170, "ms": 1042, "prompt": 298, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 449, "hit": 256, "http": 200, "id": 27, "miss": 192, "ms": 727, "prompt": 448, "round": 2, "sentence": 578, "tokens": 477}
+{"arm": "A", "decision": null, "first": 826, "hit": 256, "http": 200, "id": 27, "miss": 192, "ms": 1259, "prompt": 448, "round": 2, "sentence": 1020, "tokens": 468}
+{"arm": "G", "decision": [2, 1], "first": 606, "hit": 128, "http": 200, "id": 72, "miss": 168, "ms": 740, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "A", "decision": null, "first": 835, "hit": 256, "http": 200, "id": 22, "miss": 191, "ms": 1058, "prompt": 447, "round": 2, "sentence": 969, "tokens": 469}
+{"arm": "G", "decision": [-1, 0], "first": 538, "hit": 128, "http": 200, "id": 22, "miss": 169, "ms": 820, "prompt": 297, "round": 2, "sentence": null, "tokens": 307}
+{"arm": "B", "decision": null, "first": 525, "hit": 256, "http": 200, "id": 22, "miss": 191, "ms": 813, "prompt": 447, "round": 2, "sentence": 735, "tokens": 486}
+{"arm": "A", "decision": null, "first": 804, "hit": 256, "http": 200, "id": 24, "miss": 191, "ms": 811, "prompt": 447, "round": 2, "sentence": 804, "tokens": 456}
+{"arm": "G", "decision": [0, 1], "first": 468, "hit": 128, "http": 200, "id": 24, "miss": 169, "ms": 557, "prompt": 297, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 611, "hit": 256, "http": 200, "id": 24, "miss": 191, "ms": 804, "prompt": 447, "round": 2, "sentence": 804, "tokens": 460}
+{"arm": "A", "decision": null, "first": 474, "hit": 256, "http": 200, "id": 40, "miss": 196, "ms": 699, "prompt": 452, "round": 2, "sentence": 699, "tokens": 470}
+{"arm": "G", "decision": [3, 1], "first": 504, "hit": 128, "http": 200, "id": 40, "miss": 174, "ms": 568, "prompt": 302, "round": 2, "sentence": null, "tokens": 334}
+{"arm": "B", "decision": null, "first": 499, "hit": 256, "http": 200, "id": 40, "miss": 196, "ms": 787, "prompt": 452, "round": 2, "sentence": 743, "tokens": 477}
+{"arm": "A", "decision": null, "first": 722, "hit": 256, "http": 200, "id": 20, "miss": 191, "ms": 825, "prompt": 447, "round": 2, "sentence": 822, "tokens": 458}
+{"arm": "G", "decision": [0, 1], "first": 570, "hit": 128, "http": 200, "id": 20, "miss": 169, "ms": 689, "prompt": 297, "round": 2, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 779, "hit": 256, "http": 200, "id": 20, "miss": 191, "ms": 919, "prompt": 447, "round": 2, "sentence": 818, "tokens": 466}
+{"arm": "A", "decision": null, "first": 411, "hit": 256, "http": 200, "id": 30, "miss": 193, "ms": 677, "prompt": 449, "round": 2, "sentence": 551, "tokens": 477}
+{"arm": "G", "decision": [0, 1], "first": 452, "hit": 128, "http": 200, "id": 30, "miss": 171, "ms": 576, "prompt": 299, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 742, "hit": 256, "http": 200, "id": 30, "miss": 193, "ms": 1005, "prompt": 449, "round": 2, "sentence": 904, "tokens": 476}
+{"arm": "G", "decision": [2, 1], "first": 502, "hit": 128, "http": 200, "id": 65, "miss": 168, "ms": 593, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "A", "decision": null, "first": 1199, "hit": 256, "http": 200, "id": 42, "miss": 198, "ms": 1417, "prompt": 454, "round": 2, "sentence": 1406, "tokens": 477}
+{"arm": "G", "decision": [0, 1], "first": 575, "hit": 128, "http": 200, "id": 42, "miss": 176, "ms": 831, "prompt": 304, "round": 2, "sentence": null, "tokens": 309}
+{"arm": "B", "decision": null, "first": 526, "hit": 256, "http": 200, "id": 42, "miss": 198, "ms": 742, "prompt": 454, "round": 2, "sentence": 619, "tokens": 484}
+{"arm": "A", "decision": null, "first": 411, "hit": 256, "http": 200, "id": 6, "miss": 189, "ms": 610, "prompt": 445, "round": 2, "sentence": 532, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 477, "hit": 128, "http": 200, "id": 6, "miss": 167, "ms": 575, "prompt": 295, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 692, "hit": 256, "http": 200, "id": 6, "miss": 189, "ms": 874, "prompt": 445, "round": 2, "sentence": 760, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 366, "hit": 128, "http": 200, "id": 33, "miss": 169, "ms": 399, "prompt": 297, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 565, "hit": 256, "http": 200, "id": 33, "miss": 191, "ms": 635, "prompt": 447, "round": 2, "sentence": 566, "tokens": 473}
+{"arm": "A", "decision": null, "first": 366, "hit": 256, "http": 200, "id": 33, "miss": 191, "ms": 587, "prompt": 447, "round": 2, "sentence": 515, "tokens": 464}
+{"arm": "G", "decision": [1, 0], "first": 525, "hit": 128, "http": 200, "id": 51, "miss": 171, "ms": 808, "prompt": 299, "round": 2, "sentence": null, "tokens": 326}
+{"arm": "G", "decision": [0, 1], "first": 299, "hit": 128, "http": 200, "id": 43, "miss": 173, "ms": 520, "prompt": 301, "round": 2, "sentence": null, "tokens": 307}
+{"arm": "B", "decision": null, "first": 275, "hit": 256, "http": 200, "id": 43, "miss": 195, "ms": 542, "prompt": 451, "round": 2, "sentence": 542, "tokens": 474}
+{"arm": "A", "decision": null, "first": 590, "hit": 256, "http": 200, "id": 43, "miss": 195, "ms": 810, "prompt": 451, "round": 2, "sentence": 810, "tokens": 465}
+{"arm": "A", "decision": null, "first": 493, "hit": 256, "http": 200, "id": 8, "miss": 191, "ms": 790, "prompt": 447, "round": 2, "sentence": 759, "tokens": 472}
+{"arm": "G", "decision": [0, 1], "first": 481, "hit": 128, "http": 200, "id": 8, "miss": 169, "ms": 514, "prompt": 297, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 550, "hit": 256, "http": 200, "id": 8, "miss": 191, "ms": 813, "prompt": 447, "round": 2, "sentence": 674, "tokens": 470}
+{"arm": "G", "decision": [1, 1], "first": 775, "hit": 128, "http": 200, "id": 50, "miss": 174, "ms": 968, "prompt": 302, "round": 2, "sentence": null, "tokens": 329}
+{"arm": "G", "decision": [1, 1], "first": 435, "hit": 128, "http": 200, "id": 31, "miss": 170, "ms": 601, "prompt": 298, "round": 2, "sentence": null, "tokens": 331}
+{"arm": "B", "decision": null, "first": 763, "hit": 256, "http": 200, "id": 31, "miss": 192, "ms": 921, "prompt": 448, "round": 2, "sentence": 890, "tokens": 463}
+{"arm": "A", "decision": null, "first": 872, "hit": 256, "http": 200, "id": 31, "miss": 192, "ms": 1157, "prompt": 448, "round": 2, "sentence": 1050, "tokens": 476}
+{"arm": "A", "decision": null, "first": 1025, "hit": 256, "http": 200, "id": 28, "miss": 192, "ms": 1275, "prompt": 448, "round": 2, "sentence": 1274, "tokens": 465}
+{"arm": "G", "decision": [0, 1], "first": 561, "hit": 128, "http": 200, "id": 28, "miss": 170, "ms": 634, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 574, "hit": 256, "http": 200, "id": 28, "miss": 192, "ms": 940, "prompt": 448, "round": 2, "sentence": 923, "tokens": 473}
+{"arm": "A", "decision": null, "first": 510, "hit": 256, "http": 200, "id": 16, "miss": 192, "ms": 679, "prompt": 448, "round": 2, "sentence": 551, "tokens": 482}
+{"arm": "G", "decision": [0, 1], "first": 545, "hit": 128, "http": 200, "id": 16, "miss": 170, "ms": 724, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 458, "hit": 256, "http": 200, "id": 16, "miss": 192, "ms": 844, "prompt": 448, "round": 2, "sentence": 673, "tokens": 476}
+{"arm": "A", "decision": null, "first": 470, "hit": 256, "http": 200, "id": 48, "miss": 196, "ms": 877, "prompt": 452, "round": 2, "sentence": 876, "tokens": 475}
+{"arm": "G", "decision": [0, 1], "first": 523, "hit": 128, "http": 200, "id": 48, "miss": 174, "ms": 526, "prompt": 302, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 289, "hit": 256, "http": 200, "id": 48, "miss": 196, "ms": 543, "prompt": 452, "round": 2, "sentence": 521, "tokens": 482}
+{"arm": "G", "decision": [1, 1], "first": 767, "hit": 128, "http": 200, "id": 58, "miss": 174, "ms": 1044, "prompt": 302, "round": 2, "sentence": null, "tokens": 336}
+{"arm": "G", "decision": [1, 1], "first": 638, "hit": 128, "http": 200, "id": 55, "miss": 171, "ms": 822, "prompt": 299, "round": 2, "sentence": null, "tokens": 330}
+{"arm": "G", "decision": [2, 1], "first": 517, "hit": 128, "http": 200, "id": 68, "miss": 167, "ms": 730, "prompt": 295, "round": 2, "sentence": null, "tokens": 300}
+{"arm": "A", "decision": null, "first": 697, "hit": 256, "http": 200, "id": 32, "miss": 197, "ms": 1066, "prompt": 453, "round": 2, "sentence": 859, "tokens": 487}
+{"arm": "G", "decision": [0, 1], "first": 257, "hit": 128, "http": 200, "id": 32, "miss": 175, "ms": 350, "prompt": 303, "round": 2, "sentence": null, "tokens": 309}
+{"arm": "B", "decision": null, "first": 497, "hit": 256, "http": 200, "id": 32, "miss": 197, "ms": 694, "prompt": 453, "round": 2, "sentence": 677, "tokens": 472}
+{"arm": "G", "decision": [2, 1], "first": 634, "hit": 128, "http": 200, "id": 66, "miss": 172, "ms": 816, "prompt": 300, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "G", "decision": [0, 1], "first": 738, "hit": 128, "http": 200, "id": 5, "miss": 168, "ms": 738, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 534, "hit": 256, "http": 200, "id": 5, "miss": 190, "ms": 662, "prompt": 446, "round": 2, "sentence": 598, "tokens": 467}
+{"arm": "A", "decision": null, "first": 556, "hit": 256, "http": 200, "id": 5, "miss": 190, "ms": 703, "prompt": 446, "round": 2, "sentence": 655, "tokens": 459}
+{"arm": "G", "decision": [0, 1], "first": 414, "hit": 128, "http": 200, "id": 13, "miss": 170, "ms": 489, "prompt": 298, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 907, "hit": 256, "http": 200, "id": 13, "miss": 192, "ms": 919, "prompt": 448, "round": 2, "sentence": 919, "tokens": 463}
+{"arm": "A", "decision": null, "first": 368, "hit": 256, "http": 200, "id": 13, "miss": 192, "ms": 452, "prompt": 448, "round": 2, "sentence": 418, "tokens": 459}
+{"arm": "A", "decision": null, "first": 501, "hit": 256, "http": 200, "id": 36, "miss": 198, "ms": 732, "prompt": 454, "round": 2, "sentence": 654, "tokens": 473}
+{"arm": "G", "decision": [0, 1], "first": 756, "hit": 128, "http": 200, "id": 36, "miss": 176, "ms": 772, "prompt": 304, "round": 2, "sentence": null, "tokens": 310}
+{"arm": "B", "decision": null, "first": 512, "hit": 256, "http": 200, "id": 36, "miss": 198, "ms": 757, "prompt": 454, "round": 2, "sentence": 650, "tokens": 485}
+{"arm": "G", "decision": [-1, 0], "first": 798, "hit": 128, "http": 200, "id": 39, "miss": 173, "ms": 801, "prompt": 301, "round": 2, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 528, "hit": 256, "http": 200, "id": 39, "miss": 195, "ms": 719, "prompt": 451, "round": 2, "sentence": 606, "tokens": 475}
+{"arm": "A", "decision": null, "first": 328, "hit": 256, "http": 200, "id": 39, "miss": 195, "ms": 607, "prompt": 451, "round": 2, "sentence": 594, "tokens": 470}
+{"arm": "G", "decision": [0, 1], "first": 764, "hit": 128, "http": 200, "id": 1, "miss": 170, "ms": 798, "prompt": 298, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 582, "hit": 256, "http": 200, "id": 1, "miss": 192, "ms": 794, "prompt": 448, "round": 2, "sentence": 755, "tokens": 465}
+{"arm": "A", "decision": null, "first": 743, "hit": 256, "http": 200, "id": 1, "miss": 192, "ms": 881, "prompt": 448, "round": 2, "sentence": 743, "tokens": 473}
+{"arm": "A", "decision": null, "first": 384, "hit": 256, "http": 200, "id": 10, "miss": 189, "ms": 590, "prompt": 445, "round": 2, "sentence": 482, "tokens": 464}
+{"arm": "G", "decision": [0, 1], "first": 350, "hit": 128, "http": 200, "id": 10, "miss": 167, "ms": 442, "prompt": 295, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 398, "hit": 256, "http": 200, "id": 10, "miss": 189, "ms": 596, "prompt": 445, "round": 2, "sentence": 582, "tokens": 458}
+{"arm": "G", "decision": [1, 1], "first": 324, "hit": 128, "http": 200, "id": 59, "miss": 173, "ms": 444, "prompt": 301, "round": 2, "sentence": null, "tokens": 329}
+{"arm": "G", "decision": [2, 1], "first": 570, "hit": 128, "http": 200, "id": 63, "miss": 168, "ms": 677, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "G", "decision": [1, 1], "first": 774, "hit": 128, "http": 200, "id": 52, "miss": 172, "ms": 802, "prompt": 300, "round": 2, "sentence": null, "tokens": 324}
+{"arm": "A", "decision": null, "first": 1081, "hit": 256, "http": 200, "id": 18, "miss": 190, "ms": 1131, "prompt": 446, "round": 2, "sentence": 1081, "tokens": 467}
+{"arm": "G", "decision": [0, 1], "first": 740, "hit": 128, "http": 200, "id": 18, "miss": 168, "ms": 960, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 502, "hit": 256, "http": 200, "id": 18, "miss": 190, "ms": 649, "prompt": 446, "round": 2, "sentence": 512, "tokens": 476}
+{"arm": "A", "decision": null, "first": 378, "hit": 256, "http": 200, "id": 34, "miss": 192, "ms": 555, "prompt": 448, "round": 2, "sentence": 412, "tokens": 475}
+{"arm": "G", "decision": [0, 1], "first": 458, "hit": 128, "http": 200, "id": 34, "miss": 170, "ms": 541, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 449, "hit": 256, "http": 200, "id": 34, "miss": 192, "ms": 675, "prompt": 448, "round": 2, "sentence": 546, "tokens": 471}
+{"arm": "A", "decision": null, "first": 927, "hit": 256, "http": 200, "id": 4, "miss": 190, "ms": 1069, "prompt": 446, "round": 2, "sentence": 1020, "tokens": 459}
+{"arm": "G", "decision": [0, 1], "first": 677, "hit": 128, "http": 200, "id": 4, "miss": 168, "ms": 678, "prompt": 296, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 622, "hit": 256, "http": 200, "id": 4, "miss": 190, "ms": 850, "prompt": 446, "round": 2, "sentence": 828, "tokens": 466}
+{"arm": "G", "decision": [2, 1], "first": 896, "hit": 128, "http": 200, "id": 70, "miss": 170, "ms": 1246, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "G", "decision": [0, 1], "first": 527, "hit": 128, "http": 200, "id": 45, "miss": 175, "ms": 594, "prompt": 303, "round": 2, "sentence": null, "tokens": 309}
+{"arm": "B", "decision": null, "first": 450, "hit": 256, "http": 200, "id": 45, "miss": 197, "ms": 732, "prompt": 453, "round": 2, "sentence": 614, "tokens": 487}
+{"arm": "A", "decision": null, "first": 443, "hit": 256, "http": 200, "id": 45, "miss": 197, "ms": 784, "prompt": 453, "round": 2, "sentence": 783, "tokens": 471}
+{"arm": "G", "decision": [0, 1], "first": 747, "hit": 128, "http": 200, "id": 11, "miss": 170, "ms": 1031, "prompt": 298, "round": 2, "sentence": null, "tokens": 304}
+{"arm": "B", "decision": null, "first": 531, "hit": 256, "http": 200, "id": 11, "miss": 192, "ms": 565, "prompt": 448, "round": 2, "sentence": 557, "tokens": 460}
+{"arm": "A", "decision": null, "first": 481, "hit": 256, "http": 200, "id": 11, "miss": 192, "ms": 591, "prompt": 448, "round": 2, "sentence": 589, "tokens": 459}
+{"arm": "G", "decision": [0, 1], "first": 705, "hit": 128, "http": 200, "id": 23, "miss": 170, "ms": 938, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 705, "hit": 256, "http": 200, "id": 23, "miss": 192, "ms": 1065, "prompt": 448, "round": 2, "sentence": 1049, "tokens": 474}
+{"arm": "A", "decision": null, "first": 306, "hit": 256, "http": 200, "id": 23, "miss": 192, "ms": 508, "prompt": 448, "round": 2, "sentence": 507, "tokens": 465}
+{"arm": "G", "decision": [2, 1], "first": 525, "hit": 128, "http": 200, "id": 69, "miss": 168, "ms": 569, "prompt": 296, "round": 2, "sentence": null, "tokens": 302}
+{"arm": "G", "decision": [1, 1], "first": 294, "hit": 128, "http": 200, "id": 53, "miss": 174, "ms": 529, "prompt": 302, "round": 2, "sentence": null, "tokens": 331}
+{"arm": "A", "decision": null, "first": 523, "hit": 256, "http": 200, "id": 14, "miss": 194, "ms": 773, "prompt": 450, "round": 2, "sentence": 634, "tokens": 481}
+{"arm": "G", "decision": [0, 1], "first": 741, "hit": 128, "http": 200, "id": 14, "miss": 172, "ms": 743, "prompt": 300, "round": 2, "sentence": null, "tokens": 306}
+{"arm": "B", "decision": null, "first": 524, "hit": 256, "http": 200, "id": 14, "miss": 194, "ms": 703, "prompt": 450, "round": 2, "sentence": 590, "tokens": 480}
+{"arm": "A", "decision": null, "first": 344, "hit": 256, "http": 200, "id": 12, "miss": 195, "ms": 550, "prompt": 451, "round": 2, "sentence": 421, "tokens": 474}
+{"arm": "G", "decision": [0, 1], "first": 327, "hit": 128, "http": 200, "id": 12, "miss": 173, "ms": 421, "prompt": 301, "round": 2, "sentence": null, "tokens": 307}
+{"arm": "B", "decision": null, "first": 504, "hit": 256, "http": 200, "id": 12, "miss": 195, "ms": 945, "prompt": 451, "round": 2, "sentence": 628, "tokens": 486}
+{"arm": "G", "decision": [-1, 0], "first": 525, "hit": 128, "http": 200, "id": 19, "miss": 170, "ms": 705, "prompt": 298, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "B", "decision": null, "first": 537, "hit": 256, "http": 200, "id": 19, "miss": 192, "ms": 864, "prompt": 448, "round": 2, "sentence": 864, "tokens": 468}
+{"arm": "A", "decision": null, "first": 525, "hit": 256, "http": 200, "id": 19, "miss": 192, "ms": 716, "prompt": 448, "round": 2, "sentence": 688, "tokens": 467}
+{"arm": "G", "decision": [0, 1], "first": 330, "hit": 128, "http": 200, "id": 3, "miss": 169, "ms": 367, "prompt": 297, "round": 2, "sentence": null, "tokens": 302}
+{"arm": "B", "decision": null, "first": 487, "hit": 256, "http": 200, "id": 3, "miss": 191, "ms": 716, "prompt": 447, "round": 2, "sentence": 637, "tokens": 474}
+{"arm": "A", "decision": null, "first": 373, "hit": 256, "http": 200, "id": 3, "miss": 191, "ms": 616, "prompt": 447, "round": 2, "sentence": 556, "tokens": 475}
+{"arm": "G", "decision": [0, 1], "first": 776, "hit": 128, "http": 200, "id": 21, "miss": 170, "ms": 910, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "B", "decision": null, "first": 341, "hit": 256, "http": 200, "id": 21, "miss": 192, "ms": 526, "prompt": 448, "round": 2, "sentence": 390, "tokens": 481}
+{"arm": "A", "decision": null, "first": 350, "hit": 256, "http": 200, "id": 21, "miss": 192, "ms": 565, "prompt": 448, "round": 2, "sentence": 554, "tokens": 468}
+{"arm": "A", "decision": null, "first": 454, "hit": 256, "http": 200, "id": 26, "miss": 194, "ms": 854, "prompt": 450, "round": 2, "sentence": 597, "tokens": 479}
+{"arm": "G", "decision": [1, 1], "first": 561, "hit": 128, "http": 200, "id": 26, "miss": 172, "ms": 1010, "prompt": 300, "round": 2, "sentence": null, "tokens": 333}
+{"arm": "B", "decision": null, "first": 637, "hit": 256, "http": 200, "id": 26, "miss": 194, "ms": 1040, "prompt": 450, "round": 2, "sentence": 770, "tokens": 475}
+{"arm": "G", "decision": [0, 1], "first": 606, "hit": 128, "http": 200, "id": 9, "miss": 167, "ms": 706, "prompt": 295, "round": 2, "sentence": null, "tokens": 300}
+{"arm": "B", "decision": null, "first": 503, "hit": 256, "http": 200, "id": 9, "miss": 189, "ms": 869, "prompt": 445, "round": 2, "sentence": 694, "tokens": 469}
+{"arm": "A", "decision": null, "first": 519, "hit": 256, "http": 200, "id": 9, "miss": 189, "ms": 879, "prompt": 445, "round": 2, "sentence": 813, "tokens": 476}
+{"arm": "G", "decision": [0, 1], "first": 719, "hit": 128, "http": 200, "id": 7, "miss": 167, "ms": 907, "prompt": 295, "round": 2, "sentence": null, "tokens": 301}
+{"arm": "B", "decision": null, "first": 584, "hit": 256, "http": 200, "id": 7, "miss": 189, "ms": 850, "prompt": 445, "round": 2, "sentence": 849, "tokens": 466}
+{"arm": "A", "decision": null, "first": 330, "hit": 256, "http": 200, "id": 7, "miss": 189, "ms": 586, "prompt": 445, "round": 2, "sentence": 585, "tokens": 464}
+{"arm": "G", "decision": [-1, 0], "first": 793, "hit": 128, "http": 200, "id": 71, "miss": 170, "ms": 970, "prompt": 298, "round": 2, "sentence": null, "tokens": 308}
+{"arm": "G", "decision": [2, 1], "first": 525, "hit": 128, "http": 200, "id": 64, "miss": 170, "ms": 673, "prompt": 298, "round": 2, "sentence": null, "tokens": 303}
+{"arm": "G", "decision": [0, 1], "first": 371, "hit": 128, "http": 200, "id": 35, "miss": 171, "ms": 372, "prompt": 299, "round": 2, "sentence": null, "tokens": 305}
+{"arm": "B", "decision": null, "first": 624, "hit": 256, "http": 200, "id": 35, "miss": 193, "ms": 1048, "prompt": 449, "round": 2, "sentence": 791, "tokens": 480}
+{"arm": "A", "decision": null, "first": 640, "hit": 256, "http": 200, "id": 35, "miss": 193, "ms": 1050, "prompt": 449, "round": 2, "sentence": 807, "tokens": 471}
+{"arm": "G", "decision": [1, 1], "first": 564, "hit": 128, "http": 200, "id": 60, "miss": 171, "ms": 834, "prompt": 299, "round": 2, "sentence": null, "tokens": 323}

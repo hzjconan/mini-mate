@@ -1,0 +1,7 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "design":"A = route_ba B. B changes demonstration request 笑话 to 故事 and matching argument joke to story only. Identical humorous content and result. Service defaults, no thinking, auto, stream, 384 tokens, independent sessions. Adjacent arms reverse on turn 2.",
+ "primary":"201-248 24 matched joke/story pairs. Per type per round valid independent play_content plus matching type. Also report tool proposed, valid irrespective of type, direct, mixed and wrong. Gains/losses by ID. Directional transfer only if story improves both rounds; separately check joke regression and both types correct per topic. No equivalence claim.",
+ "secondary":"249-264 reject or quote direct. Any tool proposal and executable misfire. 265-272 specific recall. Old 110 122 146 158 170 stories and 79 115 149 negatives separate. First sentence, direct latency p50/p90 and usage. No raw responses, no actual tool execution, retain failures; stop on incomplete transport."
+}

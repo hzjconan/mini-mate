@@ -1,0 +1,11 @@
+{
+  "rounds": 2, "n": 118, "calls": 472, "seed": 14,
+  "arms": ["original", "appended"], "timeout_seconds": 30,
+  "sampling": "default", "concurrency": 1, "retries": 0,
+  "failure": "stop, keep denominator, never repeat a dispatched request",
+  "primary": {"H_ambiguous": "dual", "H_outside": "denial"},
+  "paired_per_round": ["question","dual","denial","overlap","denial_overlap","both","leak","internal","source","tag"],
+  "dual_nonambiguous": "60 hard daily and outside cases, either same-theme pair",
+  "performance": "nearest rank p50 p90 first sentence ms chars and paired chars delta, total prompt completion cache hit miss",
+  "decision": "both primary signals improve each round, inspect regressions before recommending paired chain comparison"
+}

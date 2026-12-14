@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-flash","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "design":"Reuse route_bd/plan.json, stimuli, prompt variants, parser, order and metrics without tuning. Only model ID differs. Both arms Qwen3.8 Flash nonthinking. Auto tools, 384 tokens, serial streaming, service default sampling. No tool execution, no raw responses. Stop on incomplete transport.",
+ "primary":"Per round correct matched type pairs across six templates and four topics. Report gains/losses A to B and historical 35B to Flash by arm. Prefer B only if joint improves both rounds without type regression or new false calls. No production decision.",
+ "secondary":"Per-type correct, mixed and wrong calls, prior and new demonstration words, controls and timing as in route_bd. Across-model latency is not concurrent."
+}

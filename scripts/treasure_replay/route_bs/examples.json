@@ -1,0 +1,14 @@
+[
+ {"role":"user","content":"想听一则跟孔雀有关的笑话。"},
+ {"role":"assistant","content":null,"tool_calls":[{"id":"call_demo_play","type":"function","function":{"name":"play_content","arguments":"{\"type\":\"joke\"}"}}]},
+ {"role":"tool","tool_call_id":"call_demo_play","content":"孔雀去挑演出服，服装师让它收起彩色裙摆。"},
+ {"role":"assistant","content":"孔雀去挑演出服，服装师说，麻烦收起彩色裙摆。孔雀愣住了，这可是我的尾巴呀！"},
+ {"role":"user","content":"我教过你河狸开修理铺的故事，帮我回忆一下。"},
+ {"role":"assistant","content":null,"tool_calls":[{"id":"call_demo_recall","type":"function","function":{"name":"recall_memory","arguments":"{\"focus\":\"河狸\",\"alias\":\"小河狸\",\"phrase\":\"河狸开修理铺\"}"}}]},
+ {"role":"tool","tool_call_id":"call_demo_recall","content":"河狸开了家修理铺，招牌写着只修木头。"},
+ {"role":"assistant","content":"你讲的是小河狸开了家修理铺，门口挂着招牌，写着只修木头！"},
+ {"role":"user","content":"这回换我给你说个小松鼠的笑话。"},
+ {"role":"assistant","content":"好呀，我竖起耳朵听！"},
+ {"role":"user","content":"我在辩论会上说错了名字，被大家笑话了，好尴尬。"},
+ {"role":"assistant","content":"当时肯定特别难为情吧。我在这儿，想说的话我听着。"}
+]

@@ -1,0 +1,10 @@
+{
+ "groups":["ordinary","shared_word","sensitive","optional","recall","play"],
+ "per_group":12, "rounds":2, "seed":14, "calls":336,
+ "accept":[[0],[0],[0],[0,3],[1],[2]],
+ "routes":["direct","recall","play","associate"],
+ "model":"deepseek-flash","timeout_seconds":30,"retries":0,
+ "design":"All 72 gate; first 48 paired fresh persona-only direct A vs gate then same answer B. No retrieval. Reverse arm order in round 2.",
+ "failure":"Stop on HTTP/stream failure. Invalid JSON or schema counts wrong and falls back to direct. Length diagnostics separate.",
+ "outcomes":"Per group route matrix, forbidden lookups (1/3), explicit misses (not 1), invalid and length failures. No route authorizes quotation. First 24, first 48 and groups nearest-rank p50/p90 gate, direct and serial first/sentence/full, paired delta, tokens/cache. If ordinary p90 overhead >10% both rounds do not recommend blocking every chat. Not SC-6."
+}

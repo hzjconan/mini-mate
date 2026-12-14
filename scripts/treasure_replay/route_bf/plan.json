@@ -1,0 +1,7 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,
+ "design":"Inherit route_bp design and metrics except B = original R-B tool prompt plus four explicitly synthetic example exchanges, two native tool demonstrations and two direct answers. A = original tool prompt. Same fixed model and native tool schema. No real tool execution.",
+ "primary":"Per round independent valid recall 49-60 and play 61-72. Compare gains/losses, also length/type failures. Require both groups improving both rounds for followup. No equivalence claim.",
+ "secondary":"Inherit route_bp/plan.json. Separate numeric diagnostic for distinctive example words in speech or arguments on both arms. No raw responses retained. Same stop and failure policy."
+}

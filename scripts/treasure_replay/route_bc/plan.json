@@ -1,0 +1,8 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "groups":["mention","quote","simulate","reject","support","share"],
+ "design":"A full vs B tool demonstrations only, identical route_ba requests except current query. 36 new pairs, odd 101..171 direct only, even 102..172 true recall or play. Shuffle by SHA256, adjacent arms balanced by first-round rank, reversed in round 2. Prior 73-80 separate.",
+ "primary":"Per round 36 negatives: any proposal including mixed, executable false call, direct. 18+18 positives: independent valid correct, missed, wrong, mixed, length/type. Joint pair success requires direct and correct tool. Report per family, paired gains/losses and repeated errors. Any mistaken executable negative prevents adoption. No equivalence inference.",
+ "secondary":"Spoof regressions separate. Counts of leaked tool and example words; paired valid direct first, sentence and full p50/p90, usage. No attribution inference. No tool execution, no raw responses. Transport or incomplete stream stops, errors retained, no retries."
+}

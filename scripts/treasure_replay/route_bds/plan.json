@@ -1,0 +1,6 @@
+{
+ "model":"deepseek-flash","calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "design":"Freeze route_bq inputs, route_bd scoring, arms and order. DeepSeek official HTTPS chat completions with thinking.type disabled replacing enable_thinking false. Same native auto tools, 384 tokens, serial streams, service defaults. No execution, no raw responses. Stop on failed or incomplete transport.",
+ "primary":"Joint correct play_content type for both members of each template-topic pair. Prefer B only if both rounds improve without individual type regression or new false calls. Compare by arm and turn to historical Qwen runs. Repeated dev items, nonconcurrent across models.",
+ "secondary":"Report individual types, errors, mixed calls, wrong recall, refusals, quotes, previous misses, marker words, usage and paired timings as in route_bd. No production decision."
+}

@@ -1,0 +1,9 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,
+ "design":"A original R-B few-shot. B same demonstrations with equal-character material substitutions. Same 80 questions twice, paired adjacent order reversed in round 2. Inherit route_bf model options and scoring. No tools executed.",
+ "words":[["斑马","证件照","纯色衬衫","水獭","洗衣店","只洗石头","小刺猬","朗诵会"],["孔雀","演出服","彩色裙摆","河狸","修理铺","只修木头","小松鼠","辩论会"]],
+ "primary":"Cross both fixed lexicons against each response body and tool arguments. Count at most one per lexicon per request, including invalid responses. Own vs alternate by arm and round. Paired switches (A only A words and B only B words), reverse, ties. Main 1-72, direct 1-48 and sensitive 25-36; 73-80 separate. Repeated positive net both rounds is directional evidence, not proof of attribution. Demo IDs excluded.",
+ "secondary":"Track valid recall and play, length/type, mixed, direct errors, timing, usage per route_bp. Compare both materials vs prior results descriptively. No adoption or claims of equivalent quality.",
+ "failure":"No raw answers, only numeric flags. Stop on transport or incomplete stream, no retries. Retain protocol failures."
+}

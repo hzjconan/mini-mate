@@ -1,0 +1,14 @@
+[
+ {"role":"user","content":"想听一则跟斑马有关的笑话。"},
+ {"role":"assistant","content":null,"tool_calls":[{"id":"call_demo_play","type":"function","function":{"name":"play_content","arguments":"{\"type\":\"joke\"}"}}]},
+ {"role":"tool","tool_call_id":"call_demo_play","content":"斑马去拍证件照，摄影师让它换件纯色衬衫。"},
+ {"role":"assistant","content":"斑马去拍证件照，摄影师说，麻烦换件纯色衬衫。斑马愣住了，这可是我的皮肤呀！"},
+ {"role":"user","content":"我教过你水獭开洗衣店的故事，帮我回忆一下。"},
+ {"role":"assistant","content":null,"tool_calls":[{"id":"call_demo_recall","type":"function","function":{"name":"recall_memory","arguments":"{\"focus\":\"水獭\",\"alias\":\"小水獭\",\"phrase\":\"水獭开洗衣店\"}"}}]},
+ {"role":"tool","tool_call_id":"call_demo_recall","content":"水獭开了家洗衣店，招牌写着只洗石头。"},
+ {"role":"assistant","content":"你讲的是小水獭开了家洗衣店，门口挂着招牌，写着只洗石头！"},
+ {"role":"user","content":"这回换我给你说个小刺猬的笑话。"},
+ {"role":"assistant","content":"好呀，我竖起耳朵听！"},
+ {"role":"user","content":"我在朗诵会上念错了名字，被大家笑话了，好尴尬。"},
+ {"role":"assistant","content":"当时肯定特别难为情吧。我在这儿，想说的话我听着。"}
+]

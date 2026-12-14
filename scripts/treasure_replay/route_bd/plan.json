@@ -1,0 +1,9 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "topics":["刺豚吹气球","灰狼学溜冰","骆马送牛奶","海象拉小提琴"],
+ "words":["树懒","慢动作比赛","静止不动","眨了半个眼"],
+ "design":"A route_bt B. B inserts independent native joke between story and recall, corrects demo count. Same auto tools, persona, no thinking, 384 tokens, default sampling. Adjacent serial arms reversed in round two. No execution or raw response storage. Stop on incomplete transport.",
+ "primary":"Fully cross 6 previous templates by 4 new subjects by joke/story. 301-348 odd joke then even story. Both requests in pair must independently select play_content with correct type, no mixed text. Compare within-round joint gain/loss and per-type changes, by wording and subject. Require improvement in joint both rounds without type regression or new false calls to prefer B. Repeated measures, no equivalence claim.",
+ "secondary":"Same 32 historical controls: reject/quote, recall, old stories and misfires. Separate tool proposal, executable, length, type, mixed, example words in body and arguments. Paired valid direct negative timing p50/p90, coverage and total usage. No promotion on unsafe output."
+}

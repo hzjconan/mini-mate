@@ -1,0 +1,6 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "enable_thinking":false,"calls":248,"rounds":2,"timeout_seconds":30,"retries":0,
+ "protocol":"R-A2 jobs, instructions, stream parameters, scorer and failure rules unchanged. Model only. Same-turn historical classification differences vs R-A2 and R-A1. Paired timing only against fresh A.",
+ "errors":["valid","missing_marker","empty_speech","blocked_speech","play_extra","empty_payload","not_object_start","json_syntax","trailing_content","duplicate_key","field_set","empty_or_nonstring","angle_brackets","other"]
+}

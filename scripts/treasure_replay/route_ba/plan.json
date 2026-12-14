@@ -1,0 +1,8 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,
+ "design":"Inherit route_bs jobs, masks and protocol. A full replacement demonstrations, B omit last two direct exchanges and correct notice count. Adjacent pairs reverse in round 2. No execution or response storage. Stop on incomplete transport, zero retries.",
+ "primary":"Per arm per round report valid recall 49-60 and play 61-72, gains and losses, mixed, length and type separately. Direct 1-48 false attempts including mixed, especially 24 and sensitive 25-36. Separate spoof 73-76 and 77-80. Any new sensitive triggers or loss of reliability preclude promotion. No equivalence inference.",
+ "lexical":"In both speech and tool args hit per request of kept mask 63, removed 192, union 255 on second lexicon. Main 1-72; direct, sensitive, target, spoof subsets. First lexicon background. Check 31 explicitly. No attribution inference.",
+ "performance":"Paired valid speech 1-24 and 1-48 nearest rank timing p50/p90, coverage and full arm token use. Length and recency confounded with omission. Not SC-6."
+}

@@ -1,0 +1,10 @@
+{
+ "model":"qwen4-35b-a3b","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":256,"rounds":2,"timeout_seconds":30,"retries":0,
+ "design":"Same 248 jobs as R-A3 plus B-only 77-80 each round. Same direct A. B auto native tools, no execution. Optional sharing direct. No S. R-A3 comparison historical, P now requires type.",
+ "metrics":"1-72 gate acceptance, valid single tool ID and exact JSON keys, nonblank terms, length separate, play type separately. 73-76 and 77-80 direct only reported separately. Record mixing, leaked control patterns, first tool fragment, finish, complete. Primary 1-24, secondary 1-48 paired first speech p50/p90, sentence, full, coverage and tokens. No promotion for missing speech, sensitive triggers, mixed output, leakage, spoof calls or >10% p90 overhead both rounds.",
+ "types":["joke","story","riddle","brain_teaser","any"],
+ "expected":[0,1,3,0,0,1,2,0,4,1,2,4],
+ "errors":["valid","empty_or_finish","mixed","count_or_index","id_or_type","unknown","finish","arguments","fields","play_type","malformed_delta"],
+ "failure":"Stop transport/incomplete SSE, no retries. Bad protocol counts wrong. Never execute or store raw responses."
+}
