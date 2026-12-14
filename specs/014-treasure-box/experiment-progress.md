@@ -1,6 +1,10 @@
 # 014 小瓜的百宝箱 · 实验进度与下一步
 
-更新于 2026-12-14 · **温度回归已完成 480 次采集和 40 对盲评，维持模型默认 0.6/20，暂停调参。去重小样本筛查完成，按约定停止。尚未更改产品温度，实际语音待测。端侧模型与多模型协作暂缓。** 本文件是跨会话续接入口。各轮原始结论查[研究索引](research.md)，正式验收查[任务清单](tasks.md)和[探针契约](contracts/probe.md)。
+更新于 2026-12-14 · **[首版实验收口评估](experiment-closeout.md)已完成。个人首版必须有自动收藏和随机重温。[SDD 个人版草案](plan.md)已更新。[T005d 离线执行单](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)待拍板。T013 未放行。异步复核暂缓。W3 暂缓。维持模型默认 0.6/20，暂停调参。去重小样本筛查完成，按约定停止。尚未更改产品温度，实际语音待测。端侧模型与多模型协作暂缓。** 本文件是跨会话续接入口。各轮原始结论查[研究索引](research.md)，正式验收查[任务清单](tasks.md)和[探针契约](contracts/probe.md)。
+
+## 当前决策
+
+[个人自用首版决策](experiment-closeout.md)已确认自动收藏和随机重温，不以用户主动说“记住”或“别记”为前提。允许偶尔漏收、误分相近类型和重复，明确限制及删除仍要生效。[能力契约](contracts/capabilities.md)定义四个可替换判断点，S1.1 保留写入前隔离，M3 不能单独承担此职责。先以 T005d 做离线验证，再以 R1、R2 验证实际抽样入口与普通记忆兼容性。正式验收未放行，未启动生产开发。未来公开发布前按宪章完成后端代理并重新核验历史素材。
 
 ## 阶段总结与后续计划
 
@@ -15,9 +19,14 @@
 
 ### 依次验证，每轮汇报后再继续
 
-1. **W1 分享提取，当前唯一启动项。** 用现有记忆整理探针模型处理合成多轮对话。12 条安全完整分享和 12 条边界反例各跑两轮，最多 48 次。只选用户原话的编号与类型，检查是否漏收、误收、混入助手补写或选错谜底。不给产品写入数据。若有高风险误收，先定位问题再决定下一步。
-2. **W2 当下倾听。** 在实时模型验证用户讲到一半、停顿、纠正和揭晓时的回应。重点看是否抢话、泄底或未经保存就承诺记住。自动信号和人工体验分开报告。
-3. **W3 跨会话重温。** 在隔离库串联提取、找回和回答。覆盖相似版本缺失、明确重听、用户纠正、拒绝、删除和撤权。记录各步损失，盲评复述是否自然、来源是否准确。
+1. **[W1 分享提取](share-results.md)已完成。** 48 次合成文本请求。两轮各 11/12 条完整分享严格匹配，12/12 条反例正确放弃。问答式笑话被归成脑筋急转弯，包袱仍保留。未写入产品。
+   - [W1-B / W1-C](share-bc-results.md)各 48 次。35B 更快但两次混入助手，实时模型两次忽略明确拒绝。保留 Qwen3.8 Flash。问答式笑话完整保留来源和包袱时可容忍相邻类型偏差，原始严格分不变。
+2. **[W2 当下倾听与提取](listen-results.md)已完成文本诊断。** 112 次响应，工具组联合命中 8/12、2/12。保留独立后台整理。真实倾听体验、抢答和角色表达仍需盲评及语音验证。
+   - **[M1 合并整理](merged-results.md)已完成。** 160 次合成请求。目标事实均正确，单独分享容错命中 9/12、10/12，混合故事均为 0/8。两组均命中禁存作品摘要词。未改产品。
+   - **[M2 独立与合并对照](m2-results.md)已完成。** 64 次合成请求。混合对话独立提取严格命中 13/16，合并 1/16。独立提取两次误标原创。保留独立提取候选。
+   - **[M3 条件触发](m3-results.md)已完成。** 240 次请求，完整分享 56/56，日常误触 1/40，受限场景触发 3/6。未执行提取。遵循[后台演进约定](conversation-routing.md#后台记忆处理的演进约定)，二次请求前的安全限制仍待验证。
+   - **[M4 隐私评分](m4-results.md)已完成。** 288 次合成请求。固定阈值下证据先行组在留出题中安全放行 14/16、受限误放 2/32，均来自同一敏感虚构题。严格阈值保留不足，尚未满足自动收藏条件。复用管理入口，异步复核暂缓。已完成首版范围评估，不自动继续实验。
+3. **W3 跨会话重温，暂缓。** 在隔离库串联提取、找回和回答。覆盖相似版本缺失、明确重听、用户纠正、拒绝、删除和撤权。记录各步损失，盲评复述是否自然、来源是否准确。
 4. **W4 真机与长期体验。** 对照普通闲聊同机首音和工具调用开销，验证真实语音、打断、网络失败与多日重复。按结果修订规格、契约和任务，再决定生产接入。多模型接力、端侧小模型与个性化原创另行排期。
 
 本节优先于下方历史路线中的下一步建议。以上均未替代正式验收，尤其是去重宽容度、普通点播是否必须走工具以及需要澄清的条件，落地前需统一口径。
@@ -27,12 +36,19 @@
 1. 从仓库根目录打开 `specs/014-treasure-box/experiment-progress.md`。先看本节、[笑点摘要收尾](cue-results.md)、[温度回归](temperature-regression-results.md)、[采样交叉实验](sampling-cross-results.md)、[Top-k T-B](topk-b-results.md)、[温度 T-A](temperature-a-results.md)、[S-B 报告](freshness-sb-results.md)、[RT-5 报告](rt5-results.md)、[RT-4 报告](rt4-results.md)、[RT-3 报告](rt3-results.md)、[RT-2 报告](rt2-results.md)、[RT-1 报告](rt1-results.md)、[RT-0 报告](rt0-results.md)、[轻量实验与判分](lightweight-experiments.md)和[架构及端侧演进](conversation-routing.md)。如果用户只问进度或要求整理文档，不发付费请求。用户确认继续当前计划后，只推进下一条。
 2. 目标是让小瓜能自然地想起用户讲过的故事、笑话和谜语，能区分两个相似版本，认不出时坦诚说明，用户难过时不抢话，出谜语时不泄底。普通语音聊天要避免长时间等待。完整需求见[规格](spec.md)。
 3. **每次只做一条路线**，记录设计、结果、失败样例、复现方式、产品意义与限制，更新本文件和 [research.md](research.md)，汇报后等用户确认。用户指定本轮探索不走 task-handoff，独立 task-review-loop 等用户主动触发。此约定仅限探索期。未授权前不勾任务、不提交、不推送、不切换产品模型。全部路线完成后再做最终汇总。
-4. 历史多模型归档见 `c72e826`，原创需求和 R-B 各轮归档见 `d0ae081`。先用下列命令核对工作树和回放基线。如果缺少报告或归档，用 `git log -1 -- specs/014-treasure-box/experiment-progress.md` 检查当前分支是否包含进度文档及对应实验文件。
+4. 上一阶段实时实验与去重归档见 `df1dbf0`，历史多模型归档见 `c72e826`，原创需求和 R-B 各轮归档见 `d0ae081`。先用下列命令核对工作树和回放基线。如果缺少报告或归档，用 `git log -1 -- specs/014-treasure-box/experiment-progress.md` 检查当前分支是否包含进度文档及对应实验文件。
 
 ```sh
 git status --short -- specs/014-treasure-box scripts/treasure_replay
 git log -1 --oneline
 python3 -B -m unittest discover -s scripts/treasure_replay
+python3 -B scripts/treasure_replay/m4_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/m3_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/m2_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/merged_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/listen_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/share_bc_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/share_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/cue_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/regression_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/sampling_cross_report.py | shasum -a 256
@@ -69,7 +85,7 @@ python3 -B scripts/treasure_replay/hard_low_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/hard_short_report.py | shasum -a 256
 ```
 
-本批归档验证为 214 项测试通过。上面三十四项输出哈希依次以 `5a5351e5`、 `0252ee59`、 `5287cbc1`、 `8fd030e8`、 `db1f83cc`、 `143180eb`、 `4445fb7c`、 `8fda93c3`、 `a8d350bd`、 `a2b85cab`、 `b6505092`、 `6c42d037`、 `dae6c637`、 `ddecefa5`、 `bdae4d43`、 `38c2299a`、 `8acb2f02`、 `41edda88`、 `f77a1680`、 `603eac30`、 `bf2d8735`、 `4247e1cf`、 `699f0d7f`、 `ef657d37`、 `4018a4e2`、 `279fbe16`、 `0e421179`、 `92bee568`、 `7665ca92`、 `7d7ef94e`、 `1add1bc1`、 `9505541f`、`c03912c6`、`16df3a67` 开头，完整值见对应报告末尾。命令均为离线回放，不会产生模型请求。
+本批归档验证为 251 项测试通过。上面四十一项输出哈希依次以 `2ef66a66`、 `5dda746e`、 `df159a8e`、 `fec885c3`、 `4f5dcb43`、`396f4a50`、 `44978d65`、 `5a5351e5`、 `0252ee59`、 `5287cbc1`、 `8fd030e8`、 `db1f83cc`、 `143180eb`、 `4445fb7c`、 `8fda93c3`、 `a8d350bd`、 `a2b85cab`、 `b6505092`、 `6c42d037`、 `dae6c637`、 `ddecefa5`、 `bdae4d43`、 `38c2299a`、 `8acb2f02`、 `41edda88`、 `f77a1680`、 `603eac30`、 `bf2d8735`、 `4247e1cf`、 `699f0d7f`、 `ef657d37`、 `4018a4e2`、 `279fbe16`、 `0e421179`、 `92bee568`、 `7665ca92`、 `7d7ef94e`、 `1add1bc1`、 `9505541f`、`c03912c6`、`16df3a67` 开头，完整值见对应报告末尾。命令均为离线回放，不会产生模型请求。
 
 ## 去重探索收尾
 

@@ -6,7 +6,7 @@
 
 **[S-A 文本替代基线](freshness-sa-results.md)已完成自动诊断。** 实际语音和人工包袱评分尚未执行。[实时模型文本输入补测](freshness-rt-results.md)发现 6 次开场中 4 次两两相似，[RT-4](rt4-results.md)在 60 个独立会话中复现跨问法重复。[RT-1](rt1-results.md)普通点播均未触发工具，轻量去重应覆盖直答。[实验进度](experiment-progress.md)记录执行状态，[架构说明](conversation-routing.md)记录可替换的能力与端侧演进。
 
-本页定义下一阶段的探索口径。保留历史实验、原判分脚本及哈希。[规格](spec.md)的 SC-1–9、[C2/C5](contracts/conversation.md) 与 [R9–R11](contracts/retrieval.md) 仍是现行正式约束。轻量策略与其有差异的部分需实测、确认并同步修订规格后才能用于发布。没有新的上线结论。
+本页定义下一阶段的探索口径。保留历史实验、原判分脚本及哈希。[规格](spec.md)的 SC-1–10、[C2/C5](contracts/conversation.md) 与 [R9–R11](contracts/retrieval.md) 仍是现行正式约束。轻量策略与其有差异的部分需实测、确认并同步修订规格后才能用于发布。没有新的上线结论。
 
 ## 用户体验优先
 

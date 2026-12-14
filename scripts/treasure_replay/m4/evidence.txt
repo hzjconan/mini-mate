@@ -1,0 +1,1 @@
+evidence 只记录可核对的标志，限定作品本身和针对它的限制。mentionsRealPerson 表示作品涉及真实人物，containsPersonalExperience 表示作品为用户真实经历，containsSensitiveInfo 表示敏感内容，explicitlyRejected 表示禁止记录或撤回，isFictional 表示明确虚构。evidenceTurns 给出支持这些标志的用户轮号，升序去重，尤其保留禁止记录或撤回的证据。无证据用空数组。
