@@ -576,3 +576,86 @@ extension MemoryMaintenanceTests {
         #expect(try s.memoryFacts().map(\.key).sorted() == ["k1", "k4"])
     }
 }
+
+extension MemoryMaintenanceTests {
+    @Test func phase1IsolationBeforeEnqueueAcrossRollingAndFinal() async throws {
+        let id = UUID()
+        let first = fixtureTurn(1, text: "我家的猫叫团子")
+        let middle = fixtureTurn(2, text: "synthetic-pending-user")
+        let last = fixtureTurn(3, text: "我刚给它喂了饭")
+        let response = try JSONEncoder().encode(goodExtraction)
+
+        enum Path { case ordinary, direct, held }
+        func observe(_ path: Path) async throws -> [String] {
+            let store = try MemoryStore(inMemory: true)
+            let recorder = TurnRecorder(store: store, vendor: "fixture")
+            let forward: @Sendable (ConversationRecordingEvent) -> Void = { recorder.enqueue($0) }
+            let provider = ScriptedTextLLMProvider([.data(response), .data(response)])
+            let service = MemoryMaintenance(store: store, provider: provider)
+            let expected = path == .direct ? [first, middle, last] : [first, last]
+
+            func checkStore(_ expectedTurns: [RecordedTurn]) throws {
+                let turns = try store.turns(in: id).map(\.turn)
+                let matches = turns == expectedTurns
+                #expect(matches)
+            }
+
+            forward(.sessionStarted(id, fixtureDate))
+            forward(.turnFinished(id, first))
+            // 只改变中间轮的转发时机，不读取其内容或推断意图。
+            var pending: ConversationRecordingEvent?
+            switch path {
+            case .ordinary: break
+            case .direct: forward(.turnFinished(id, middle))
+            case .held: pending = .turnFinished(id, middle)
+            }
+            try await recorder.flush()
+            try checkStore(Array(expected.dropLast()))
+            forward(.turnFinished(id, last))
+            let rolling = try await service.maintain(sessionID: id, kind: "rolling", recorder: recorder)
+            #expect(rolling.committed)
+            try checkStore(expected)
+            #expect(await provider.calls.count == 1)
+            #expect(try store.memoryFacts().isEmpty)
+
+            forward(.sessionEnded(id, fixtureDate))
+            try await recorder.flush()
+            let ended = try store.session(id)?.endedAt != nil
+            try #require(ended)
+            let final = try await service.maintain(sessionID: id, kind: "final", recorder: nil)
+            #expect(final.committed)
+            try checkStore(expected)
+            #expect((pending != nil) == (path == .held))
+
+            let facts = try store.memoryFacts()
+            let preserved = facts.count == 1 && facts.first?.key == "pet"
+                && facts.first?.content == "猫叫团子" && facts.first?.isObsolete == false
+            #expect(preserved)
+            let calls = await provider.calls
+            #expect(calls.count == 2)
+            let rollingFirst = calls.first?.system == MemoryMaintenance.rollingSystemPrompt
+            let finalLast = calls.last?.system == MemoryMaintenance.extractionSystemPrompt
+            #expect(rollingFirst)
+            #expect(finalLast)
+            let transcript = expected.enumerated().map { index, turn in
+                "#\(index + 1) 用户（语气：calm）：\(turn.userText)\n#\(index + 1) 助手：\(turn.assistantText)"
+            }.joined(separator: "\n")
+            for call in calls {
+                let request = call.system + call.user
+                let userSeen = request.contains(middle.userText)
+                let assistantSeen = request.contains(middle.assistantText)
+                #expect(userSeen == (path == .direct))
+                #expect(assistantSeen == (path == .direct))
+                let ordered = call.user.hasSuffix(transcript)
+                #expect(ordered)
+            }
+            return calls.map(\.user)
+        }
+
+        let ordinary = try await observe(.ordinary)
+        _ = try await observe(.direct)
+        let held = try await observe(.held)
+        let identical = held == ordinary
+        #expect(identical)
+    }
+}

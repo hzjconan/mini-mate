@@ -4,8 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，T013 未放行。
-- `[014 实验续接]` [首版结论](../specs/014-treasure-box/experiment-closeout.md)保留自动收藏和随机重温，独立提取仍需解决误标原创、二次发送前拦截与敏感内容误放。[T005d](handoffs/014-t005d-treasure-policy-probe-handoff.md) 已按 1B 离线验收（22/22），后续按[任务清单](../specs/014-treasure-box/tasks.md)核验 R1/R2 的抽样入口和 S1.1 兼容性。异步复核和 W3 暂缓。仅复现实验时查[进度索引](../specs/014-treasure-box/experiments/experiment-progress.md)。
+- `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，未放行生产接入。
+- `[014 实验续接]` [首版结论](../specs/014-treasure-box/experiment-closeout.md)保留自动收藏和随机重温，独立提取仍需解决误标原创、二次发送前拦截与敏感内容误放。[T005d](handoffs/014-t005d-treasure-policy-probe-handoff.md) 已按 1B 离线验收（22/22），[Phase 1](handoffs/014-phase1-treasure-handoff.md) 已按 1A 验收，新增隔离测试 1/1 通过。同轮播出权与最终转写归属仍受阻。按 [T013](../specs/014-treasure-box/research.md) 另议 T014 隔离存储，未启用自动收藏和重温。异步复核和 W3 暂缓。仅复现实验时查[进度索引](../specs/014-treasure-box/experiments/experiment-progress.md)。
 
 - `[011-singing 上架前置]` 正式上架或对外分发前必办：核实小瓜音色商用授权、复核火山豆包音乐大模型生成内容商用条款、将直连 AK/SK 迁至自建后端代理、补齐 AIGC 生成内容标识。
 - `[011-singing 后续迭代]` 已记账需求：小瓜主动提议唱歌（复用 009 主动发言管线 + 提前缓存 + 每日频控 + 未演唱不入歌本）、歌曲前后呼应（赛后追问/庆祝安慰）、小瓜标志性旋律动机、农历节日支持；另 T045/T046 正式 10 次真机量化分布采样（R2/R3/R5/R8）后续按需补采。

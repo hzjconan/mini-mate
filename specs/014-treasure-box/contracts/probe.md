@@ -2,6 +2,8 @@
 
 `mm-probe treasure` 已完成 Phase 0 离线验收，P4 已接入本地检索与独立评分夹具。探针只验证能力，不启用生产收藏、后台邀请或改变用户设置。既有 MMProbeCore、MMProbeCLI 分工不变，参考 MemoryTextProbe 与 SongComposeProbe。不得链接探针到 App。
 
+**当前 Phase 1 只做 [T007、T008 与 T013](../tasks.md)。** 已有探针结论直接引用，仅按执行单补无等价证据的工程检查。以下正式协议保留用于后续分支验收，本轮不执行历史实验、批量 fixture、真实请求、人工盲评或建库。
+
 ## P1 输入与运行
 
 在 Packages/MiniMateKit 下运行。以下命令仅作实施后的用法约定。
