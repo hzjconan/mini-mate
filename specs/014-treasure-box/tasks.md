@@ -2,17 +2,17 @@
 
 In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
-续接探索实验见[实验进度与下一步](experiment-progress.md)。正式任务验收以本清单和契约为准。
+背景结论见[首版收口评估](experiment-closeout.md)。实施与复审以当前任务、定稿执行单和对应契约为准。
 
 ## 当前入口 · 个人版
 
-先做 [T005d 离线执行单](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)，待确认后实施。依赖 T005，不等待 T005c。未完成正式路线判定，不得直接进入 T014。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。
+[T005d 离线探针](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)已按 1B 验收。继续按本清单核对依赖。T013 尚未放行，不得直接进入 T014。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。
 
 **所有后续执行单共同要求。** 逐项标出 [K1–K5](contracts/capabilities.md) 的受影响注入点、宿主不可绕过的限制、当前实现和至少一个替身、允许的输入和副作用、取消与迁移行为。验收包含相同输入换实现、越权返回、旧结果迟到和禁用降级。没有能力变化时说明沿用哪些契约。不可将模型 ID、评分阈值、两次调用或厂商协议固化在功能代码和存储中。
 
 ## 接手必读
 
-1. 依次阅读 [产品场景与 FR](spec.md)、[计划](plan.md)、[探测结论](research.md)、[数据模型](data-model.md)、[能力 K1–K5](contracts/capabilities.md)、[探针 P1–P7](contracts/probe.md)、[对话 C1–C5](contracts/conversation.md)、[存储 S1–S3](contracts/storage.md)、[检索设计](retrieval-design.md)、[R9–R11](contracts/retrieval.md) 与 [Q0–Q9](quickstart.md)。数值以对应契约和研究门槛为准。不得从本清单猜测模型已通过。
+1. 先定位本次任务及直接依赖，按需查[规格](spec.md)、[计划](plan.md)、[数据模型](data-model.md)和[能力契约](contracts/capabilities.md)。按任务对应的编号查[探针](contracts/probe.md)、[对话](contracts/conversation.md)、[存储](contracts/storage.md)、[检索](contracts/retrieval.md)、[研究门槛](research.md)与[验收](quickstart.md)。无需遍历实验目录。
 2. Kit = Packages/MiniMateKit，模块名默认指 Kit/Sources/同名目录，测试位于 Kit/Tests/对应模块名加 Tests。App = App/MiniMate。新增文件名为建议，开工前核对实际调用方、协议实现与 fake。遵守根目录 AGENTS.md 的执行单、复审与验收流程。
 3. 默认按阶段内顺序推进，标有独立依赖的任务可在满足所列前提后先行。纯逻辑先写失败测试，记录失败原因，再实现并复跑；包内用 Swift Testing。测试时钟、随机样本、文本响应、事件顺序可控。禁止接触用户真实收藏、模型配置及私人录音。真机检查用隔离库。
 4. 每次交接记录最后通过的任务、研究运行 ID、失败 caseID、遗留风险和下一个可执行任务。未测不得视作通过。禁止在任务未验收时勾选、提交或推送。
@@ -27,7 +27,7 @@ In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享
 
 ## Phase 0B · 先跑本地检索（FR-15–17，依赖 T005）
 
-- [ ] T005a 先在 MMConversationTests 验证排名、并列、空集、负例、歧义和隐私断言，再在 MMProbeCore 与 CLI 实现 retrieval/local。复核 [初测](retrieval-pilot.md) 的 36 条正例和 12 条负例，仅作开发回归。
+- [ ] T005a 先在 MMConversationTests 验证排名、并列、空集、负例、歧义和隐私断言，再在 MMProbeCore 与 CLI 实现 retrieval/local。复核 [初测](experiments/retrieval-pilot.md) 的 36 条正例和 12 条负例，仅作开发回归。
 - [ ] T005b 生成独立家族的嵌套库，按 R9 运行 B/C/E 人工字段基线，对照 D/F。记录向量缺失、冷启动、内存、p50/p90 和各路排序。按组校准拒绝与歧义门槛，冻结开发参数。
 - [ ] T005c [条件启动，暂缓] 候选路线在全新留出集双轮达到适用质量门槛后，真机复测热查询、内存及无向量降级。按 R9 记录人工索引结果，隔离开发集与留出集。不得拿人工字段成绩代替真实提取。
 

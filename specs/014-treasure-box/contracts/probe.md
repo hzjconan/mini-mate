@@ -53,7 +53,7 @@ R9-v2（014.0b.2，scripts 追加 scoring2）统一按 operation 非 empty 统�
 
 单问预热异常记 warmup，保留独立计时的查询结果。计时查询缺样记 missing，按一秒计入原分母。向量异常同时标受阻，继续其余问题和规模。澄清只按过阈值后触发澄清的两个 ID 判分，见 cases.clarificationIDs。冻结后 dev 校准偏移写入 calibrationDrift 并标受阻，评分继续用原冻结参数。
 
-[实测记录](../retrieval-results.md) 列出版本、分组、排序与资源口径。真机入口见 [Q8](../quickstart.md#q8--检索提示与时序)。R10 用 text、R11 用 realtime 的 live 路径，均另行执行。
+[实测记录](../experiments/retrieval-results.md) 列出版本、分组、排序与资源口径。真机入口见 [Q8](../quickstart.md#q8--检索提示与时序)。R10 用 text、R11 用 realtime 的 live 路径，均另行执行。
 
 ## P5 全量合成记忆识别
 

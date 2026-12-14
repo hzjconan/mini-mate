@@ -1,7 +1,7 @@
 # 014 · 路线一 · 50 条全量合成记忆 Prompt 识别实验执行单
 
 - **状态**：已拍板定稿（待实施）
-- **Git 基线**：`main` @ `20d3bc9`，叠加当前未提交 Phase 0B 源码、测试、执行单和 014 文档（含 retrieval-results.md）。开工前复核工作树，保留全部上游修改。
+- **Git 基线**：`main` @ `20d3bc9`，叠加当前未提交 Phase 0B 源码、测试、执行单和 014 文档（含 experiments/retrieval-results.md）。开工前复核工作树，保留全部上游修改。
 - **关键基线**：macOS Swift 6.4，R9 corpus1，dev、seed 14、50 条、150 问。仅合成文本，无真机依赖。只使用用户本次明确授权的隔离测试驱动和模型。
 - **拍板决议摘要**：1A 仅测 50 条全量合成记忆 Prompt，实测须具备明确的隔离驱动、模型及额度。完成或受阻即汇报停止。
 
@@ -33,7 +33,7 @@ R9 的 5,000 条留出库中，F 重述原始前五仅覆盖 3/30。上游补充
 
 | 位置 | 约束 |
 |---|---|
-| S/retrieval-results.md:3–30，S/tasks.md:23–36，S/contracts/retrieval.md:5–24 | 旧留出已揭晓，所有旧材料只能用于探索。本轮仅运行 dev。T005c 仍需全新独立留出双轮达标 |
+| S/experiments/retrieval-results.md:3–30，S/tasks.md:23–36，S/contracts/retrieval.md:5–24 | 旧留出已揭晓，所有旧材料只能用于探索。本轮仅运行 dev。T005c 仍需全新独立留出双轮达标 |
 | P/TreasureRetrievalCorpus.swift:9–55、71–105、140–178 | 目标固定在前 30，干扰标题带“外传”，部分情境共用。答案、来源和权限独立。禁用查询本身也含标题 |
 | P/TreasureRetrievalIndex.swift:33–84 | 仅复用操作语义，澄清按实际返回的两个 ID 判分，不调用本地排序 |
 | P/TreasureProbe.swift:7–53，P/ProbeArguments.swift:217–218、261，P/ProbeRunner.swift:67–89、114–172 | 两个入口共享 executeTreasure，文本模型读取当前只覆盖 text。K/Sources/MMProbeCLI/main.swift:8 已按键查询。P/TreasureFixtures.swift:466 默认会把新 suite 当文本，必须提前分流 |
@@ -48,7 +48,7 @@ R9 的 5,000 条留出库中，F 重述原始前五仅覆盖 3/30。上游补充
 | S/plan.md:16、32，S/contracts/probe.md:54，S/quickstart.md:47，S/research.md:28–35 | 增补探索实验、宪章检查、P5 入口与安全边界、Q8 用法、结果链接，保留 P4/R9 原文 |
 | P/TreasureProbe.swift，P/ProbeArguments.swift，P/ProbeRunner.swift | 增加套件、解析、帮助与分流 |
 | P/TreasureLLMRetrieval.swift，P/TreasureLLMRetrievalReport.swift | 新增编排、请求校验、临时编号映射、评分与脱敏报告 |
-| T/TreasureProbeLLMRetrievalTests.swift，S/llm-retrieval-results.md | 新增离线测试及实验记录 |
+| T/TreasureProbeLLMRetrievalTests.swift，S/experiments/llm-retrieval-results.md | 新增离线测试及实验记录 |
 
 不改既有语料、索引、冻结参数、审计结果、生产模块、驱动、依赖、App、任务清单。不开启语音、工具调用、持久化、真实数据外发或真机。此单只允许 50 条合成库的受控文本对照，不给普通查询增加远端前置依赖。
 
@@ -116,7 +116,7 @@ git status --short
 
 ### 8. 附加产出
 
-S/llm-retrieval-results.md 记录版本、命令模板、授权范围、完成轮次、双轮逐组数据、成本与瓶颈，分列 fixture 和 live。未实测写明缺口。S/research.md 同步结论。T008、T012a、T012b、T005c、T013 均不在本次范围内。验收前走 task-review-loop，用户确认收口后再更新 docs/CODEBASE_MAP.md:24 与 docs/HANDOFF_LEDGER.md:7。
+S/experiments/llm-retrieval-results.md 记录版本、命令模板、授权范围、完成轮次、双轮逐组数据、成本与瓶颈，分列 fixture 和 live。未实测写明缺口。S/research.md 同步结论。T008、T012a、T012b、T005c、T013 均不在本次范围内。验收前走 task-review-loop，用户确认收口后再更新 docs/CODEBASE_MAP.md:24 与 docs/HANDOFF_LEDGER.md:7。
 
 ### 9. 实施方偏差止损规则
 

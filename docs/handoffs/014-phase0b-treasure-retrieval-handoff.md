@@ -40,7 +40,7 @@ T005a 复核小样本并打通独立检索命令，T005b 比较人工字段的�
 | Core/TreasureProbe.swift:7–38,416–425，TreasureFixtures.swift:458–466 | 旧 suite 非 all 且非 realtime 会匹配 text。检索必须在进入 TreasurePlan 和加载人格前独立分流 |
 | Core/ProbeArguments.swift:201,214–217,260，ProbeRunner.swift:8–17,78–82,105–120,160 | 两入口汇入 executeTreasure。复用 ProbeExecutionResult 和通用参数解析，不动 live 注册与鉴权 |
 | Core/TreasureProbeReport.swift:62–87，Tests/TreasureProbeTests.swift:16–44,189–203,221–238,601–602 | 沿用最近秩与脱敏 JSON 习惯。旧测试直构 options、注入 TreasureDependencies 并直调 run，保留签名及旧结果 |
-| Spec/retrieval-pilot.md:7–24，docs/tech-selection.md:491 | 初测是开发回归。iOS 有首次 nil 记录。已核实本机 iPhoneOS SDK NLEmbedding.h:25–26,49,54–55 有句向量 revision 枚举及显式加载接口 |
+| Spec/experiments/retrieval-pilot.md:7–24，docs/tech-selection.md:491 | 初测是开发回归。iOS 有首次 nil 记录。已核实本机 iPhoneOS SDK NLEmbedding.h:25–26,49,54–55 有句向量 revision 枚举及显式加载接口 |
 
 已全仓检索 Swift 调用与测试替身。旧套件之外无独立 treasure 分发 mock。usageText 另受 MemoryTextProbeTests.swift:401–404 和 SongComposeProbeTests.swift:89–91 约束，仅追加专用行。未在设计期运行模型、构建、连接设备或验证签名，禁止预填可用性。
 
@@ -54,7 +54,7 @@ T005a 复核小样本并打通独立检索命令，T005b 比较人工字段的�
 | Core/TreasureRetrievalCalibration.swift、TreasureRetrievalFrozen.swift | 新增校准器及冻结值 |
 | Core/TreasureRetrievalProbe.swift、TreasureRetrievalReport.swift | 新增编排、资源计量、判分与输出 |
 | Tests/TreasureProbeRetrievalTests.swift、TreasureProbeRetrievalDeviceTests.swift | 新增确定性单测与显式真机复测 |
-| Spec/contracts/probe.md:3,41–43、quickstart.md:7,47–49、research.md:3,26–28、retrieval-results.md（新增） | 更新 P4、Q8 和实测状态，附脱敏结果与冻结清单 |
+| Spec/contracts/probe.md:3,41–43、quickstart.md:7,47–49、research.md:3,26–28、experiments/retrieval-results.md（新增） | 更新 P4、Q8 和实测状态，附脱敏结果与冻结清单 |
 
 不动 App、项目配置、Package.swift、生产模块、普通记忆、歌本、Prompt、旧夹具、初测附录或旧测试。无真实提取、远端服务、R3 同包袱、A/G、R10/R11、T013 路线放行。无生产持久化、向量数据库或自动启用。台账与地图仅验收收口同步。
 
@@ -140,7 +140,7 @@ git status --short
 
 ### 8. 附加产出与交接
 
-Spec/retrieval-results.md 记录每轮运行 ID、版本、冻结时间及参数、样本审计、人工字段矩阵、失败 caseID、环境限制和复现步骤。P4/Q8 写清命令、退出、冻结及设备入口，research 分开写已测、未达标、受阻与下游依赖。T012a 等待 T008 实际字段，T013 保持关闭。无真机证据时下一个未完成项为 T005c。若推翻 docs/tech-selection.md:491，先报告并纳入同步修订范围。验收收口再更新 docs/CODEBASE_MAP.md 的 MMProbeCore/测试入口与 docs/HANDOFF_LEDGER.md 的实际进度、风险和下一步。
+Spec/experiments/retrieval-results.md 记录每轮运行 ID、版本、冻结时间及参数、样本审计、人工字段矩阵、失败 caseID、环境限制和复现步骤。P4/Q8 写清命令、退出、冻结及设备入口，research 分开写已测、未达标、受阻与下游依赖。T012a 等待 T008 实际字段，T013 保持关闭。无真机证据时下一个未完成项为 T005c。若推翻 docs/tech-selection.md:491，先报告并纳入同步修订范围。验收收口再更新 docs/CODEBASE_MAP.md 的 MMProbeCore/测试入口与 docs/HANDOFF_LEDGER.md 的实际进度、风险和下一步。
 
 ### 9. 实施方偏差止损规则
 
@@ -154,4 +154,4 @@ Spec/retrieval-results.md 记录每轮运行 ID、版本、冻结时间及参数
 - 第一轮修正预热异常丢失整路、澄清对误用过滤前排名。第二轮通过，无未决异议。
 - 专测 39/39。全包首次旧时序测试失败，定向 89/89，原样重跑 1038/1038。Release CLI 与两套 fixture 通过。
 - 原 MMProbeCore scheme 不存在，退出 65。改用 MiniMateKit-Package Release build-for-testing 指定测试编译通过。T005c 尚待指定隔离机。
-- 文档按轮预编码并单列成本。保持原冻结值审计，dev 退出 2（三组参数漂移），holdout 退出 1。各 0/144 达标，融合仅供探索。详见 specs/014-treasure-box/retrieval-results.md。
+- 文档按轮预编码并单列成本。保持原冻结值审计，dev 退出 2（三组参数漂移），holdout 退出 1。各 0/144 达标，融合仅供探索。详见 specs/014-treasure-box/experiments/retrieval-results.md。

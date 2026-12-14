@@ -63,7 +63,7 @@ xcodebuild -quiet -project App/MiniMate.xcodeproj -scheme MiniMate -configuratio
 
 ## Q8 · 检索、提示与时序
 
-先按 [P4](contracts/probe.md#p4-检索实验扩展) 跑 fixture、release dev 和冻结后的 holdout。对照 [初测](retrieval-pilot.md) 与 [正式矩阵](retrieval-results.md)。检查每个 split 的双轮四档，每格 150 问，逐项查看 failed、blocked、cases、resources 和 EOff 与 E 的差异。退出 1 时保留低分结果，退出 2 时检查缺失能力。禁止根据留出得分调整冻结值。
+先按 [P4](contracts/probe.md#p4-检索实验扩展) 跑 fixture、release dev 和冻结后的 holdout。对照 [初测](experiments/retrieval-pilot.md) 与 [正式矩阵](experiments/retrieval-results.md)。检查每个 split 的双轮四档，每格 150 问，逐项查看 failed、blocked、cases、resources 和 EOff 与 E 的差异。退出 1 时保留低分结果，退出 2 时检查缺失能力。禁止根据留出得分调整冻结值。
 
 T005c 当前暂缓。新留出集双轮达到适用质量门槛后，真机用 Xcode 打开 Kit，选择 MiniMateKit-Package 与已授权的隔离 iPhone，只运行 MMConversationTests/TreasureProbeRetrievalDeviceTests。Test 设 Release 并启用测试可见性，关闭并行和调试器。仅在该次测试进程设 MM_R9_DEVICE，先 dev 再 holdout，分别启动。缺少此键或值不符时跳过，模拟器不编译实测体。每次保存 r9.json 和强制无向量的 r9-off.json 附件，比较 macOS 排序、热查、内存、首查及降级，注明型号代号、系统、优化与签名情况。不可把无签名编译或测试进程内存作为生产验收。
 
@@ -71,7 +71,7 @@ T005c 当前暂缓。新留出集双轮达到适用质量门槛后，真机用 X
 
 ### Q8 补充 · 仅 P5 开发实验
 
-在仓库根运行离线脚本，核对每轮 150 问、130 次模拟选择、20 次本地拒绝、外部调用零。见 [实验记录](llm-retrieval-results.md)。
+在仓库根运行离线脚本，核对每轮 150 问、130 次模拟选择、20 次本地拒绝、外部调用零。见 [实验记录](experiments/llm-retrieval-results.md)。
 
 ```sh
 swift run --package-path Packages/MiniMateKit -c release mm-probe treasure --suite llm-retrieval --mode fixture --split dev --seed 14
