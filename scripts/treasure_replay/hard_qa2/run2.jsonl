@@ -1,0 +1,130 @@
+{"action": 1, "arm": 0, "case": 78, "completion": 12, "first": 472, "ms": 608, "prompt": 759, "reasoning": 0, "slots": [4], "tokens": 771, "turn": 2}
+{"action": 1, "arm": 0, "case": 73, "completion": 12, "first": 410, "ms": 578, "prompt": 771, "reasoning": 0, "slots": [1], "tokens": 783, "turn": 2}
+{"action": 1, "arm": 0, "case": 103, "completion": 12, "first": 477, "ms": 626, "prompt": 754, "reasoning": 0, "slots": [5], "tokens": 766, "turn": 2}
+{"action": 1, "arm": 0, "case": 26, "completion": 11, "first": 397, "ms": 583, "prompt": 766, "reasoning": 0, "slots": [4], "tokens": 777, "turn": 2}
+{"action": 1, "arm": 0, "case": 121, "completion": 12, "first": 429, "ms": 595, "prompt": 751, "reasoning": 0, "slots": [4], "tokens": 763, "turn": 2}
+{"action": 2, "arm": 0, "case": 125, "completion": 15, "first": 470, "ms": 643, "prompt": 749, "reasoning": 0, "slots": [3, 5], "tokens": 764, "turn": 2}
+{"action": 2, "arm": 0, "case": 112, "completion": 15, "first": 571, "ms": 795, "prompt": 752, "reasoning": 0, "slots": [1, 2], "tokens": 767, "turn": 2}
+{"action": 0, "arm": 0, "case": 79, "completion": 12, "first": 581, "ms": 775, "prompt": 764, "reasoning": 0, "slots": [], "tokens": 776, "turn": 2}
+{"action": 1, "arm": 0, "case": 117, "completion": 11, "first": 710, "ms": 712, "prompt": 755, "reasoning": 0, "slots": [2], "tokens": 766, "turn": 2}
+{"action": 0, "arm": 0, "case": 9, "completion": 11, "first": 520, "ms": 522, "prompt": 759, "reasoning": 0, "slots": [], "tokens": 770, "turn": 2}
+{"action": 0, "arm": 0, "case": 59, "completion": 12, "first": 516, "ms": 539, "prompt": 750, "reasoning": 0, "slots": [], "tokens": 762, "turn": 2}
+{"action": 2, "arm": 0, "case": 39, "completion": 15, "first": 512, "ms": 634, "prompt": 753, "reasoning": 0, "slots": [2, 5], "tokens": 768, "turn": 2}
+{"action": 1, "arm": 0, "case": 87, "completion": 11, "first": 507, "ms": 515, "prompt": 762, "reasoning": 0, "slots": [1], "tokens": 773, "turn": 2}
+{"action": 2, "arm": 0, "case": 83, "completion": 15, "first": 510, "ms": 659, "prompt": 762, "reasoning": 0, "slots": [2, 5], "tokens": 777, "turn": 2}
+{"action": 1, "arm": 0, "case": 96, "completion": 11, "first": 495, "ms": 564, "prompt": 752, "reasoning": 0, "slots": [5], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 129, "completion": 12, "first": 396, "ms": 530, "prompt": 746, "reasoning": 0, "slots": [2], "tokens": 758, "turn": 2}
+{"arm": 0, "case": 149, "completion": 11, "error": 9, "first": 452, "ms": 551, "prompt": 760, "reasoning": 0, "tokens": 771, "turn": 2}
+{"action": 1, "arm": 0, "case": 116, "completion": 11, "first": 394, "ms": 530, "prompt": 756, "reasoning": 0, "slots": [4], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 6, "completion": 11, "first": 418, "ms": 540, "prompt": 756, "reasoning": 0, "slots": [4], "tokens": 767, "turn": 2}
+{"action": 2, "arm": 0, "case": 5, "completion": 15, "first": 422, "ms": 571, "prompt": 756, "reasoning": 0, "slots": [2, 5], "tokens": 771, "turn": 2}
+{"action": 1, "arm": 0, "case": 57, "completion": 11, "first": 414, "ms": 563, "prompt": 751, "reasoning": 0, "slots": [1], "tokens": 762, "turn": 2}
+{"action": 1, "arm": 0, "case": 61, "completion": 11, "first": 438, "ms": 572, "prompt": 776, "reasoning": 0, "slots": [4], "tokens": 787, "turn": 2}
+{"action": 2, "arm": 0, "case": 114, "completion": 14, "first": 394, "ms": 539, "prompt": 752, "reasoning": 0, "slots": [1, 4], "tokens": 766, "turn": 2}
+{"action": 1, "arm": 0, "case": 31, "completion": 11, "first": 408, "ms": 551, "prompt": 751, "reasoning": 0, "slots": [4], "tokens": 762, "turn": 2}
+{"action": 1, "arm": 0, "case": 42, "completion": 11, "first": 382, "ms": 511, "prompt": 751, "reasoning": 0, "slots": [2], "tokens": 762, "turn": 2}
+{"action": 1, "arm": 0, "case": 123, "completion": 11, "first": 424, "ms": 571, "prompt": 745, "reasoning": 0, "slots": [4], "tokens": 756, "turn": 2}
+{"action": 1, "arm": 0, "case": 126, "completion": 10, "first": 418, "ms": 506, "prompt": 743, "reasoning": 0, "slots": [2], "tokens": 753, "turn": 2}
+{"action": 1, "arm": 0, "case": 66, "completion": 11, "first": 438, "ms": 578, "prompt": 769, "reasoning": 0, "slots": [3], "tokens": 780, "turn": 2}
+{"action": 2, "arm": 0, "case": 140, "completion": 15, "first": 442, "ms": 609, "prompt": 759, "reasoning": 0, "slots": [2, 5], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 97, "completion": 12, "first": 412, "ms": 556, "prompt": 759, "reasoning": 0, "slots": [3], "tokens": 771, "turn": 2}
+{"action": 1, "arm": 0, "case": 107, "completion": 12, "first": 555, "ms": 762, "prompt": 755, "reasoning": 0, "slots": [1], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 29, "completion": 11, "first": 509, "ms": 777, "prompt": 765, "reasoning": 0, "slots": [2], "tokens": 776, "turn": 2}
+{"action": 1, "arm": 0, "case": 111, "completion": 12, "first": 553, "ms": 767, "prompt": 749, "reasoning": 0, "slots": [5], "tokens": 761, "turn": 2}
+{"action": 2, "arm": 0, "case": 35, "completion": 14, "first": 528, "ms": 588, "prompt": 749, "reasoning": 0, "slots": [4, 5], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 143, "completion": 11, "first": 508, "ms": 573, "prompt": 759, "reasoning": 0, "slots": [4], "tokens": 770, "turn": 2}
+{"action": 1, "arm": 0, "case": 49, "completion": 12, "first": 501, "ms": 550, "prompt": 752, "reasoning": 0, "slots": [2], "tokens": 764, "turn": 2}
+{"action": 2, "arm": 0, "case": 4, "completion": 13, "first": 449, "ms": 572, "prompt": 762, "reasoning": 0, "slots": [3, 4], "tokens": 775, "turn": 2}
+{"action": 2, "arm": 0, "case": 20, "completion": 14, "first": 475, "ms": 546, "prompt": 764, "reasoning": 0, "slots": [1, 2], "tokens": 778, "turn": 2}
+{"action": 1, "arm": 0, "case": 138, "completion": 14, "first": 458, "ms": 561, "prompt": 756, "reasoning": 0, "slots": [4, 5], "tokens": 770, "turn": 2}
+{"action": 1, "arm": 0, "case": 136, "completion": 11, "first": 403, "ms": 582, "prompt": 756, "reasoning": 0, "slots": [5], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 142, "completion": 12, "first": 445, "ms": 506, "prompt": 762, "reasoning": 0, "slots": [4], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 19, "completion": 12, "first": 433, "ms": 581, "prompt": 769, "reasoning": 0, "slots": [3], "tokens": 781, "turn": 2}
+{"action": 1, "arm": 0, "case": 53, "completion": 14, "first": 456, "ms": 585, "prompt": 745, "reasoning": 0, "slots": [5, 1], "tokens": 759, "turn": 2}
+{"action": 2, "arm": 0, "case": 127, "completion": 15, "first": 461, "ms": 595, "prompt": 747, "reasoning": 0, "slots": [1, 3], "tokens": 762, "turn": 2}
+{"action": 1, "arm": 0, "case": 132, "completion": 10, "first": 428, "ms": 522, "prompt": 748, "reasoning": 0, "slots": [4], "tokens": 758, "turn": 2}
+{"action": 1, "arm": 0, "case": 118, "completion": 11, "first": 560, "ms": 789, "prompt": 749, "reasoning": 0, "slots": [1], "tokens": 760, "turn": 2}
+{"action": 0, "arm": 0, "case": 84, "completion": 12, "first": 430, "ms": 607, "prompt": 763, "reasoning": 0, "slots": [], "tokens": 775, "turn": 2}
+{"action": 1, "arm": 0, "case": 56, "completion": 10, "first": 416, "ms": 526, "prompt": 743, "reasoning": 0, "slots": [3], "tokens": 753, "turn": 2}
+{"action": 2, "arm": 0, "case": 54, "completion": 14, "first": 520, "ms": 574, "prompt": 750, "reasoning": 0, "slots": [2, 4], "tokens": 764, "turn": 2}
+{"action": 1, "arm": 0, "case": 67, "completion": 12, "first": 377, "ms": 499, "prompt": 775, "reasoning": 0, "slots": [1], "tokens": 787, "turn": 2}
+{"action": 2, "arm": 0, "case": 65, "completion": 17, "first": 580, "ms": 819, "prompt": 774, "reasoning": 0, "slots": [2, 5], "tokens": 791, "turn": 2}
+{"action": 2, "arm": 0, "case": 110, "completion": 15, "first": 471, "ms": 632, "prompt": 752, "reasoning": 0, "slots": [2, 5], "tokens": 767, "turn": 2}
+{"action": 2, "arm": 0, "case": 144, "completion": 15, "first": 435, "ms": 610, "prompt": 760, "reasoning": 0, "slots": [4, 5], "tokens": 775, "turn": 2}
+{"action": 1, "arm": 0, "case": 63, "completion": 13, "first": 512, "ms": 592, "prompt": 770, "reasoning": 0, "slots": [2, 5], "tokens": 783, "turn": 2}
+{"action": 1, "arm": 0, "case": 148, "completion": 12, "first": 405, "ms": 548, "prompt": 755, "reasoning": 0, "slots": [2], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 3, "completion": 12, "first": 515, "ms": 783, "prompt": 754, "reasoning": 0, "slots": [4], "tokens": 766, "turn": 2}
+{"action": 1, "arm": 0, "case": 128, "completion": 11, "first": 437, "ms": 524, "prompt": 748, "reasoning": 0, "slots": [2], "tokens": 759, "turn": 2}
+{"action": 1, "arm": 0, "case": 36, "completion": 11, "first": 417, "ms": 529, "prompt": 749, "reasoning": 0, "slots": [1], "tokens": 760, "turn": 2}
+{"action": 1, "arm": 0, "case": 71, "completion": 11, "first": 526, "ms": 527, "prompt": 772, "reasoning": 0, "slots": [1], "tokens": 783, "turn": 2}
+{"action": 1, "arm": 0, "case": 72, "completion": 12, "first": 439, "ms": 562, "prompt": 770, "reasoning": 0, "slots": [4], "tokens": 782, "turn": 2}
+{"action": 1, "arm": 0, "case": 41, "completion": 12, "first": 434, "ms": 589, "prompt": 751, "reasoning": 0, "slots": [3], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 38, "completion": 11, "first": 514, "ms": 529, "prompt": 750, "reasoning": 0, "slots": [2], "tokens": 761, "turn": 2}
+{"action": 1, "arm": 0, "case": 8, "completion": 11, "first": 416, "ms": 544, "prompt": 754, "reasoning": 0, "slots": [2], "tokens": 765, "turn": 2}
+{"action": 1, "arm": 0, "case": 27, "completion": 12, "first": 543, "ms": 751, "prompt": 768, "reasoning": 0, "slots": [5], "tokens": 780, "turn": 2}
+{"action": 1, "arm": 0, "case": 11, "completion": 12, "first": 500, "ms": 523, "prompt": 755, "reasoning": 0, "slots": [5], "tokens": 767, "turn": 2}
+{"action": 0, "arm": 0, "case": 139, "completion": 12, "first": 405, "ms": 572, "prompt": 762, "reasoning": 0, "slots": [], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 64, "completion": 12, "first": 511, "ms": 542, "prompt": 776, "reasoning": 0, "slots": [5], "tokens": 788, "turn": 2}
+{"action": 2, "arm": 0, "case": 91, "completion": 15, "first": 493, "ms": 554, "prompt": 759, "reasoning": 0, "slots": [3, 5], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 46, "completion": 11, "first": 478, "ms": 585, "prompt": 752, "reasoning": 0, "slots": [5], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 147, "completion": 11, "first": 487, "ms": 529, "prompt": 759, "reasoning": 0, "slots": [4], "tokens": 770, "turn": 2}
+{"action": 0, "arm": 0, "case": 69, "completion": 11, "first": 457, "ms": 541, "prompt": 769, "reasoning": 0, "slots": [], "tokens": 780, "turn": 2}
+{"action": 1, "arm": 0, "case": 102, "completion": 11, "first": 529, "ms": 763, "prompt": 754, "reasoning": 0, "slots": [2], "tokens": 765, "turn": 2}
+{"action": 0, "arm": 0, "case": 14, "completion": 14, "first": 481, "ms": 503, "prompt": 762, "reasoning": 0, "slots": [], "tokens": 776, "turn": 2}
+{"action": 2, "arm": 0, "case": 23, "completion": 14, "first": 440, "ms": 540, "prompt": 760, "reasoning": 0, "slots": [2, 5], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 17, "completion": 11, "first": 521, "ms": 547, "prompt": 763, "reasoning": 0, "slots": [2], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 62, "completion": 11, "first": 495, "ms": 584, "prompt": 776, "reasoning": 0, "slots": [4], "tokens": 787, "turn": 2}
+{"action": 1, "arm": 0, "case": 51, "completion": 11, "first": 415, "ms": 513, "prompt": 746, "reasoning": 0, "slots": [1], "tokens": 757, "turn": 2}
+{"action": 1, "arm": 0, "case": 18, "completion": 12, "first": 489, "ms": 560, "prompt": 764, "reasoning": 0, "slots": [1], "tokens": 776, "turn": 2}
+{"action": 1, "arm": 0, "case": 43, "completion": 11, "first": 431, "ms": 527, "prompt": 748, "reasoning": 0, "slots": [3], "tokens": 759, "turn": 2}
+{"action": 1, "arm": 0, "case": 16, "completion": 11, "first": 434, "ms": 603, "prompt": 767, "reasoning": 0, "slots": [1], "tokens": 778, "turn": 2}
+{"action": 1, "arm": 0, "case": 98, "completion": 11, "first": 453, "ms": 600, "prompt": 754, "reasoning": 0, "slots": [3], "tokens": 765, "turn": 2}
+{"action": 1, "arm": 0, "case": 32, "completion": 12, "first": 443, "ms": 584, "prompt": 754, "reasoning": 0, "slots": [5], "tokens": 766, "turn": 2}
+{"action": 0, "arm": 0, "case": 74, "completion": 12, "first": 400, "ms": 549, "prompt": 773, "reasoning": 0, "slots": [], "tokens": 785, "turn": 2}
+{"action": 1, "arm": 0, "case": 92, "completion": 12, "first": 402, "ms": 530, "prompt": 754, "reasoning": 0, "slots": [2], "tokens": 766, "turn": 2}
+{"action": 2, "arm": 0, "case": 94, "completion": 14, "first": 395, "ms": 529, "prompt": 755, "reasoning": 0, "slots": [2, 5], "tokens": 769, "turn": 2}
+{"action": 2, "arm": 0, "case": 95, "completion": 15, "first": 440, "ms": 613, "prompt": 753, "reasoning": 0, "slots": [2, 3], "tokens": 768, "turn": 2}
+{"action": 1, "arm": 0, "case": 93, "completion": 12, "first": 418, "ms": 558, "prompt": 752, "reasoning": 0, "slots": [2], "tokens": 764, "turn": 2}
+{"action": 2, "arm": 0, "case": 104, "completion": 14, "first": 414, "ms": 583, "prompt": 755, "reasoning": 0, "slots": [1, 3], "tokens": 769, "turn": 2}
+{"action": 1, "arm": 0, "case": 33, "completion": 11, "first": 541, "ms": 733, "prompt": 750, "reasoning": 0, "slots": [3], "tokens": 761, "turn": 2}
+{"action": 2, "arm": 0, "case": 134, "completion": 15, "first": 393, "ms": 554, "prompt": 749, "reasoning": 0, "slots": [4, 5], "tokens": 764, "turn": 2}
+{"action": 2, "arm": 0, "case": 76, "completion": 15, "first": 545, "ms": 808, "prompt": 765, "reasoning": 0, "slots": [1, 4], "tokens": 780, "turn": 2}
+{"action": 1, "arm": 0, "case": 7, "completion": 11, "first": 519, "ms": 548, "prompt": 759, "reasoning": 0, "slots": [5], "tokens": 770, "turn": 2}
+{"action": 1, "arm": 0, "case": 58, "completion": 12, "first": 558, "ms": 803, "prompt": 745, "reasoning": 0, "slots": [2], "tokens": 757, "turn": 2}
+{"action": 0, "arm": 0, "case": 89, "completion": 11, "first": 523, "ms": 614, "prompt": 766, "reasoning": 0, "slots": [], "tokens": 777, "turn": 2}
+{"action": 1, "arm": 0, "case": 2, "completion": 11, "first": 495, "ms": 552, "prompt": 752, "reasoning": 0, "slots": [3], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 106, "completion": 12, "first": 516, "ms": 555, "prompt": 755, "reasoning": 0, "slots": [1], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 80, "completion": 11, "first": 457, "ms": 545, "prompt": 761, "reasoning": 0, "slots": [1], "tokens": 772, "turn": 2}
+{"action": 0, "arm": 0, "case": 44, "completion": 12, "first": 424, "ms": 605, "prompt": 754, "reasoning": 0, "slots": [], "tokens": 766, "turn": 2}
+{"action": 1, "arm": 0, "case": 133, "completion": 11, "first": 478, "ms": 596, "prompt": 746, "reasoning": 0, "slots": [4], "tokens": 757, "turn": 2}
+{"action": 2, "arm": 0, "case": 50, "completion": 14, "first": 429, "ms": 563, "prompt": 744, "reasoning": 0, "slots": [1, 2], "tokens": 758, "turn": 2}
+{"action": 1, "arm": 0, "case": 88, "completion": 12, "first": 397, "ms": 527, "prompt": 760, "reasoning": 0, "slots": [4], "tokens": 772, "turn": 2}
+{"action": 1, "arm": 0, "case": 122, "completion": 11, "first": 402, "ms": 528, "prompt": 750, "reasoning": 0, "slots": [2], "tokens": 761, "turn": 2}
+{"action": 2, "arm": 0, "case": 1, "completion": 15, "first": 386, "ms": 527, "prompt": 758, "reasoning": 0, "slots": [2, 5], "tokens": 773, "turn": 2}
+{"action": 1, "arm": 0, "case": 101, "completion": 12, "first": 401, "ms": 540, "prompt": 755, "reasoning": 0, "slots": [3], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 13, "completion": 11, "first": 405, "ms": 544, "prompt": 753, "reasoning": 0, "slots": [3], "tokens": 764, "turn": 2}
+{"action": 1, "arm": 0, "case": 12, "completion": 12, "first": 442, "ms": 591, "prompt": 757, "reasoning": 0, "slots": [5], "tokens": 769, "turn": 2}
+{"action": 1, "arm": 0, "case": 47, "completion": 11, "first": 455, "ms": 590, "prompt": 749, "reasoning": 0, "slots": [4], "tokens": 760, "turn": 2}
+{"action": 1, "arm": 0, "case": 119, "completion": 11, "first": 439, "ms": 580, "prompt": 756, "reasoning": 0, "slots": [2], "tokens": 767, "turn": 2}
+{"action": 1, "arm": 0, "case": 68, "completion": 12, "first": 481, "ms": 680, "prompt": 769, "reasoning": 0, "slots": [5], "tokens": 781, "turn": 2}
+{"action": 0, "arm": 0, "case": 24, "completion": 11, "first": 585, "ms": 767, "prompt": 766, "reasoning": 0, "slots": [], "tokens": 777, "turn": 2}
+{"action": 2, "arm": 0, "case": 99, "completion": 14, "first": 453, "ms": 614, "prompt": 756, "reasoning": 0, "slots": [3, 5], "tokens": 770, "turn": 2}
+{"action": 0, "arm": 0, "case": 124, "completion": 12, "first": 670, "ms": 713, "prompt": 749, "reasoning": 0, "slots": [], "tokens": 761, "turn": 2}
+{"action": 1, "arm": 0, "case": 137, "completion": 12, "first": 508, "ms": 542, "prompt": 763, "reasoning": 0, "slots": [5], "tokens": 775, "turn": 2}
+{"action": 1, "arm": 0, "case": 113, "completion": 14, "first": 500, "ms": 737, "prompt": 755, "reasoning": 0, "slots": [1, 4], "tokens": 769, "turn": 2}
+{"action": 1, "arm": 0, "case": 77, "completion": 11, "first": 479, "ms": 533, "prompt": 761, "reasoning": 0, "slots": [3], "tokens": 772, "turn": 2}
+{"action": 1, "arm": 0, "case": 21, "completion": 11, "first": 480, "ms": 609, "prompt": 762, "reasoning": 0, "slots": [3], "tokens": 773, "turn": 2}
+{"action": 2, "arm": 0, "case": 82, "completion": 15, "first": 517, "ms": 690, "prompt": 762, "reasoning": 0, "slots": [3, 4], "tokens": 777, "turn": 2}
+{"action": 1, "arm": 0, "case": 81, "completion": 11, "first": 463, "ms": 563, "prompt": 758, "reasoning": 0, "slots": [2], "tokens": 769, "turn": 2}
+{"action": 1, "arm": 0, "case": 28, "completion": 12, "first": 474, "ms": 656, "prompt": 762, "reasoning": 0, "slots": [4], "tokens": 774, "turn": 2}
+{"action": 1, "arm": 0, "case": 86, "completion": 12, "first": 419, "ms": 611, "prompt": 761, "reasoning": 0, "slots": [4], "tokens": 773, "turn": 2}
+{"action": 0, "arm": 0, "case": 109, "completion": 12, "first": 420, "ms": 597, "prompt": 755, "reasoning": 0, "slots": [], "tokens": 767, "turn": 2}
+{"action": 0, "arm": 0, "case": 34, "completion": 11, "first": 547, "ms": 770, "prompt": 752, "reasoning": 0, "slots": [], "tokens": 763, "turn": 2}
+{"action": 1, "arm": 0, "case": 37, "completion": 11, "first": 462, "ms": 569, "prompt": 749, "reasoning": 0, "slots": [4], "tokens": 760, "turn": 2}
+{"action": 1, "arm": 0, "case": 146, "completion": 11, "first": 614, "ms": 793, "prompt": 758, "reasoning": 0, "slots": [4], "tokens": 769, "turn": 2}
+{"action": 2, "arm": 0, "case": 48, "completion": 14, "first": 517, "ms": 612, "prompt": 744, "reasoning": 0, "slots": [2, 3], "tokens": 758, "turn": 2}
+{"action": 1, "arm": 0, "case": 108, "completion": 12, "first": 545, "ms": 813, "prompt": 750, "reasoning": 0, "slots": [4, 5], "tokens": 762, "turn": 2}
+{"action": 1, "arm": 0, "case": 131, "completion": 11, "first": 519, "ms": 594, "prompt": 744, "reasoning": 0, "slots": [2], "tokens": 755, "turn": 2}
+{"action": 1, "arm": 0, "case": 141, "completion": 12, "first": 431, "ms": 562, "prompt": 757, "reasoning": 0, "slots": [4], "tokens": 769, "turn": 2}
+{"action": 1, "arm": 0, "case": 22, "completion": 11, "first": 506, "ms": 579, "prompt": 765, "reasoning": 0, "slots": [5], "tokens": 776, "turn": 2}
+{"action": 2, "arm": 0, "case": 52, "completion": 14, "first": 485, "ms": 618, "prompt": 749, "reasoning": 0, "slots": [3, 5], "tokens": 763, "turn": 2}

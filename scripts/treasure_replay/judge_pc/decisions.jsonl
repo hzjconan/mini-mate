@@ -1,0 +1,253 @@
+{"action": 1, "batch": "old", "case": 11, "intent": "recall", "match": "one", "metric": [492, 818], "shown": [33, 38, 21, 28, 20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 77, "intent": "open", "match": "one", "metric": [442, 625], "shown": [6, 15], "slots": [1]}
+{"action": 1, "batch": "old", "case": 71, "intent": "recall", "match": "one", "metric": [456, 672], "shown": [9, 27, 45], "slots": [2]}
+{"action": 1, "batch": "old", "case": 126, "intent": "recall", "match": "one", "metric": [453, 672], "shown": [21, 37, 14], "slots": [1]}
+{"action": 1, "batch": "old", "case": 58, "intent": "open", "match": "one", "metric": [502, 748], "shown": [22, 34, 35, 3, 12], "slots": [2]}
+{"action": 1, "batch": "old", "case": 31, "intent": "recall", "match": "one", "metric": [435, 794], "shown": [2, 8], "slots": [1]}
+{"action": 0, "batch": "old", "case": 1, "intent": "recall", "match": "none", "metric": [498, 745], "shown": [5, 14, 20, 19, 37], "slots": []}
+{"action": 1, "batch": "old", "case": 146, "intent": "recall", "match": "one", "metric": [488, 619], "shown": [30, 2, 31, 38, 3], "slots": [1]}
+{"action": 0, "batch": "old", "case": 94, "intent": "recall", "match": "none", "metric": [499, 570], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 87, "intent": "recall", "match": "one", "metric": [462, 613], "shown": [40, 5, 11], "slots": [1]}
+{"action": 0, "batch": "old", "case": 29, "intent": "recall", "match": "none", "metric": [498, 651], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 1, "batch": "old", "case": 116, "intent": "open", "match": "one", "metric": [441, 663], "shown": [17, 19], "slots": [1]}
+{"action": 1, "batch": "old", "case": 47, "intent": "recall", "match": "one", "metric": [444, 614], "shown": [24, 41], "slots": [1]}
+{"action": 1, "batch": "old", "case": 15, "intent": "recall", "match": "one", "metric": [495, 803], "shown": [33, 38, 40, 21, 28], "slots": [1]}
+{"action": 0, "batch": "old", "case": 69, "intent": "recall", "match": "none", "metric": [424, 826], "shown": [48], "slots": []}
+{"action": 0, "batch": "old", "case": 99, "intent": "recall", "match": "none", "metric": [419, 804], "shown": [39], "slots": []}
+{"action": 0, "batch": "old", "case": 138, "intent": "open", "match": "none", "metric": [428, 600], "shown": [42], "slots": []}
+{"action": 1, "batch": "old", "case": 97, "intent": "open", "match": "one", "metric": [494, 623], "shown": [50, 4, 26, 14, 35], "slots": [1]}
+{"action": 0, "batch": "old", "case": 79, "intent": "open", "match": "none", "metric": [499, 597], "shown": [6, 21, 28, 20, 44], "slots": []}
+{"action": 0, "batch": "old", "case": 114, "intent": "open", "match": "none", "metric": [498, 642], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 2, "batch": "old", "case": 50, "intent": "recall", "match": "many", "metric": [495, 608], "shown": [24, 41, 21, 28, 49], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 19, "intent": "recall", "match": "none", "metric": [499, 620], "shown": [28, 31, 21, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 43, "intent": "open", "match": "one", "metric": [504, 592], "shown": [7, 16, 8, 15, 44], "slots": [1]}
+{"action": 0, "batch": "old", "case": 9, "intent": "recall", "match": "none", "metric": [493, 776], "shown": [40, 49, 27, 38, 21], "slots": []}
+{"action": 2, "batch": "old", "case": 20, "intent": "recall", "match": "many", "metric": [499, 627], "shown": [28, 31, 49, 40, 38], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 89, "intent": "recall", "match": "none", "metric": [499, 801], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 38, "intent": "open", "match": "one", "metric": [476, 598], "shown": [25, 37, 21, 16], "slots": [1]}
+{"action": 1, "batch": "old", "case": 111, "intent": "open", "match": "one", "metric": [422, 758], "shown": [18], "slots": [1]}
+{"action": 1, "batch": "old", "case": 57, "intent": "recall", "match": "one", "metric": [462, 654], "shown": [34, 27, 40], "slots": [1]}
+{"action": 1, "batch": "old", "case": 68, "intent": "open", "match": "one", "metric": [482, 604], "shown": [23, 48, 44, 7], "slots": [3]}
+{"action": 0, "batch": "old", "case": 49, "intent": "recall", "match": "none", "metric": [498, 680], "shown": [21, 42, 19, 33, 41], "slots": []}
+{"action": 1, "batch": "old", "case": 107, "intent": "recall", "match": "one", "metric": [427, 652], "shown": [11], "slots": [1]}
+{"action": 1, "batch": "old", "case": 141, "intent": "recall", "match": "one", "metric": [487, 576], "shown": [36, 21, 42, 19, 30], "slots": [1]}
+{"action": 0, "batch": "old", "case": 128, "intent": "open", "match": "none", "metric": [426, 689], "shown": [21], "slots": []}
+{"action": 0, "batch": "old", "case": 67, "intent": "recall", "match": "none", "metric": [445, 746], "shown": [39, 41], "slots": []}
+{"action": 1, "batch": "old", "case": 53, "intent": "open", "match": "one", "metric": [462, 606], "shown": [10, 15, 47], "slots": [1]}
+{"action": 1, "batch": "old", "case": 36, "intent": "recall", "match": "one", "metric": [434, 796], "shown": [25, 37], "slots": [1]}
+{"action": 0, "batch": "old", "case": 124, "intent": "open", "match": "none", "metric": [497, 694], "shown": [27, 49, 38, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 136, "intent": "recall", "match": "one", "metric": [489, 751], "shown": [42, 25, 30, 39, 16], "slots": [1]}
+{"action": 0, "batch": "old", "case": 119, "intent": "recall", "match": "none", "metric": [499, 692], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 101, "intent": "recall", "match": "one", "metric": [471, 618], "shown": [3, 2, 8, 39], "slots": [1]}
+{"action": 2, "batch": "old", "case": 5, "intent": "recall", "match": "many", "metric": [498, 647], "shown": [5, 14, 49, 38, 21], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 32, "intent": "recall", "match": "one", "metric": [439, 784], "shown": [30, 2], "slots": [2]}
+{"action": 0, "batch": "old", "case": 74, "intent": "recall", "match": "none", "metric": [494, 814], "shown": [9, 27, 45, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 103, "intent": "open", "match": "one", "metric": [499, 643], "shown": [3, 11, 31, 38, 4], "slots": [1]}
+{"action": 1, "batch": "old", "case": 48, "intent": "open", "match": "one", "metric": [500, 610], "shown": [24, 41, 38, 6, 48], "slots": [1]}
+{"action": 0, "batch": "old", "case": 149, "intent": "recall", "match": "none", "metric": [491, 635], "shown": [28, 20, 11, 30, 40], "slots": []}
+{"action": 1, "batch": "old", "case": 82, "intent": "open", "match": "one", "metric": [498, 786], "shown": [4, 12, 2, 42, 5], "slots": [1]}
+{"action": 0, "batch": "old", "case": 108, "intent": "open", "match": "none", "metric": [460, 645], "shown": [11, 5, 30], "slots": []}
+{"action": 1, "batch": "old", "case": 147, "intent": "open", "match": "one", "metric": [423, 640], "shown": [30], "slots": [1]}
+{"action": 1, "batch": "old", "case": 78, "intent": "open", "match": "one", "metric": [429, 653], "shown": [6], "slots": [1]}
+{"action": 1, "batch": "old", "case": 16, "intent": "recall", "match": "one", "metric": [493, 594], "shown": [28, 31, 21, 42, 19], "slots": [1]}
+{"action": 1, "batch": "old", "case": 133, "intent": "open", "match": "one", "metric": [462, 778], "shown": [13, 30, 1], "slots": [1]}
+{"action": 1, "batch": "old", "case": 112, "intent": "open", "match": "one", "metric": [447, 634], "shown": [18, 43], "slots": [1]}
+{"action": 2, "batch": "old", "case": 40, "intent": "recall", "match": "many", "metric": [468, 783], "shown": [25, 37, 39], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 21, "intent": "recall", "match": "one", "metric": [460, 614], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "batch": "old", "case": 102, "intent": "open", "match": "one", "metric": [427, 794], "shown": [3], "slots": [1]}
+{"action": 0, "batch": "old", "case": 39, "intent": "open", "match": "none", "metric": [491, 641], "shown": [25, 37, 40, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 51, "intent": "recall", "match": "one", "metric": [478, 573], "shown": [10, 15, 47, 18], "slots": [1]}
+{"action": 0, "batch": "old", "case": 14, "intent": "open", "match": "none", "metric": [492, 623], "shown": [40, 21, 42, 19, 30], "slots": []}
+{"action": 1, "batch": "old", "case": 127, "intent": "open", "match": "one", "metric": [422, 591], "shown": [21], "slots": [1]}
+{"action": 1, "batch": "old", "case": 62, "intent": "open", "match": "one", "metric": [503, 612], "shown": [19, 43, 49, 45, 17], "slots": [3]}
+{"action": 0, "batch": "old", "case": 18, "intent": "open", "match": "none", "metric": [503, 684], "shown": [28, 1, 3, 14, 10], "slots": []}
+{"action": 1, "batch": "old", "case": 142, "intent": "open", "match": "one", "metric": [423, 834], "shown": [36], "slots": [1]}
+{"action": 1, "batch": "old", "case": 45, "intent": "recall", "match": "one", "metric": [501, 783], "shown": [7, 16, 40, 21, 42], "slots": [1]}
+{"action": 0, "batch": "old", "case": 134, "intent": "open", "match": "none", "metric": [499, 783], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 37, "intent": "open", "match": "one", "metric": [456, 720], "shown": [25, 23, 37], "slots": [1]}
+{"action": 0, "batch": "old", "case": 109, "intent": "recall", "match": "none", "metric": [497, 652], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 121, "intent": "recall", "match": "one", "metric": [495, 629], "shown": [20, 16, 21, 28, 44], "slots": [1]}
+{"action": 1, "batch": "old", "case": 76, "intent": "recall", "match": "one", "metric": [499, 801], "shown": [6, 21, 28, 20, 44], "slots": [1]}
+{"action": 1, "batch": "old", "case": 96, "intent": "recall", "match": "one", "metric": [472, 621], "shown": [50, 27, 26, 40], "slots": [1]}
+{"action": 1, "batch": "old", "case": 129, "intent": "open", "match": "one", "metric": [493, 651], "shown": [26, 21, 42, 19, 33], "slots": [1]}
+{"action": 1, "batch": "old", "case": 118, "intent": "open", "match": "one", "metric": [488, 638], "shown": [17, 19, 50, 35], "slots": [1]}
+{"action": 0, "batch": "old", "case": 88, "intent": "open", "match": "none", "metric": [442, 865], "shown": [14, 22], "slots": []}
+{"action": 2, "batch": "old", "case": 10, "intent": "recall", "match": "many", "metric": [497, 830], "shown": [26, 46, 40, 21, 42], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 41, "intent": "recall", "match": "one", "metric": [494, 613], "shown": [7, 16, 21, 28, 20], "slots": [1]}
+{"action": 0, "batch": "old", "case": 33, "intent": "open", "match": "none", "metric": [460, 635], "shown": [2, 8, 3], "slots": []}
+{"action": 0, "batch": "old", "case": 104, "intent": "open", "match": "none", "metric": [422, 665], "shown": [5], "slots": []}
+{"action": 2, "batch": "old", "case": 30, "intent": "recall", "match": "many", "metric": [501, 796], "shown": [12, 39, 40, 21, 42], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 92, "intent": "open", "match": "one", "metric": [447, 578], "shown": [1, 20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 72, "intent": "recall", "match": "one", "metric": [460, 647], "shown": [36, 39, 27], "slots": [3]}
+{"action": 1, "batch": "old", "case": 131, "intent": "open", "match": "one", "metric": [446, 721], "shown": [13, 29], "slots": [1]}
+{"action": 1, "batch": "old", "case": 17, "intent": "recall", "match": "one", "metric": [421, 769], "shown": [28], "slots": [1]}
+{"action": 0, "batch": "old", "case": 144, "intent": "open", "match": "none", "metric": [497, 779], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 13, "intent": "open", "match": "one", "metric": [432, 610], "shown": [33], "slots": [1]}
+{"action": 1, "batch": "old", "case": 86, "intent": "open", "match": "one", "metric": [419, 641], "shown": [40], "slots": [1]}
+{"action": 0, "batch": "old", "case": 148, "intent": "open", "match": "none", "metric": [444, 667], "shown": [30, 18], "slots": []}
+{"action": 1, "batch": "old", "case": 25, "intent": "recall", "match": "one", "metric": [501, 761], "shown": [29, 32, 31, 38, 3], "slots": [1]}
+{"action": 1, "batch": "old", "case": 66, "intent": "recall", "match": "one", "metric": [493, 629], "shown": [23, 44, 48, 19, 39], "slots": [2]}
+{"action": 1, "batch": "old", "case": 122, "intent": "open", "match": "one", "metric": [425, 608], "shown": [20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 81, "intent": "recall", "match": "one", "metric": [478, 599], "shown": [4, 12, 20, 18], "slots": [1]}
+{"action": 0, "batch": "old", "case": 26, "intent": "recall", "match": "none", "metric": [493, 793], "shown": [12, 39, 21, 42, 19], "slots": []}
+{"action": 1, "batch": "old", "case": 83, "intent": "recall", "match": "one", "metric": [501, 756], "shown": [4, 41, 14, 3, 10], "slots": [1]}
+{"action": 1, "batch": "old", "case": 93, "intent": "open", "match": "one", "metric": [499, 602], "shown": [1, 15, 8, 17, 6], "slots": [1]}
+{"action": 0, "batch": "old", "case": 34, "intent": "recall", "match": "none", "metric": [427, 628], "shown": [39], "slots": []}
+{"action": 0, "batch": "old", "case": 44, "intent": "recall", "match": "none", "metric": [498, 669], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 2, "batch": "old", "case": 35, "intent": "recall", "match": "many", "metric": [493, 652], "shown": [8, 2, 21, 28, 20], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 59, "intent": "open", "match": "none", "metric": [505, 694], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 73, "intent": "open", "match": "one", "metric": [462, 651], "shown": [45, 9, 27], "slots": [1]}
+{"action": 0, "batch": "old", "case": 123, "intent": "open", "match": "none", "metric": [480, 780], "shown": [20, 2, 42, 5], "slots": []}
+{"action": 1, "batch": "old", "case": 42, "intent": "recall", "match": "one", "metric": [478, 765], "shown": [7, 16, 8, 39], "slots": [1]}
+{"action": 0, "batch": "old", "case": 143, "intent": "open", "match": "none", "metric": [442, 761], "shown": [36, 7], "slots": []}
+{"action": 0, "batch": "old", "case": 54, "intent": "open", "match": "none", "metric": [492, 608], "shown": [10, 15, 47, 21, 28], "slots": []}
+{"action": 0, "batch": "old", "case": 113, "intent": "open", "match": "none", "metric": [500, 671], "shown": [18, 15, 2, 8, 17], "slots": []}
+{"action": 1, "batch": "old", "case": 132, "intent": "open", "match": "one", "metric": [443, 653], "shown": [13, 14], "slots": [1]}
+{"action": 1, "batch": "old", "case": 12, "intent": "recall", "match": "one", "metric": [500, 625], "shown": [33, 38, 49, 21, 42], "slots": [1]}
+{"action": 1, "batch": "old", "case": 46, "intent": "recall", "match": "one", "metric": [472, 621], "shown": [24, 41, 39, 2], "slots": [1]}
+{"action": 1, "batch": "old", "case": 6, "intent": "recall", "match": "one", "metric": [489, 593], "shown": [26, 46, 21, 42, 19], "slots": [1]}
+{"action": 0, "batch": "old", "case": 84, "intent": "open", "match": "none", "metric": [496, 797], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 1, "batch": "old", "case": 3, "intent": "open", "match": "one", "metric": [503, 757], "shown": [14, 5, 17, 31, 38], "slots": [1]}
+{"action": 0, "batch": "old", "case": 24, "intent": "open", "match": "none", "metric": [442, 808], "shown": [32, 29], "slots": []}
+{"action": 0, "batch": "old", "case": 117, "intent": "open", "match": "none", "metric": [467, 639], "shown": [41, 45, 18], "slots": []}
+{"action": 0, "batch": "old", "case": 139, "intent": "recall", "match": "none", "metric": [423, 629], "shown": [5], "slots": []}
+{"action": 1, "batch": "old", "case": 7, "intent": "recall", "match": "one", "metric": [439, 636], "shown": [26, 46], "slots": [1]}
+{"action": 1, "batch": "old", "case": 56, "intent": "recall", "match": "one", "metric": [495, 653], "shown": [22, 34, 35, 20, 12], "slots": [2]}
+{"action": 1, "batch": "old", "case": 61, "intent": "recall", "match": "one", "metric": [458, 615], "shown": [19, 43, 49], "slots": [3]}
+{"action": 0, "batch": "old", "case": 4, "intent": "recall", "match": "none", "metric": [497, 674], "shown": [5, 14, 40, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 2, "intent": "open", "match": "one", "metric": [464, 762], "shown": [5, 14, 4], "slots": [2]}
+{"action": 0, "batch": "old", "case": 63, "intent": "open", "match": "none", "metric": [484, 822], "shown": [19, 43, 49, 14], "slots": []}
+{"action": 1, "batch": "old", "case": 8, "intent": "open", "match": "one", "metric": [491, 766], "shown": [26, 46, 24, 38, 48], "slots": [1]}
+{"action": 1, "batch": "old", "case": 22, "intent": "open", "match": "one", "metric": [464, 554], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "batch": "old", "case": 23, "intent": "open", "match": "one", "metric": [446, 672], "shown": [29, 32], "slots": [2]}
+{"action": 1, "batch": "old", "case": 106, "intent": "recall", "match": "one", "metric": [416, 649], "shown": [11], "slots": [1]}
+{"action": 0, "batch": "old", "case": 52, "intent": "open", "match": "none", "metric": [426, 711], "shown": [32], "slots": []}
+{"action": 1, "batch": "old", "case": 91, "intent": "recall", "match": "one", "metric": [420, 656], "shown": [1], "slots": [1]}
+{"action": 0, "batch": "old", "case": 64, "intent": "recall", "match": "none", "metric": [499, 662], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "new", "case": 11, "intent": "open", "match": "one", "metric": [516, 789], "shown": [3, 44, 24, 16, 10], "slots": [2]}
+{"action": 1, "batch": "new", "case": 77, "intent": "recall", "match": "one", "metric": [484, 747], "shown": [9, 1, 41], "slots": [2]}
+{"action": 1, "batch": "new", "case": 71, "intent": "recall", "match": "one", "metric": [463, 748], "shown": [36, 38, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 126, "intent": "recall", "match": "one", "metric": [506, 653], "shown": [26, 18, 29, 37, 45], "slots": [1]}
+{"action": 1, "batch": "new", "case": 58, "intent": "open", "match": "one", "metric": [476, 666], "shown": [15, 41, 8], "slots": [1]}
+{"action": 1, "batch": "new", "case": 28, "intent": "open", "match": "one", "metric": [455, 617], "shown": [21, 31], "slots": [1]}
+{"action": 1, "batch": "new", "case": 31, "intent": "recall", "match": "one", "metric": [489, 542], "shown": [19, 46, 24, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 1, "intent": "recall", "match": "one", "metric": [511, 642], "shown": [20, 11, 10, 45, 26], "slots": [1]}
+{"action": 1, "batch": "new", "case": 146, "intent": "recall", "match": "one", "metric": [513, 651], "shown": [12, 10, 45, 26, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 94, "intent": "recall", "match": "none", "metric": [517, 665], "shown": [49, 37, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 87, "intent": "recall", "match": "one", "metric": [520, 764], "shown": [14, 2, 45, 21, 4], "slots": [1]}
+{"action": 0, "batch": "new", "case": 29, "intent": "open", "match": "none", "metric": [510, 765], "shown": [2, 21, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 116, "intent": "recall", "match": "one", "metric": [426, 752], "shown": [43], "slots": [1]}
+{"action": 1, "batch": "new", "case": 47, "intent": "recall", "match": "one", "metric": [521, 630], "shown": [13, 25, 6, 38, 40], "slots": [2]}
+{"action": 2, "batch": "new", "case": 15, "intent": "recall", "match": "many", "metric": [521, 623], "shown": [3, 44, 10, 26, 45], "slots": [1, 2]}
+{"action": 0, "batch": "new", "case": 69, "intent": "recall", "match": "none", "metric": [504, 614], "shown": [5, 27, 41, 31, 30], "slots": []}
+{"action": 0, "batch": "new", "case": 99, "intent": "recall", "match": "none", "metric": [431, 597], "shown": [47], "slots": []}
+{"action": 1, "batch": "new", "case": 138, "intent": "open", "match": "one", "metric": [514, 686], "shown": [39, 5, 10, 19, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 97, "intent": "recall", "match": "one", "metric": [440, 636], "shown": [47], "slots": [1]}
+{"action": 0, "batch": "new", "case": 79, "intent": "recall", "match": "none", "metric": [526, 524], "shown": [1, 49, 22, 24, 17], "slots": []}
+{"action": 0, "batch": "new", "case": 114, "intent": "open", "match": "none", "metric": [517, 799], "shown": [50, 1, 5, 49, 2], "slots": []}
+{"action": 2, "batch": "new", "case": 50, "intent": "recall", "match": "many", "metric": [520, 794], "shown": [13, 25, 37, 18, 28], "slots": [1, 2]}
+{"action": 0, "batch": "new", "case": 19, "intent": "recall", "match": "none", "metric": [514, 816], "shown": [10, 37, 45, 26, 18], "slots": []}
+{"action": 0, "batch": "new", "case": 43, "intent": "open", "match": "none", "metric": [519, 642], "shown": [39, 23, 50, 28, 3], "slots": []}
+{"action": 0, "batch": "new", "case": 9, "intent": "recall", "match": "none", "metric": [516, 683], "shown": [22, 9, 13, 37, 18], "slots": []}
+{"action": 1, "batch": "new", "case": 20, "intent": "recall", "match": "one", "metric": [514, 634], "shown": [10, 37, 18, 28, 1], "slots": [1]}
+{"action": 0, "batch": "new", "case": 89, "intent": "recall", "match": "none", "metric": [432, 647], "shown": [14], "slots": []}
+{"action": 1, "batch": "new", "case": 38, "intent": "open", "match": "one", "metric": [516, 658], "shown": [31, 2, 16, 30, 44], "slots": [1]}
+{"action": 1, "batch": "new", "case": 111, "intent": "recall", "match": "one", "metric": [511, 601], "shown": [50, 7, 32, 5, 33], "slots": [1]}
+{"action": 1, "batch": "new", "case": 137, "intent": "recall", "match": "one", "metric": [488, 745], "shown": [39, 47, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 57, "intent": "recall", "match": "one", "metric": [513, 736], "shown": [4, 15, 45, 20, 30], "slots": [2]}
+{"action": 1, "batch": "new", "case": 68, "intent": "open", "match": "one", "metric": [472, 582], "shown": [41, 8, 32], "slots": [1]}
+{"action": 0, "batch": "new", "case": 49, "intent": "recall", "match": "none", "metric": [519, 605], "shown": [13, 25, 10, 45, 41], "slots": []}
+{"action": 0, "batch": "new", "case": 107, "intent": "recall", "match": "none", "metric": [521, 592], "shown": [43, 7, 15, 32, 33], "slots": []}
+{"action": 1, "batch": "new", "case": 141, "intent": "recall", "match": "one", "metric": [492, 770], "shown": [17, 33, 13, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 128, "intent": "open", "match": "one", "metric": [477, 601], "shown": [26, 8, 32], "slots": [1]}
+{"action": 0, "batch": "new", "case": 67, "intent": "recall", "match": "none", "metric": [452, 594], "shown": [5, 27], "slots": []}
+{"action": 1, "batch": "new", "case": 53, "intent": "open", "match": "one", "metric": [450, 654], "shown": [29, 7], "slots": [1]}
+{"action": 1, "batch": "new", "case": 36, "intent": "recall", "match": "one", "metric": [506, 603], "shown": [31, 34, 30, 13, 35], "slots": [1]}
+{"action": 1, "batch": "new", "case": 136, "intent": "recall", "match": "one", "metric": [425, 584], "shown": [39], "slots": [1]}
+{"action": 0, "batch": "new", "case": 119, "intent": "open", "match": "none", "metric": [450, 615], "shown": [6, 9], "slots": []}
+{"action": 1, "batch": "new", "case": 101, "intent": "recall", "match": "one", "metric": [468, 813], "shown": [7, 30, 2], "slots": [1]}
+{"action": 2, "batch": "new", "case": 5, "intent": "recall", "match": "many", "metric": [513, 842], "shown": [20, 11, 26, 37, 45], "slots": [1, 2]}
+{"action": 1, "batch": "new", "case": 32, "intent": "recall", "match": "one", "metric": [457, 801], "shown": [19, 39], "slots": [1]}
+{"action": 0, "batch": "new", "case": 74, "intent": "recall", "match": "none", "metric": [488, 649], "shown": [48, 36, 38, 19], "slots": []}
+{"action": 1, "batch": "new", "case": 103, "intent": "open", "match": "one", "metric": [471, 662], "shown": [7, 1, 27], "slots": [1]}
+{"action": 1, "batch": "new", "case": 48, "intent": "open", "match": "one", "metric": [481, 650], "shown": [13, 25, 48], "slots": [2]}
+{"action": 0, "batch": "new", "case": 149, "intent": "open", "match": "none", "metric": [522, 838], "shown": [12, 13, 42, 35, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 82, "intent": "recall", "match": "one", "metric": [517, 835], "shown": [30, 31, 40, 43, 42], "slots": [1]}
+{"action": 0, "batch": "new", "case": 108, "intent": "open", "match": "none", "metric": [458, 608], "shown": [42, 24], "slots": []}
+{"action": 1, "batch": "new", "case": 147, "intent": "recall", "match": "one", "metric": [521, 683], "shown": [12, 35, 42, 7, 27], "slots": [1]}
+{"action": 1, "batch": "new", "case": 78, "intent": "open", "match": "one", "metric": [523, 646], "shown": [1, 4, 28, 37, 49], "slots": [1]}
+{"action": 1, "batch": "new", "case": 16, "intent": "recall", "match": "one", "metric": [448, 813], "shown": [10, 37], "slots": [1]}
+{"action": 1, "batch": "new", "case": 133, "intent": "open", "match": "one", "metric": [465, 627], "shown": [24, 13], "slots": [1]}
+{"action": 1, "batch": "new", "case": 112, "intent": "recall", "match": "one", "metric": [504, 583], "shown": [50, 39, 47, 17], "slots": [1]}
+{"action": 2, "batch": "new", "case": 40, "intent": "recall", "match": "many", "metric": [511, 676], "shown": [31, 34, 26, 10, 45], "slots": [1, 2]}
+{"action": 1, "batch": "new", "case": 21, "intent": "recall", "match": "one", "metric": [493, 862], "shown": [6, 35, 13, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 102, "intent": "recall", "match": "one", "metric": [526, 608], "shown": [7, 42, 5, 25, 14], "slots": [1]}
+{"action": 0, "batch": "new", "case": 39, "intent": "recall", "match": "none", "metric": [506, 616], "shown": [31, 34, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 51, "intent": "recall", "match": "one", "metric": [507, 606], "shown": [29, 40, 18, 26, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 14, "intent": "recall", "match": "none", "metric": [515, 788], "shown": [3, 44, 35, 30, 12], "slots": []}
+{"action": 1, "batch": "new", "case": 27, "intent": "recall", "match": "one", "metric": [522, 825], "shown": [21, 2, 40, 15, 6], "slots": [1]}
+{"action": 1, "batch": "new", "case": 127, "intent": "recall", "match": "one", "metric": [525, 645], "shown": [26, 29, 18, 8, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 62, "intent": "recall", "match": "one", "metric": [514, 640], "shown": [8, 16, 33, 12, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 18, "intent": "open", "match": "one", "metric": [497, 654], "shown": [10, 40, 46, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 142, "intent": "recall", "match": "one", "metric": [520, 831], "shown": [17, 45, 2, 21, 4], "slots": [1]}
+{"action": 2, "batch": "new", "case": 45, "intent": "recall", "match": "many", "metric": [519, 842], "shown": [23, 28, 4, 46, 10], "slots": [1, 2]}
+{"action": 1, "batch": "new", "case": 37, "intent": "recall", "match": "one", "metric": [513, 666], "shown": [31, 34, 14, 30, 18], "slots": [1]}
+{"action": 0, "batch": "new", "case": 109, "intent": "open", "match": "none", "metric": [429, 603], "shown": [42], "slots": []}
+{"action": 1, "batch": "new", "case": 121, "intent": "recall", "match": "one", "metric": [506, 602], "shown": [32, 33, 30, 10, 16], "slots": [1]}
+{"action": 1, "batch": "new", "case": 76, "intent": "recall", "match": "one", "metric": [518, 724], "shown": [1, 18, 9, 42, 26], "slots": [1]}
+{"action": 1, "batch": "new", "case": 96, "intent": "recall", "match": "one", "metric": [427, 644], "shown": [47], "slots": [1]}
+{"action": 0, "batch": "new", "case": 129, "intent": "open", "match": "none", "metric": [450, 626], "shown": [13, 41], "slots": []}
+{"action": 0, "batch": "new", "case": 118, "intent": "open", "match": "none", "metric": [453, 640], "shown": [19, 43], "slots": []}
+{"action": 0, "batch": "new", "case": 88, "intent": "open", "match": "none", "metric": [439, 785], "shown": [14], "slots": []}
+{"action": 1, "batch": "new", "case": 10, "intent": "recall", "match": "one", "metric": [513, 842], "shown": [22, 9, 13, 18, 28], "slots": [1]}
+{"action": 1, "batch": "new", "case": 41, "intent": "recall", "match": "one", "metric": [505, 604], "shown": [23, 28, 4, 46, 18], "slots": [1]}
+{"action": 1, "batch": "new", "case": 33, "intent": "open", "match": "one", "metric": [454, 615], "shown": [19, 43], "slots": [1]}
+{"action": 0, "batch": "new", "case": 104, "intent": "open", "match": "none", "metric": [444, 624], "shown": [20, 45], "slots": []}
+{"action": 2, "batch": "new", "case": 30, "intent": "recall", "match": "many", "metric": [514, 836], "shown": [2, 21, 37, 18, 28], "slots": [1, 2]}
+{"action": 1, "batch": "new", "case": 92, "intent": "recall", "match": "one", "metric": [534, 621], "shown": [49, 4, 1, 37, 42], "slots": [1]}
+{"action": 1, "batch": "new", "case": 72, "intent": "recall", "match": "one", "metric": [514, 654], "shown": [36, 46, 34, 35, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 131, "intent": "open", "match": "one", "metric": [508, 643], "shown": [24, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "batch": "new", "case": 17, "intent": "recall", "match": "one", "metric": [524, 760], "shown": [10, 5, 13, 40, 39], "slots": [1]}
+{"action": 0, "batch": "new", "case": 13, "intent": "open", "match": "none", "metric": [434, 781], "shown": [44], "slots": []}
+{"action": 1, "batch": "new", "case": 86, "intent": "recall", "match": "one", "metric": [430, 625], "shown": [14], "slots": [1]}
+{"action": 1, "batch": "new", "case": 148, "intent": "open", "match": "one", "metric": [451, 610], "shown": [12, 39], "slots": [1]}
+{"action": 1, "batch": "new", "case": 25, "intent": "recall", "match": "one", "metric": [515, 594], "shown": [6, 35, 49, 8, 46], "slots": [1]}
+{"action": 1, "batch": "new", "case": 66, "intent": "recall", "match": "one", "metric": [499, 799], "shown": [5, 27, 41, 12, 40], "slots": [3]}
+{"action": 1, "batch": "new", "case": 122, "intent": "recall", "match": "one", "metric": [521, 556], "shown": [32, 20, 49, 40, 39], "slots": [1]}
+{"action": 1, "batch": "new", "case": 81, "intent": "recall", "match": "one", "metric": [504, 596], "shown": [30, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "batch": "new", "case": 26, "intent": "recall", "match": "one", "metric": [510, 644], "shown": [2, 21, 10, 45, 26], "slots": [2]}
+{"action": 1, "batch": "new", "case": 83, "intent": "open", "match": "one", "metric": [452, 650], "shown": [30, 31], "slots": [1]}
+{"action": 1, "batch": "new", "case": 93, "intent": "open", "match": "one", "metric": [527, 613], "shown": [49, 4, 1, 37, 35], "slots": [1]}
+{"action": 0, "batch": "new", "case": 34, "intent": "recall", "match": "none", "metric": [475, 645], "shown": [19, 46, 24], "slots": []}
+{"action": 0, "batch": "new", "case": 98, "intent": "open", "match": "none", "metric": [433, 899], "shown": [22], "slots": []}
+{"action": 0, "batch": "new", "case": 44, "intent": "recall", "match": "none", "metric": [515, 777], "shown": [23, 28, 4, 1, 37], "slots": []}
+{"action": 1, "batch": "new", "case": 35, "intent": "recall", "match": "one", "metric": [511, 756], "shown": [19, 46, 10, 26, 45], "slots": [1]}
+{"action": 0, "batch": "new", "case": 59, "intent": "recall", "match": "none", "metric": [516, 644], "shown": [4, 15, 45, 26, 37], "slots": []}
+{"action": 1, "batch": "new", "case": 73, "intent": "open", "match": "one", "metric": [496, 623], "shown": [36, 38, 48, 46], "slots": [1]}
+{"action": 0, "batch": "new", "case": 123, "intent": "open", "match": "none", "metric": [511, 652], "shown": [32, 40, 6, 17, 22], "slots": []}
+{"action": 1, "batch": "new", "case": 42, "intent": "recall", "match": "one", "metric": [522, 781], "shown": [39, 50, 23, 16, 42], "slots": [3]}
+{"action": 1, "batch": "new", "case": 143, "intent": "open", "match": "one", "metric": [513, 662], "shown": [17, 22, 45, 2, 21], "slots": [1]}
+{"action": 0, "batch": "new", "case": 54, "intent": "recall", "match": "none", "metric": [486, 636], "shown": [29, 40, 18, 12], "slots": []}
+{"action": 1, "batch": "new", "case": 113, "intent": "open", "match": "one", "metric": [481, 640], "shown": [39, 50, 2], "slots": [2]}
+{"action": 1, "batch": "new", "case": 132, "intent": "recall", "match": "one", "metric": [523, 788], "shown": [24, 3, 43, 37, 18], "slots": [1]}
+{"action": 1, "batch": "new", "case": 12, "intent": "recall", "match": "one", "metric": [523, 730], "shown": [3, 44, 16, 20, 49], "slots": [2]}
+{"action": 1, "batch": "new", "case": 46, "intent": "recall", "match": "one", "metric": [471, 644], "shown": [25, 13, 6], "slots": [1]}
+{"action": 1, "batch": "new", "case": 6, "intent": "recall", "match": "one", "metric": [513, 657], "shown": [22, 9, 13, 37, 18], "slots": [2]}
+{"action": 0, "batch": "new", "case": 84, "intent": "recall", "match": "none", "metric": [515, 617], "shown": [30, 10, 45, 41, 26], "slots": []}
+{"action": 1, "batch": "new", "case": 3, "intent": "open", "match": "one", "metric": [526, 901], "shown": [20, 11, 16, 19, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 24, "intent": "recall", "match": "none", "metric": [495, 618], "shown": [6, 35, 13, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 117, "intent": "recall", "match": "one", "metric": [499, 669], "shown": [43, 13, 45, 41], "slots": [1]}
+{"action": 0, "batch": "new", "case": 139, "intent": "open", "match": "none", "metric": [489, 609], "shown": [16, 2, 39, 30], "slots": []}
+{"action": 1, "batch": "new", "case": 7, "intent": "recall", "match": "one", "metric": [524, 847], "shown": [14, 9, 45, 2, 21], "slots": [2]}
+{"action": 1, "batch": "new", "case": 56, "intent": "recall", "match": "one", "metric": [515, 778], "shown": [4, 15, 45, 26, 10], "slots": [2]}
+{"action": 1, "batch": "new", "case": 61, "intent": "recall", "match": "one", "metric": [499, 802], "shown": [8, 16, 33, 18, 28], "slots": [1]}
+{"action": 0, "batch": "new", "case": 4, "intent": "recall", "match": "none", "metric": [513, 658], "shown": [20, 11, 38, 10, 16], "slots": []}
+{"action": 1, "batch": "new", "case": 2, "intent": "recall", "match": "one", "metric": [519, 637], "shown": [20, 11, 41, 47, 9], "slots": [1]}
+{"action": 1, "batch": "new", "case": 63, "intent": "open", "match": "one", "metric": [514, 569], "shown": [8, 5, 19, 48, 26], "slots": [1]}
+{"action": 1, "batch": "new", "case": 8, "intent": "open", "match": "one", "metric": [479, 604], "shown": [9, 6, 1], "slots": [1]}
+{"action": 0, "batch": "new", "case": 22, "intent": "recall", "match": "none", "metric": [501, 642], "shown": [7, 13, 48, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 23, "intent": "open", "match": "one", "metric": [514, 637], "shown": [35, 6, 40, 17, 22], "slots": [2]}
+{"action": 1, "batch": "new", "case": 106, "intent": "recall", "match": "one", "metric": [517, 821], "shown": [42, 35, 49, 8, 46], "slots": [1]}
+{"action": 1, "batch": "new", "case": 52, "intent": "recall", "match": "one", "metric": [493, 817], "shown": [29, 40, 18, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 91, "intent": "recall", "match": "one", "metric": [520, 604], "shown": [49, 4, 1, 37, 13], "slots": [1]}
+{"action": 0, "batch": "new", "case": 64, "intent": "recall", "match": "none", "metric": [513, 745], "shown": [8, 16, 33, 30, 13], "slots": []}

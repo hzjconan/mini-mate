@@ -1,0 +1,1 @@
+{"type": "json_schema", "json_schema": {"name": "decision_c2", "strict": true, "schema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["offer", "clarify", "empty"]}, "ids": {"type": "string"}}, "required": ["action", "ids"], "additionalProperties": false}}}

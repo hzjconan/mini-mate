@@ -5,6 +5,7 @@
 - 项目原则（最高优先级）：`.specify/memory/constitution.md`
 - 选型依据：`docs/tech-selection.md`
 - 规格 / 计划 / 任务：`specs/`，索引见 `specs/README.md`
+- 014 小瓜的百宝箱实验续接见 [实验进度与下一步](specs/014-treasure-box/experiment-progress.md)
 - 开发流程：spec → plan（含 research、data-model、contracts、quickstart）→ tasks → 实现；每份 plan 须通过 Constitution Check
 
 ## 工程结构（计划，见 `specs/001-m0-foundation/plan.md`）

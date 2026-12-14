@@ -1,0 +1,253 @@
+{"action": 1, "batch": "old", "case": 11, "metric": [628, 993], "shown": [33, 38, 21, 28, 20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 77, "metric": [571, 1848], "shown": [6, 15], "slots": [1]}
+{"action": 1, "batch": "old", "case": 71, "metric": [593, 1837], "shown": [9, 27, 45], "slots": [2]}
+{"action": 1, "batch": "old", "case": 126, "metric": [585, 1319], "shown": [21, 37, 14], "slots": [1]}
+{"action": 1, "batch": "old", "case": 58, "metric": [641, 1040], "shown": [22, 34, 35, 3, 12], "slots": [1, 2]}
+{"action": 2, "batch": "old", "case": 31, "metric": [572, 1044], "shown": [2, 8], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 1, "metric": [635, 1050], "shown": [5, 14, 20, 19, 37], "slots": [2]}
+{"action": 1, "batch": "old", "case": 146, "metric": [619, 1062], "shown": [30, 2, 31, 38, 3], "slots": [1]}
+{"action": 0, "batch": "old", "case": 94, "metric": [640, 1109], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 87, "metric": [601, 1346], "shown": [40, 5, 11], "slots": [1]}
+{"action": 0, "batch": "old", "case": 29, "metric": [639, 1204], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 1, "batch": "old", "case": 116, "metric": [576, 1499], "shown": [17, 19], "slots": [1]}
+{"action": 1, "batch": "old", "case": 47, "metric": [580, 1251], "shown": [24, 41], "slots": [1]}
+{"action": 1, "batch": "old", "case": 15, "metric": [631, 897], "shown": [33, 38, 40, 21, 28], "slots": [1]}
+{"action": 0, "batch": "old", "case": 69, "metric": [555, 1176], "shown": [48], "slots": []}
+{"action": 0, "batch": "old", "case": 99, "metric": [549, 1045], "shown": [39], "slots": []}
+{"action": 1, "batch": "old", "case": 138, "metric": [559, 1531], "shown": [42], "slots": [1]}
+{"action": 1, "batch": "old", "case": 97, "metric": [630, 1257], "shown": [50, 4, 26, 14, 35], "slots": [1]}
+{"batch": "old", "case": 79, "error": 4, "invalid": true, "metric": [634, 1068], "shown": [6, 21, 28, 20, 44]}
+{"action": 1, "batch": "old", "case": 114, "metric": [635, 1562], "shown": [21, 28, 20, 44, 7], "slots": [4]}
+{"action": 1, "batch": "old", "case": 50, "metric": [637, 1558], "shown": [24, 41, 21, 28, 49], "slots": [1]}
+{"batch": "old", "case": 19, "error": 4, "invalid": true, "metric": [636, 1540], "shown": [28, 31, 21, 20, 44]}
+{"action": 1, "batch": "old", "case": 43, "metric": [639, 1181], "shown": [7, 16, 8, 15, 44], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 9, "metric": [635, 852], "shown": [40, 49, 27, 38, 21], "slots": []}
+{"action": 2, "batch": "old", "case": 20, "metric": [633, 1233], "shown": [28, 31, 49, 40, 38], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 89, "metric": [641, 1412], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 38, "metric": [618, 1408], "shown": [25, 37, 21, 16], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 111, "metric": [556, 1105], "shown": [18], "slots": [1]}
+{"action": 1, "batch": "old", "case": 57, "metric": [606, 1054], "shown": [34, 27, 40], "slots": [1]}
+{"action": 1, "batch": "old", "case": 68, "metric": [621, 1348], "shown": [23, 48, 44, 7], "slots": [1, 2, 3]}
+{"batch": "old", "case": 49, "error": 6, "invalid": true, "metric": [640, 1123], "shown": [21, 42, 19, 33, 41]}
+{"action": 1, "batch": "old", "case": 107, "metric": [560, 1376], "shown": [11], "slots": [1]}
+{"action": 1, "batch": "old", "case": 141, "metric": [621, 814], "shown": [36, 21, 42, 19, 30], "slots": [1]}
+{"action": 1, "batch": "old", "case": 128, "metric": [556, 1446], "shown": [21], "slots": [1]}
+{"action": 0, "batch": "old", "case": 67, "metric": [577, 1196], "shown": [39, 41], "slots": []}
+{"action": 1, "batch": "old", "case": 53, "metric": [597, 1099], "shown": [10, 15, 47], "slots": [1]}
+{"action": 1, "batch": "old", "case": 36, "metric": [572, 1076], "shown": [25, 37], "slots": [1]}
+{"action": 0, "batch": "old", "case": 124, "metric": [637, 785], "shown": [27, 49, 38, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 136, "metric": [621, 1394], "shown": [42, 25, 30, 39, 16], "slots": [1]}
+{"action": 0, "batch": "old", "case": 119, "metric": [640, 1288], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 101, "metric": [610, 959], "shown": [3, 2, 8, 39], "slots": [1]}
+{"action": 2, "batch": "old", "case": 5, "metric": [635, 1035], "shown": [5, 14, 49, 38, 21], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 32, "metric": [575, 1081], "shown": [30, 2], "slots": [2]}
+{"action": 1, "batch": "old", "case": 74, "metric": [632, 843], "shown": [9, 27, 45, 21, 42], "slots": [1]}
+{"action": 1, "batch": "old", "case": 103, "metric": [638, 1206], "shown": [3, 11, 31, 38, 4], "slots": [1]}
+{"action": 1, "batch": "old", "case": 48, "metric": [640, 1562], "shown": [24, 41, 38, 6, 48], "slots": [1]}
+{"action": 0, "batch": "old", "case": 149, "metric": [631, 577], "shown": [28, 20, 11, 30, 40], "slots": []}
+{"action": 1, "batch": "old", "case": 82, "metric": [633, 630], "shown": [4, 12, 2, 42, 5], "slots": [1]}
+{"action": 1, "batch": "old", "case": 108, "metric": [598, 1227], "shown": [11, 5, 30], "slots": [1]}
+{"action": 1, "batch": "old", "case": 147, "metric": [556, 1204], "shown": [30], "slots": [1]}
+{"action": 1, "batch": "old", "case": 78, "metric": [560, 1025], "shown": [6], "slots": [1]}
+{"action": 1, "batch": "old", "case": 16, "metric": [633, 1100], "shown": [28, 31, 21, 42, 19], "slots": [1]}
+{"action": 1, "batch": "old", "case": 133, "metric": [592, 1038], "shown": [13, 30, 1], "slots": [1]}
+{"action": 1, "batch": "old", "case": 112, "metric": [582, 838], "shown": [18, 43], "slots": [1]}
+{"action": 2, "batch": "old", "case": 40, "metric": [597, 1005], "shown": [25, 37, 39], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 21, "metric": [595, 905], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "batch": "old", "case": 102, "metric": [558, 1053], "shown": [3], "slots": [1]}
+{"action": 0, "batch": "old", "case": 39, "metric": [629, 1304], "shown": [25, 37, 40, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 51, "metric": [610, 966], "shown": [10, 15, 47, 18], "slots": [1]}
+{"action": 0, "batch": "old", "case": 14, "metric": [631, 1058], "shown": [40, 21, 42, 19, 30], "slots": []}
+{"action": 1, "batch": "old", "case": 127, "metric": [554, 1039], "shown": [21], "slots": [1]}
+{"action": 0, "batch": "old", "case": 62, "metric": [643, 1030], "shown": [19, 43, 49, 45, 17], "slots": []}
+{"action": 0, "batch": "old", "case": 18, "metric": [643, 1162], "shown": [28, 1, 3, 14, 10], "slots": []}
+{"action": 0, "batch": "old", "case": 142, "metric": [554, 1370], "shown": [36], "slots": []}
+{"action": 1, "batch": "old", "case": 45, "metric": [637, 1262], "shown": [7, 16, 40, 21, 42], "slots": [1]}
+{"action": 0, "batch": "old", "case": 134, "metric": [638, 618], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 37, "metric": [594, 1483], "shown": [25, 23, 37], "slots": [1]}
+{"action": 0, "batch": "old", "case": 109, "metric": [637, 1361], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 1, "batch": "old", "case": 121, "metric": [637, 1410], "shown": [20, 16, 21, 28, 44], "slots": [1]}
+{"action": 1, "batch": "old", "case": 76, "metric": [639, 1313], "shown": [6, 21, 28, 20, 44], "slots": [1]}
+{"action": 1, "batch": "old", "case": 96, "metric": [611, 1291], "shown": [50, 27, 26, 40], "slots": [1]}
+{"action": 1, "batch": "old", "case": 129, "metric": [628, 1412], "shown": [26, 21, 42, 19, 33], "slots": [1]}
+{"action": 1, "batch": "old", "case": 118, "metric": [624, 1562], "shown": [17, 19, 50, 35], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 88, "metric": [577, 1002], "shown": [14, 22], "slots": []}
+{"action": 2, "batch": "old", "case": 10, "metric": [640, 1182], "shown": [26, 46, 40, 21, 42], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 41, "metric": [631, 1072], "shown": [7, 16, 21, 28, 20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 33, "metric": [597, 1012], "shown": [2, 8, 3], "slots": [1]}
+{"action": 0, "batch": "old", "case": 104, "metric": [557, 1081], "shown": [5], "slots": []}
+{"action": 1, "batch": "old", "case": 30, "metric": [635, 1022], "shown": [12, 39, 40, 21, 42], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 92, "metric": [586, 1150], "shown": [1, 20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 72, "metric": [596, 1395], "shown": [36, 39, 27], "slots": [3]}
+{"action": 1, "batch": "old", "case": 131, "metric": [568, 1065], "shown": [13, 29], "slots": [1]}
+{"action": 1, "batch": "old", "case": 17, "metric": [554, 1111], "shown": [28], "slots": [1]}
+{"action": 0, "batch": "old", "case": 144, "metric": [635, 1175], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 13, "metric": [561, 826], "shown": [33], "slots": [1]}
+{"action": 1, "batch": "old", "case": 86, "metric": [556, 1214], "shown": [40], "slots": [1]}
+{"action": 0, "batch": "old", "case": 148, "metric": [574, 1496], "shown": [30, 18], "slots": []}
+{"action": 1, "batch": "old", "case": 25, "metric": [633, 826], "shown": [29, 32, 31, 38, 3], "slots": [2]}
+{"action": 1, "batch": "old", "case": 66, "metric": [633, 1050], "shown": [23, 44, 48, 19, 39], "slots": [2]}
+{"action": 1, "batch": "old", "case": 122, "metric": [563, 1155], "shown": [20], "slots": [1]}
+{"action": 1, "batch": "old", "case": 81, "metric": [614, 1076], "shown": [4, 12, 20, 18], "slots": [1]}
+{"action": 1, "batch": "old", "case": 26, "metric": [629, 1036], "shown": [12, 39, 21, 42, 19], "slots": [1]}
+{"action": 1, "batch": "old", "case": 83, "metric": [635, 1237], "shown": [4, 41, 14, 3, 10], "slots": [1]}
+{"action": 1, "batch": "old", "case": 93, "metric": [641, 1056], "shown": [1, 15, 8, 17, 6], "slots": [1]}
+{"action": 0, "batch": "old", "case": 34, "metric": [552, 1046], "shown": [39], "slots": []}
+{"action": 0, "batch": "old", "case": 44, "metric": [633, 1341], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 1, "batch": "old", "case": 35, "metric": [633, 1091], "shown": [8, 2, 21, 28, 20], "slots": [1, 2]}
+{"action": 0, "batch": "old", "case": 59, "metric": [640, 1044], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "old", "case": 73, "metric": [602, 1439], "shown": [45, 9, 27], "slots": [1]}
+{"action": 0, "batch": "old", "case": 123, "metric": [614, 1376], "shown": [20, 2, 42, 5], "slots": []}
+{"action": 1, "batch": "old", "case": 42, "metric": [612, 1221], "shown": [7, 16, 8, 39], "slots": [1]}
+{"action": 1, "batch": "old", "case": 143, "metric": [573, 1022], "shown": [36, 7], "slots": [1]}
+{"action": 0, "batch": "old", "case": 54, "metric": [635, 1143], "shown": [10, 15, 47, 21, 28], "slots": []}
+{"action": 0, "batch": "old", "case": 113, "metric": [639, 1022], "shown": [18, 15, 2, 8, 17], "slots": []}
+{"action": 0, "batch": "old", "case": 132, "metric": [578, 1347], "shown": [13, 14], "slots": []}
+{"action": 1, "batch": "old", "case": 12, "metric": [636, 1267], "shown": [33, 38, 49, 21, 42], "slots": [1]}
+{"action": 1, "batch": "old", "case": 46, "metric": [609, 1460], "shown": [24, 41, 39, 2], "slots": [1]}
+{"action": 1, "batch": "old", "case": 6, "metric": [626, 1250], "shown": [26, 46, 21, 42, 19], "slots": [1]}
+{"batch": "old", "case": 84, "error": 4, "invalid": true, "metric": [634, 1217], "shown": [21, 42, 19, 33, 8]}
+{"action": 1, "batch": "old", "case": 3, "metric": [635, 1212], "shown": [14, 5, 17, 31, 38], "slots": [1]}
+{"action": 0, "batch": "old", "case": 24, "metric": [577, 612], "shown": [32, 29], "slots": []}
+{"batch": "old", "case": 117, "error": 4, "invalid": true, "metric": [600, 1073], "shown": [41, 45, 18]}
+{"action": 0, "batch": "old", "case": 139, "metric": [558, 1307], "shown": [5], "slots": []}
+{"action": 1, "batch": "old", "case": 7, "metric": [572, 1109], "shown": [26, 46], "slots": [1]}
+{"action": 1, "batch": "old", "case": 56, "metric": [636, 1019], "shown": [22, 34, 35, 20, 12], "slots": [2]}
+{"action": 1, "batch": "old", "case": 61, "metric": [595, 1043], "shown": [19, 43, 49], "slots": [3]}
+{"action": 0, "batch": "old", "case": 4, "metric": [635, 1239], "shown": [5, 14, 40, 21, 42], "slots": []}
+{"action": 1, "batch": "old", "case": 2, "metric": [598, 1058], "shown": [5, 14, 4], "slots": [2]}
+{"action": 1, "batch": "old", "case": 63, "metric": [616, 1035], "shown": [19, 43, 49, 14], "slots": [3]}
+{"action": 1, "batch": "old", "case": 8, "metric": [626, 1242], "shown": [26, 46, 24, 38, 48], "slots": [1, 2]}
+{"action": 1, "batch": "old", "case": 22, "metric": [599, 1016], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "batch": "old", "case": 23, "metric": [577, 739], "shown": [29, 32], "slots": [2]}
+{"action": 1, "batch": "old", "case": 106, "metric": [551, 707], "shown": [11], "slots": [1]}
+{"action": 0, "batch": "old", "case": 52, "metric": [556, 1049], "shown": [32], "slots": []}
+{"action": 1, "batch": "old", "case": 91, "metric": [556, 1174], "shown": [1], "slots": [1]}
+{"action": 0, "batch": "old", "case": 64, "metric": [640, 1092], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 1, "batch": "new", "case": 11, "metric": [650, 1065], "shown": [3, 44, 24, 16, 10], "slots": [2]}
+{"action": 1, "batch": "new", "case": 77, "metric": [622, 1443], "shown": [9, 1, 41], "slots": [2]}
+{"action": 1, "batch": "new", "case": 71, "metric": [594, 1110], "shown": [36, 38, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 126, "metric": [638, 1141], "shown": [26, 18, 29, 37, 45], "slots": [1]}
+{"action": 1, "batch": "new", "case": 58, "metric": [612, 1013], "shown": [15, 41, 8], "slots": [1]}
+{"action": 1, "batch": "new", "case": 28, "metric": [593, 1388], "shown": [21, 31], "slots": [1]}
+{"action": 1, "batch": "new", "case": 31, "metric": [627, 972], "shown": [19, 46, 24, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 1, "metric": [642, 1332], "shown": [20, 11, 10, 45, 26], "slots": [1]}
+{"action": 1, "batch": "new", "case": 146, "metric": [646, 840], "shown": [12, 10, 45, 26, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 94, "metric": [654, 1247], "shown": [49, 37, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 87, "metric": [663, 1159], "shown": [14, 2, 45, 21, 4], "slots": [1]}
+{"action": 0, "batch": "new", "case": 29, "metric": [646, 1032], "shown": [2, 21, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 116, "metric": [563, 1000], "shown": [43], "slots": [1]}
+{"action": 1, "batch": "new", "case": 47, "metric": [663, 1065], "shown": [13, 25, 6, 38, 40], "slots": [2]}
+{"action": 1, "batch": "new", "case": 15, "metric": [650, 1137], "shown": [3, 44, 10, 26, 45], "slots": [1]}
+{"action": 0, "batch": "new", "case": 69, "metric": [648, 1095], "shown": [5, 27, 41, 31, 30], "slots": []}
+{"action": 0, "batch": "new", "case": 99, "metric": [564, 1004], "shown": [47], "slots": []}
+{"action": 1, "batch": "new", "case": 138, "metric": [654, 1109], "shown": [39, 5, 10, 19, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 97, "metric": [574, 1129], "shown": [47], "slots": [1]}
+{"action": 1, "batch": "new", "case": 79, "metric": [661, 1153], "shown": [1, 49, 22, 24, 17], "slots": [5]}
+{"action": 0, "batch": "new", "case": 114, "metric": [657, 1085], "shown": [50, 1, 5, 49, 2], "slots": []}
+{"action": 1, "batch": "new", "case": 50, "metric": [650, 1707], "shown": [13, 25, 37, 18, 28], "slots": [1]}
+{"action": 0, "batch": "new", "case": 19, "metric": [649, 1653], "shown": [10, 37, 45, 26, 18], "slots": []}
+{"action": 1, "batch": "new", "case": 43, "metric": [659, 1404], "shown": [39, 23, 50, 28, 3], "slots": [2, 3]}
+{"action": 0, "batch": "new", "case": 9, "metric": [655, 1204], "shown": [22, 9, 13, 37, 18], "slots": []}
+{"action": 1, "batch": "new", "case": 20, "metric": [646, 1362], "shown": [10, 37, 18, 28, 1], "slots": [1]}
+{"action": 0, "batch": "new", "case": 89, "metric": [572, 1116], "shown": [14], "slots": []}
+{"action": 1, "batch": "new", "case": 38, "metric": [656, 1051], "shown": [31, 2, 16, 30, 44], "slots": [1]}
+{"action": 1, "batch": "new", "case": 111, "metric": [647, 1417], "shown": [50, 7, 32, 5, 33], "slots": [1]}
+{"action": 1, "batch": "new", "case": 137, "metric": [625, 1376], "shown": [39, 47, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 57, "metric": [646, 1391], "shown": [4, 15, 45, 20, 30], "slots": [2]}
+{"action": 1, "batch": "new", "case": 68, "metric": [615, 845], "shown": [41, 8, 32], "slots": [1]}
+{"action": 0, "batch": "new", "case": 49, "metric": [651, 1115], "shown": [13, 25, 10, 45, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 107, "metric": [658, 1030], "shown": [43, 7, 15, 32, 33], "slots": [1]}
+{"action": 1, "batch": "new", "case": 141, "metric": [630, 1477], "shown": [17, 33, 13, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 128, "metric": [612, 635], "shown": [26, 8, 32], "slots": [1]}
+{"action": 0, "batch": "new", "case": 67, "metric": [594, 1244], "shown": [5, 27], "slots": []}
+{"action": 1, "batch": "new", "case": 53, "metric": [580, 1413], "shown": [29, 7], "slots": [1]}
+{"action": 1, "batch": "new", "case": 36, "metric": [646, 1490], "shown": [31, 34, 30, 13, 35], "slots": [1]}
+{"action": 1, "batch": "new", "case": 136, "metric": [556, 624], "shown": [39], "slots": [1]}
+{"action": 0, "batch": "new", "case": 119, "metric": [580, 1119], "shown": [6, 9], "slots": []}
+{"action": 1, "batch": "new", "case": 101, "metric": [609, 1085], "shown": [7, 30, 2], "slots": [1]}
+{"action": 1, "batch": "new", "case": 5, "metric": [639, 1761], "shown": [20, 11, 26, 37, 45], "slots": [1]}
+{"action": 1, "batch": "new", "case": 32, "metric": [593, 1068], "shown": [19, 39], "slots": [1]}
+{"action": 0, "batch": "new", "case": 74, "metric": [627, 1051], "shown": [48, 36, 38, 19], "slots": []}
+{"action": 1, "batch": "new", "case": 103, "metric": [613, 1374], "shown": [7, 1, 27], "slots": [1]}
+{"action": 1, "batch": "new", "case": 48, "metric": [618, 1046], "shown": [13, 25, 48], "slots": [2]}
+{"action": 0, "batch": "new", "case": 149, "metric": [663, 831], "shown": [12, 13, 42, 35, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 82, "metric": [652, 754], "shown": [30, 31, 40, 43, 42], "slots": [1]}
+{"action": 0, "batch": "new", "case": 108, "metric": [593, 1115], "shown": [42, 24], "slots": []}
+{"action": 1, "batch": "new", "case": 147, "metric": [660, 1035], "shown": [12, 35, 42, 7, 27], "slots": [1]}
+{"action": 1, "batch": "new", "case": 78, "metric": [655, 1019], "shown": [1, 4, 28, 37, 49], "slots": [1]}
+{"action": 1, "batch": "new", "case": 16, "metric": [583, 751], "shown": [10, 37], "slots": [1]}
+{"action": 1, "batch": "new", "case": 133, "metric": [600, 1031], "shown": [24, 13], "slots": [1]}
+{"action": 1, "batch": "new", "case": 112, "metric": [638, 999], "shown": [50, 39, 47, 17], "slots": [1]}
+{"action": 1, "batch": "new", "case": 40, "metric": [647, 1021], "shown": [31, 34, 26, 10, 45], "slots": [1]}
+{"action": 1, "batch": "new", "case": 21, "metric": [635, 1040], "shown": [6, 35, 13, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 102, "metric": [665, 1295], "shown": [7, 42, 5, 25, 14], "slots": [1]}
+{"action": 0, "batch": "new", "case": 39, "metric": [637, 1060], "shown": [31, 34, 18, 28, 29], "slots": []}
+{"action": 1, "batch": "new", "case": 51, "metric": [644, 1298], "shown": [29, 40, 18, 26, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 14, "metric": [652, 867], "shown": [3, 44, 35, 30, 12], "slots": []}
+{"action": 1, "batch": "new", "case": 27, "metric": [660, 1060], "shown": [21, 2, 40, 15, 6], "slots": [1]}
+{"action": 1, "batch": "new", "case": 127, "metric": [663, 1053], "shown": [26, 29, 18, 8, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 62, "metric": [645, 1574], "shown": [8, 16, 33, 12, 48], "slots": [1]}
+{"action": 1, "batch": "new", "case": 18, "metric": [629, 1030], "shown": [10, 40, 46, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 142, "metric": [663, 1271], "shown": [17, 45, 2, 21, 4], "slots": [1]}
+{"action": 1, "batch": "new", "case": 45, "metric": [654, 1283], "shown": [23, 28, 4, 46, 10], "slots": [2]}
+{"action": 1, "batch": "new", "case": 37, "metric": [656, 1114], "shown": [31, 34, 14, 30, 18], "slots": [1]}
+{"action": 0, "batch": "new", "case": 109, "metric": [561, 1030], "shown": [42], "slots": []}
+{"action": 1, "batch": "new", "case": 121, "metric": [641, 1305], "shown": [32, 33, 30, 10, 16], "slots": [1]}
+{"action": 1, "batch": "new", "case": 76, "metric": [656, 1041], "shown": [1, 18, 9, 42, 26], "slots": [1]}
+{"action": 1, "batch": "new", "case": 96, "metric": [559, 1056], "shown": [47], "slots": [1]}
+{"batch": "new", "case": 129, "error": 4, "invalid": true, "metric": [580, 1108], "shown": [13, 41]}
+{"action": 1, "batch": "new", "case": 118, "metric": [582, 1136], "shown": [19, 43], "slots": [2]}
+{"action": 1, "batch": "new", "case": 88, "metric": [577, 1102], "shown": [14], "slots": [1]}
+{"action": 1, "batch": "new", "case": 10, "metric": [649, 1404], "shown": [22, 9, 13, 18, 28], "slots": [1]}
+{"action": 1, "batch": "new", "case": 41, "metric": [640, 1406], "shown": [23, 28, 4, 46, 18], "slots": [1]}
+{"action": 1, "batch": "new", "case": 33, "metric": [591, 1177], "shown": [19, 43], "slots": [1]}
+{"action": 0, "batch": "new", "case": 104, "metric": [579, 1283], "shown": [20, 45], "slots": []}
+{"action": 2, "batch": "new", "case": 30, "metric": [650, 632], "shown": [2, 21, 37, 18, 28], "slots": [1, 2]}
+{"action": 1, "batch": "new", "case": 92, "metric": [669, 891], "shown": [49, 4, 1, 37, 42], "slots": [1]}
+{"action": 1, "batch": "new", "case": 72, "metric": [648, 832], "shown": [36, 46, 34, 35, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 131, "metric": [640, 1327], "shown": [24, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "batch": "new", "case": 17, "metric": [662, 1082], "shown": [10, 5, 13, 40, 39], "slots": [1]}
+{"action": 1, "batch": "new", "case": 13, "metric": [571, 543], "shown": [44], "slots": [1]}
+{"action": 1, "batch": "new", "case": 86, "metric": [568, 552], "shown": [14], "slots": [1]}
+{"action": 1, "batch": "new", "case": 148, "metric": [580, 706], "shown": [12, 39], "slots": [1]}
+{"action": 1, "batch": "new", "case": 25, "metric": [651, 951], "shown": [6, 35, 49, 8, 46], "slots": [1]}
+{"action": 1, "batch": "new", "case": 66, "metric": [648, 1311], "shown": [5, 27, 41, 12, 40], "slots": [3]}
+{"action": 1, "batch": "new", "case": 122, "metric": [660, 720], "shown": [32, 20, 49, 40, 39], "slots": [1]}
+{"action": 1, "batch": "new", "case": 81, "metric": [641, 1097], "shown": [30, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "batch": "new", "case": 26, "metric": [651, 1240], "shown": [2, 21, 10, 45, 26], "slots": [2]}
+{"action": 1, "batch": "new", "case": 83, "metric": [585, 1287], "shown": [30, 31], "slots": [1]}
+{"action": 1, "batch": "new", "case": 93, "metric": [662, 1510], "shown": [49, 4, 1, 37, 35], "slots": [1]}
+{"action": 1, "batch": "new", "case": 34, "metric": [608, 1572], "shown": [19, 46, 24], "slots": [1]}
+{"action": 0, "batch": "new", "case": 98, "metric": [570, 1148], "shown": [22], "slots": []}
+{"action": 0, "batch": "new", "case": 44, "metric": [648, 1163], "shown": [23, 28, 4, 1, 37], "slots": []}
+{"action": 1, "batch": "new", "case": 35, "metric": [642, 1085], "shown": [19, 46, 10, 26, 45], "slots": [1]}
+{"action": 0, "batch": "new", "case": 59, "metric": [656, 1227], "shown": [4, 15, 45, 26, 37], "slots": []}
+{"action": 1, "batch": "new", "case": 73, "metric": [630, 925], "shown": [36, 38, 48, 46], "slots": [1]}
+{"batch": "new", "case": 123, "error": 4, "invalid": true, "metric": [646, 989], "shown": [32, 40, 6, 17, 22]}
+{"action": 1, "batch": "new", "case": 42, "metric": [657, 1152], "shown": [39, 50, 23, 16, 42], "slots": [3]}
+{"action": 0, "batch": "new", "case": 143, "metric": [654, 1060], "shown": [17, 22, 45, 2, 21], "slots": []}
+{"action": 0, "batch": "new", "case": 54, "metric": [624, 1327], "shown": [29, 40, 18, 12], "slots": []}
+{"action": 1, "batch": "new", "case": 113, "metric": [612, 761], "shown": [39, 50, 2], "slots": [2]}
+{"action": 1, "batch": "new", "case": 132, "metric": [663, 1541], "shown": [24, 3, 43, 37, 18], "slots": [1]}
+{"action": 1, "batch": "new", "case": 12, "metric": [664, 1298], "shown": [3, 44, 16, 20, 49], "slots": [2]}
+{"action": 1, "batch": "new", "case": 46, "metric": [609, 1231], "shown": [25, 13, 6], "slots": [1]}
+{"action": 1, "batch": "new", "case": 6, "metric": [653, 1307], "shown": [22, 9, 13, 37, 18], "slots": [2]}
+{"batch": "new", "case": 84, "error": 4, "invalid": true, "metric": [650, 1195], "shown": [30, 10, 45, 41, 26]}
+{"action": 1, "batch": "new", "case": 3, "metric": [649, 1545], "shown": [20, 11, 16, 19, 37], "slots": [1]}
+{"action": 0, "batch": "new", "case": 24, "metric": [632, 1830], "shown": [6, 35, 13, 41], "slots": []}
+{"action": 1, "batch": "new", "case": 117, "metric": [634, 1687], "shown": [43, 13, 45, 41], "slots": [1]}
+{"action": 1, "batch": "new", "case": 139, "metric": [622, 1193], "shown": [16, 2, 39, 30], "slots": [3]}
+{"action": 1, "batch": "new", "case": 7, "metric": [664, 1248], "shown": [14, 9, 45, 2, 21], "slots": [2]}
+{"action": 1, "batch": "new", "case": 56, "metric": [651, 1959], "shown": [4, 15, 45, 26, 10], "slots": [2]}
+{"action": 1, "batch": "new", "case": 61, "metric": [637, 1178], "shown": [8, 16, 33, 18, 28], "slots": [1]}
+{"action": 1, "batch": "new", "case": 4, "metric": [647, 1025], "shown": [20, 11, 38, 10, 16], "slots": [1]}
+{"action": 1, "batch": "new", "case": 2, "metric": [655, 1050], "shown": [20, 11, 41, 47, 9], "slots": [1]}
+{"action": 1, "batch": "new", "case": 63, "metric": [656, 1903], "shown": [8, 5, 19, 48, 26], "slots": [1]}
+{"batch": "new", "case": 8, "error": 4, "invalid": true, "metric": [613, 929], "shown": [9, 6, 1]}
+{"batch": "new", "case": 22, "error": 4, "invalid": true, "metric": [635, 957], "shown": [7, 13, 48, 41]}
+{"action": 1, "batch": "new", "case": 23, "metric": [650, 692], "shown": [35, 6, 40, 17, 22], "slots": [2]}
+{"action": 1, "batch": "new", "case": 106, "metric": [657, 750], "shown": [42, 35, 49, 8, 46], "slots": [1]}
+{"action": 1, "batch": "new", "case": 52, "metric": [630, 729], "shown": [29, 40, 18, 24], "slots": [1]}
+{"action": 1, "batch": "new", "case": 91, "metric": [660, 762], "shown": [49, 4, 1, 37, 13], "slots": [1]}
+{"batch": "new", "case": 64, "error": 4, "invalid": true, "metric": [646, 1399], "shown": [8, 16, 33, 30, 13]}

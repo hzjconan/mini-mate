@@ -1,0 +1,5 @@
+0bb2d68aaf63f746208fb679db32c8147d20ae18687eddb6afddaa69b4f16a10  plan.json
+b0c9a89a1c4a2896bd94869031bee951ef37d82bd7797a9b2f4a643523c3560a  ../hard_judge/frozen.sha256
+8c1d370b24626f0ffcce3b874e3d395ec2b4ed7f41dbdf0f2ad3bc1fcef63a04  ../judge_da/prompt.txt
+1bf21522aa42fb6c290c02811e45a8034d9ea9faf49c6b2faca364ebbcee96dc  ../hard_report.py
+a05645b6184d4e74e46d136020f08a06a09495d82b4752ee75ce4e4666a48f82  ../hard_qa1_report.py

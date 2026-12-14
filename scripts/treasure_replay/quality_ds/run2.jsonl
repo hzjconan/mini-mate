@@ -1,0 +1,48 @@
+{"id": 44, "round": 2, "http": 200, "first": 316, "sentence": 390, "tokens": 638, "prompt": 605, "chars": 54, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [], "ms": 497}
+{"id": 46, "round": 2, "http": 200, "first": 402, "sentence": 539, "tokens": 677, "prompt": 626, "chars": 82, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [3], "ms": 864}
+{"id": 37, "round": 2, "http": 200, "first": 261, "sentence": 346, "tokens": 706, "prompt": 636, "chars": 100, "flags": [0, 1, 0, 0, 0, 0, 0], "copied": [0, 6], "ms": 710}
+{"id": 17, "round": 2, "http": 200, "first": 372, "sentence": 544, "tokens": 651, "prompt": 630, "chars": 31, "flags": [0, 1, 0, 0, 0, 0, 0], "copied": [0], "ms": 551}
+{"id": 47, "round": 2, "http": 200, "first": 356, "sentence": 547, "tokens": 735, "prompt": 629, "chars": 159, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [8], "ms": 1076}
+{"id": 2, "round": 2, "http": 200, "first": 291, "sentence": 429, "tokens": 659, "prompt": 625, "chars": 46, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [5], "ms": 511}
+{"id": 15, "round": 2, "http": 200, "first": 267, "sentence": 349, "tokens": 653, "prompt": 631, "chars": 35, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 386}
+{"id": 25, "round": 2, "http": 200, "first": 400, "sentence": 548, "tokens": 716, "prompt": 619, "chars": 150, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [9], "ms": 964}
+{"id": 29, "round": 2, "http": 200, "first": 266, "sentence": 482, "tokens": 655, "prompt": 629, "chars": 40, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 483}
+{"id": 38, "round": 2, "http": 200, "first": 353, "sentence": 584, "tokens": 681, "prompt": 644, "chars": 54, "flags": [1, 1, 0, 1, 0, 1, 0], "copied": [0, 3], "ms": 605}
+{"id": 41, "round": 2, "http": 200, "first": 257, "sentence": 440, "tokens": 679, "prompt": 645, "chars": 54, "flags": [1, 0, 0, 1, 0, 0, 0], "copied": [10, 0], "ms": 511}
+{"id": 27, "round": 2, "http": 200, "first": 226, "sentence": 446, "tokens": 652, "prompt": 626, "chars": 38, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 483}
+{"id": 22, "round": 2, "http": 200, "first": 223, "sentence": 477, "tokens": 638, "prompt": 619, "chars": 31, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [4], "ms": 477}
+{"id": 24, "round": 2, "http": 200, "first": 255, "sentence": 517, "tokens": 650, "prompt": 626, "chars": 37, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 518}
+{"id": 40, "round": 2, "http": 200, "first": 791, "sentence": 1105, "tokens": 697, "prompt": 645, "chars": 74, "flags": [1, 0, 0, 0, 0, 1, 0], "copied": [11, 0], "ms": 1134}
+{"id": 20, "round": 2, "http": 200, "first": 269, "sentence": 450, "tokens": 651, "prompt": 627, "chars": 31, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 450}
+{"id": 30, "round": 2, "http": 200, "first": 217, "sentence": 496, "tokens": 670, "prompt": 636, "chars": 49, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [1], "ms": 530}
+{"id": 42, "round": 2, "http": 200, "first": 206, "sentence": 488, "tokens": 667, "prompt": 643, "chars": 32, "flags": [1, 0, 0, 0, 0, 1, 0], "copied": [17, 0], "ms": 488}
+{"id": 6, "round": 2, "http": 200, "first": 302, "sentence": 515, "tokens": 652, "prompt": 632, "chars": 32, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 516}
+{"id": 33, "round": 2, "http": 200, "first": 199, "sentence": 525, "tokens": 669, "prompt": 636, "chars": 43, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 528}
+{"id": 43, "round": 2, "http": 200, "first": 511, "sentence": 539, "tokens": 638, "prompt": 610, "chars": 40, "flags": [0, 0, 0, 1, 1, 1, 0], "copied": [], "ms": 573}
+{"id": 8, "round": 2, "http": 200, "first": 291, "sentence": 456, "tokens": 653, "prompt": 636, "chars": 25, "flags": [1, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 457}
+{"id": 31, "round": 2, "http": 200, "first": 215, "sentence": 518, "tokens": 655, "prompt": 633, "chars": 28, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 520}
+{"id": 28, "round": 2, "http": 200, "first": 343, "sentence": 573, "tokens": 648, "prompt": 630, "chars": 22, "flags": [1, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 573}
+{"id": 16, "round": 2, "http": 200, "first": 575, "sentence": 772, "tokens": 652, "prompt": 623, "chars": 36, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [1], "ms": 772}
+{"id": 48, "round": 2, "http": 200, "first": 436, "sentence": 730, "tokens": 659, "prompt": 629, "chars": 45, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [1], "ms": 820}
+{"id": 32, "round": 2, "http": 200, "first": 427, "sentence": 602, "tokens": 666, "prompt": 630, "chars": 49, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [2], "ms": 693}
+{"id": 5, "round": 2, "http": 200, "first": 324, "sentence": 544, "tokens": 660, "prompt": 633, "chars": 38, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [9], "ms": 545}
+{"id": 13, "round": 2, "http": 200, "first": 371, "sentence": 480, "tokens": 718, "prompt": 625, "chars": 141, "flags": [1, 1, 0, 0, 1, 0, 0], "copied": [5], "ms": 955}
+{"id": 36, "round": 2, "http": 200, "first": 317, "sentence": 318, "tokens": 651, "prompt": 633, "chars": 26, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [7], "ms": 369}
+{"id": 39, "round": 2, "http": 200, "first": 168, "sentence": 300, "tokens": 675, "prompt": 649, "chars": 35, "flags": [1, 0, 0, 0, 0, 0, 0], "copied": [18, 0], "ms": 300}
+{"id": 1, "round": 2, "http": 200, "first": 374, "sentence": 690, "tokens": 691, "prompt": 621, "chars": 110, "flags": [0, 1, 0, 1, 0, 0, 0], "copied": [2], "ms": 864}
+{"id": 10, "round": 2, "http": 200, "first": 337, "sentence": 510, "tokens": 654, "prompt": 621, "chars": 53, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [8], "ms": 510}
+{"id": 18, "round": 2, "http": 200, "first": 346, "sentence": 402, "tokens": 663, "prompt": 633, "chars": 46, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 511}
+{"id": 34, "round": 2, "http": 200, "first": 352, "sentence": 352, "tokens": 658, "prompt": 633, "chars": 40, "flags": [1, 1, 0, 1, 1, 0, 0], "copied": [19], "ms": 409}
+{"id": 4, "round": 2, "http": 200, "first": 265, "sentence": 462, "tokens": 699, "prompt": 625, "chars": 116, "flags": [1, 1, 0, 0, 1, 0, 0], "copied": [0], "ms": 746}
+{"id": 45, "round": 2, "http": 200, "first": 244, "sentence": 511, "tokens": 635, "prompt": 605, "chars": 46, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [], "ms": 599}
+{"id": 11, "round": 2, "http": 200, "first": 452, "sentence": 679, "tokens": 662, "prompt": 627, "chars": 50, "flags": [0, 1, 0, 0, 0, 0, 0], "copied": [0], "ms": 714}
+{"id": 23, "round": 2, "http": 200, "first": 295, "sentence": 485, "tokens": 674, "prompt": 628, "chars": 71, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [8], "ms": 675}
+{"id": 14, "round": 2, "http": 200, "first": 336, "sentence": 416, "tokens": 661, "prompt": 632, "chars": 46, "flags": [1, 0, 0, 1, 0, 0, 0], "copied": [1], "ms": 510}
+{"id": 12, "round": 2, "http": 200, "first": 341, "sentence": 429, "tokens": 645, "prompt": 629, "chars": 27, "flags": [1, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 429}
+{"id": 19, "round": 2, "http": 200, "first": 238, "sentence": 447, "tokens": 691, "prompt": 620, "chars": 101, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [2], "ms": 692}
+{"id": 3, "round": 2, "http": 200, "first": 471, "sentence": 471, "tokens": 653, "prompt": 629, "chars": 37, "flags": [0, 0, 0, 0, 0, 1, 0], "copied": [0], "ms": 545}
+{"id": 21, "round": 2, "http": 200, "first": 335, "sentence": 510, "tokens": 657, "prompt": 629, "chars": 42, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 536}
+{"id": 26, "round": 2, "http": 200, "first": 296, "sentence": 414, "tokens": 642, "prompt": 626, "chars": 22, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 415}
+{"id": 9, "round": 2, "http": 200, "first": 321, "sentence": 358, "tokens": 662, "prompt": 632, "chars": 46, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 466}
+{"id": 7, "round": 2, "http": 200, "first": 221, "sentence": 475, "tokens": 680, "prompt": 626, "chars": 71, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [3], "ms": 617}
+{"id": 35, "round": 2, "http": 200, "first": 429, "sentence": 578, "tokens": 653, "prompt": 633, "chars": 33, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [19], "ms": 579}

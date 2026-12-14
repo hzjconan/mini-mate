@@ -1,0 +1,21 @@
+{
+  "version": "position-dev-v1",
+  "source_commit": "75aed0baa0ee99e6be3f81fe5c769677cf611069",
+  "manifest": "26343f5269e8f68d8d2041934a2978e34daf17e7e0457e01c7e269231a9b3716",
+  "seed": 14,
+  "batches": ["old", "new"],
+  "arms": ["ranked", "shuffled"],
+  "minimum": [29, 24, 24, 29, 9],
+  "scope": "synthetic-dev-all-eligible",
+  "prompts": ["B", "C1", "v3"],
+  "rewrite": "fresh-edits-only",
+  "judge": "fresh-per-nonempty-arm",
+  "order": "alternate-first-arm-by-query-index",
+  "thinking": false,
+  "sampling": "service-default",
+  "schema": "strict-json",
+  "max_calls": 539,
+  "concurrency": 3,
+  "timeout_s": 30,
+  "retries": 0
+}

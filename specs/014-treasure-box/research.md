@@ -1,5 +1,7 @@
 # Research · 已知依据与待验证问题
 
+继续百宝箱实验先读[实验进度与下一步](experiment-progress.md)，再按下文查阅各路线证据。
+
 2026-12-12 · 已完成 [R9-dev 离线小样本](retrieval-pilot.md)。R9 人工字段已完成 macOS 留出测试，见 [实测矩阵](retrieval-results.md)。旧冻结已失效，R9-v2 按动作统计库外非空，须重新校准与独立验证。其余正式探测待执行。仅用合成会话和隔离测试库；不得读取用户真实记忆、其他模型配置或输出内容原文。
 
 ## 决策依据
@@ -55,6 +57,62 @@
 [歧义澄清提示词 v3](llm-combined-prompt-v3-results.md)答对 120/130，澄清 8/10，未达 9/10。其余题组未出现多余追问，后续新题见下。
 
 [冻结 v3 新题验证](llm-combined-v3-generalization-results.md)从写入开始重跑 50 条新记忆、130 问，答对 125 问。歧义澄清 8/10，未达到 9/10，其他四项仅在历史单轮题组达到数值线。
+
+[修订开发题与候选顺序配对实验](llm-position-dev-results.md)两批各 30 道重述均通过零交集校验。打乱候选后两批澄清均为 10/10，但第一批库外拒绝退步，暂不采用全量打乱。
+
+[固定候选回答质量开发基准](answer-quality-dev-results.md)两轮各 48 问。第一轮 1 道只出题请求出现谜底词，两轮各 1/6 道歧义题同时出现两组区分词和问号。仅自动诊断，人工评分 pending，未通过 R10 验收。
+
+[候选判断模型对照](llm-model-judge-results.md)仅替换得分序最终判断模型。两批中位耗时降低约三成，情境前三命中均下降，暂不替换。
+
+[新模型精简提示词 P-A](llm-prompt-pa-results.md)减少 46.1% tokens，歧义澄清从 17/20 降至 5/20，14 道错题选对两条却给出推荐动作。保留 v3。
+
+[新模型语境示例 P-B](llm-prompt-pb-results.md)相对 P-A 将歧义澄清从 5/20 提到 9/20，误追问从 2 次增至 6 次，总分 220/260，继续保留 v3。
+
+[结构化判断 P-C](llm-prompt-pc-results.md)非歧义误追问 0/240，情境命中降至 39/60，保留 v3。后续衔接见[实验进度](experiment-progress.md)。
+
+[固定记忆回答模型对照](answer-model-results.md)新模型两轮追问信号合计 9/12，原模型 2/12。首段输出更早，敏感场景和回答长度待盲评。
+
+[Max 固定候选判断](llm-max-judge-results.md)四题超时，配对 238/256，歧义 20/20，第二批库外 26/30，暂保留 Flash。
+
+[Max 固定记忆回答对照](answer-max-results.md)轻松场景新增四字重合 21/24，追问信号与 35B 同为 9/12，首段输出更慢，待盲评核对自然度。
+
+[DeepSeek Flash 判断对照](deepseek-flash-judge-results.md)229/260，澄清 18/20，11 次输出未通过本地校验。暂不切换。
+
+[DeepSeek Pro 判断对照](deepseek-pro-judge-results.md)206/260，歧义澄清 5/20，歧义错题均已通过格式校验。暂不采用。
+
+[DeepSeek Flash v3 失败复测](deepseek-flash-diagnostic-results.md)14 次未通过对象或键集合检查，3 道与首次重合。澄清从 18/20 降至 11/20。
+
+[DeepSeek Flash D-A](deepseek-da-results.md)两轮共 506 次输出全部通过校验，总分 239/260、236/260。公共子集决策一致仅多 2 题，保留输出协议继续验证语义判断。
+
+[DeepSeek Flash D-B](deepseek-db-results.md)两轮总分 234/260、239/260。误追问减少，歧义漏判和情境判空增多，保留 D-A。
+
+[DeepSeek Flash D-C](deepseek-dc-results.md)两轮总分 233/260、237/260。误追问减少，库外误推荐增至 9/120。保留 D-A 作为未见题验证候选。
+
+[新合成题同池对照](unseen-judge-results.md)DeepSeek D-A 254/260，Qwen v3 257/260。Qwen 两轮均达到判断分项线，DeepSeek 等待更短。固定五条候选，未验收 R9。
+
+[DeepSeek Flash 回答对照](answer-deepseek-results.md)首段文本中位数 346 / 317 毫秒，追问信号 3/12，缺失否认 8/12。待盲评核查干扰记忆误引。
+
+[DeepSeek Flash 真实动作传递](answer-action-results.md)追问信号从 6/12 增至 9/12，缺失否认从 9/12 增至 12/12。含判断首段中位等待增加 456 和 479 毫秒，总用量为直接组的 2.14 倍。
+
+[T-A · Flash 低思考](thinking-a-results.md)同期关闭 259/260，low 260/260。完整判断中位等待增加 442 和 535 毫秒，暂保留关闭。
+
+[困难题 A 组](hard-a-results.md)DeepSeek Flash D-A 关闭思考为 104/130、92/130，库外拒绝与不确定细节是主要弱项，冻结 hard-v1 供同题对照。
+
+[困难题 Q-A1](hard-qa1-results.md)Qwen3.8 Flash v3 关闭思考 99/130、100/130。重述 60/60，库外判空 12/60，其中库外追问 34 次。暂不切换。
+
+[困难题 Q-A2](hard-qa2-results.md)Qwen4 35B v3 关闭思考 100/130、103/130，库外判空 24/60，直接推荐 15 次。比 Q-A1 快，仍未达到全部分项线。
+
+[困难题 Q-A3](hard-qa3-results.md)Qwen4 Max v3 关闭思考两轮各 123/130，库外判空 53/60，完整判断中位等待约 1.5 秒。保留质量参照。
+
+[困难题 DeepSeek Pro](hard-pro-results.md)D-A 关闭思考 89/130、86/130，库外 0/60 判空。首轮第 2 题 HTTP 522 计错，未重试。暂不采用该组合。
+
+[困难题 Q-B2](hard-qb2-results.md)35B 开启思考从 203/260 提升至 237/260。库外 41/60，三次用完预算无答案，中位等待约 1.9 秒。暂不默认开启。
+
+[困难题 Flash D-A low](hard-low-results.md)两轮均 129/130，库外 60/60，唯一失分为第 23 题日常误追问。完整判断中位等待约 1.2 秒。
+
+[困难题 Pro D-A low](hard-pro-low-results.md)256/260，库外判空 58/60（1 次传输失败）。完整判断中位约 4.3 秒，保留 Flash low 作为质量参照。
+
+[困难题 Flash low 精简语义版](hard-short-results.md)254/260，较完整版少答对 4 次，均为库外题。总用量减少 20.8%，推理用量减少 0.4%，未见提速。
 
 ### 决策记录（每个 R 项一行，执行时填入）
 

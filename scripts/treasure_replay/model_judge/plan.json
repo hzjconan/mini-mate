@@ -1,0 +1,1 @@
+{"version":"judge-dev-v1","source":"position-dev-v1","arm":"ranked","model":"qwen4-35b-a3b","seed":14,"batches":["old","new"],"minimum":[29,24,24,29,9],"prompt":"v3","schema":"decision_c2","thinking":false,"sampling":"service-default","timeout_s":30,"concurrency":3,"max_calls":253,"retries":0,"scope":"synthetic-dev"}

@@ -1,0 +1,506 @@
+{"action": 1, "arm": "ranked", "batch": "new", "case": 1, "metric": [634, 828], "shown": [20, 11, 10, 45, 26], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 1, "metric": [636, 913], "shown": [11, 10, 26, 20, 45], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 2, "metric": [644, 1198], "shown": [20, 11, 41, 47, 9], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 2, "metric": [649, 946], "shown": [20, 41, 9, 11, 47], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 3, "metric": [640, 914], "shown": [20, 11, 16, 19, 37], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 3, "metric": [640, 820], "shown": [20, 19, 37, 16, 11], "slots": [1, 5]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 4, "metric": [637, 713], "shown": [20, 11, 38, 10, 16], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 4, "metric": [637, 953], "shown": [10, 38, 16, 20, 11], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 5, "metric": [639, 722], "shown": [20, 11, 26, 37, 45], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 5, "metric": [639, 872], "shown": [26, 11, 20, 37, 45], "slots": [2, 3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 6, "metric": [638, 735], "shown": [22, 9, 13, 37, 18], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 6, "metric": [638, 1111], "shown": [13, 22, 18, 37, 9], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 7, "metric": [648, 898], "shown": [14, 9, 45, 2, 21], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 7, "metric": [648, 1395], "shown": [14, 21, 2, 45, 9], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 8, "metric": [605, 717], "shown": [9, 6, 1], "slots": [1, 3]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 8, "metric": [605, 955], "shown": [6, 1, 9], "slots": [2, 3]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 9, "metric": [640, 870], "shown": [22, 9, 13, 37, 18], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 9, "metric": [640, 697], "shown": [18, 9, 37, 13, 22], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 10, "metric": [641, 831], "shown": [22, 9, 13, 18, 28], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 10, "metric": [641, 1095], "shown": [9, 28, 13, 18, 22], "slots": [1, 5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 11, "metric": [641, 722], "shown": [3, 44, 24, 16, 10], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 11, "metric": [641, 1053], "shown": [3, 16, 24, 44, 10], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 12, "metric": [648, 665], "shown": [3, 44, 16, 20, 49], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 12, "metric": [648, 765], "shown": [3, 20, 49, 44, 16], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 13, "metric": [559, 765], "shown": [44], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 13, "metric": [559, 733], "shown": [44], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 14, "metric": [640, 790], "shown": [3, 44, 35, 30, 12], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 14, "metric": [640, 880], "shown": [44, 30, 35, 12, 3], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 15, "metric": [645, 693], "shown": [3, 44, 10, 26, 45], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 15, "metric": [646, 869], "shown": [3, 45, 10, 26, 44], "slots": [1, 5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 16, "metric": [573, 930], "shown": [10, 37], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 16, "metric": [573, 1249], "shown": [37, 10], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 17, "metric": [648, 837], "shown": [10, 5, 13, 40, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 17, "metric": [648, 897], "shown": [39, 13, 10, 5, 40], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 18, "metric": [621, 865], "shown": [10, 40, 46, 24], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 18, "metric": [621, 770], "shown": [40, 24, 46, 10], "slots": [4]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 19, "metric": [638, 787], "shown": [10, 37, 45, 26, 18], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 19, "metric": [638, 750], "shown": [18, 45, 26, 10, 37], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 20, "metric": [642, 865], "shown": [10, 37, 18, 28, 1], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 20, "metric": [642, 872], "shown": [28, 18, 10, 37, 1], "slots": [3, 4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 21, "metric": [618, 978], "shown": [6, 35, 13, 41], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 21, "metric": [618, 868], "shown": [6, 41, 13, 35], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 22, "metric": [625, 1478], "shown": [7, 13, 48, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 22, "metric": [625, 1539], "shown": [7, 13, 41, 48], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 23, "metric": [639, 731], "shown": [35, 6, 40, 17, 22], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 23, "metric": [641, 866], "shown": [22, 17, 40, 35, 6], "slots": [4, 5]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 24, "metric": [620, 823], "shown": [6, 35, 13, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 24, "metric": [620, 771], "shown": [41, 35, 13, 6], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 25, "metric": [640, 760], "shown": [6, 35, 49, 8, 46], "slots": [1]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 25, "metric": [643, 870], "shown": [8, 49, 6, 35, 46], "slots": [3, 4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 26, "metric": [635, 877], "shown": [2, 21, 10, 45, 26], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 26, "metric": [635, 814], "shown": [10, 21, 2, 45, 26], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 27, "metric": [647, 713], "shown": [21, 2, 40, 15, 6], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 27, "metric": [647, 1044], "shown": [15, 2, 6, 21, 40], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 28, "metric": [580, 889], "shown": [21, 31], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 28, "metric": [580, 934], "shown": [21, 31], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 29, "metric": [634, 955], "shown": [2, 21, 18, 28, 29], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 29, "metric": [634, 850], "shown": [28, 2, 21, 18, 29], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 30, "metric": [639, 1117], "shown": [2, 21, 37, 18, 28], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 30, "metric": [637, 1041], "shown": [21, 28, 18, 2, 37], "slots": [1, 4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 31, "metric": [614, 1985], "shown": [19, 46, 24, 48], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 31, "metric": [614, 657], "shown": [48, 24, 46, 19], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 32, "metric": [582, 670], "shown": [19, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 32, "metric": [582, 804], "shown": [39, 19], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 33, "metric": [578, 899], "shown": [19, 43], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 33, "metric": [578, 899], "shown": [19, 43], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 34, "metric": [599, 1213], "shown": [19, 46, 24], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 34, "metric": [599, 914], "shown": [24, 46, 19], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 35, "metric": [638, 756], "shown": [19, 46, 10, 26, 45], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 35, "metric": [638, 908], "shown": [19, 45, 10, 26, 46], "slots": [1, 5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 36, "metric": [631, 665], "shown": [31, 34, 30, 13, 35], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 36, "metric": [631, 1346], "shown": [34, 30, 31, 13, 35], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 37, "metric": [638, 1060], "shown": [31, 34, 14, 30, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 37, "metric": [638, 858], "shown": [34, 14, 30, 31, 18], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 38, "metric": [641, 887], "shown": [31, 2, 16, 30, 44], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 38, "metric": [639, 759], "shown": [30, 44, 31, 2, 16], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 39, "metric": [630, 886], "shown": [31, 34, 18, 28, 29], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 39, "metric": [630, 759], "shown": [29, 34, 28, 18, 31], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 40, "metric": [636, 858], "shown": [31, 34, 26, 10, 45], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 40, "metric": [636, 894], "shown": [26, 31, 45, 34, 10], "slots": [2, 4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 41, "metric": [630, 913], "shown": [23, 28, 4, 46, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 41, "metric": [630, 728], "shown": [46, 18, 23, 4, 28], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 42, "metric": [647, 698], "shown": [39, 50, 23, 16, 42], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 42, "metric": [647, 765], "shown": [39, 16, 50, 23, 42], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 43, "metric": [646, 895], "shown": [39, 23, 50, 28, 3], "slots": [2, 3]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 43, "metric": [646, 858], "shown": [28, 23, 3, 39, 50], "slots": [2, 5]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 44, "metric": [639, 912], "shown": [23, 28, 4, 1, 37], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 44, "metric": [639, 908], "shown": [4, 1, 37, 28, 23], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 45, "metric": [644, 956], "shown": [23, 28, 4, 46, 10], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 45, "metric": [644, 1304], "shown": [28, 4, 23, 46, 10], "slots": [1, 3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 46, "metric": [596, 935], "shown": [25, 13, 6], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 46, "metric": [596, 886], "shown": [6, 25, 13], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 47, "metric": [646, 1014], "shown": [13, 25, 6, 38, 40], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 47, "metric": [646, 800], "shown": [25, 6, 40, 13, 38], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 48, "metric": [606, 706], "shown": [13, 25, 48], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 48, "metric": [608, 844], "shown": [48, 13, 25], "slots": [3, 2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 49, "metric": [643, 870], "shown": [13, 25, 10, 45, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 49, "metric": [643, 935], "shown": [13, 25, 45, 41, 10], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "new", "case": 50, "metric": [645, 948], "shown": [13, 25, 37, 18, 28], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "new", "case": 50, "metric": [645, 1173], "shown": [37, 18, 25, 28, 13], "slots": [3, 5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 51, "metric": [632, 1327], "shown": [29, 40, 18, 26, 37], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 51, "metric": [632, 829], "shown": [26, 40, 37, 18, 29], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 52, "metric": [618, 657], "shown": [29, 40, 18, 24], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 52, "metric": [618, 959], "shown": [18, 40, 29, 24], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 53, "metric": [575, 830], "shown": [29, 7], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 53, "metric": [575, 924], "shown": [29, 7], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 54, "metric": [610, 986], "shown": [29, 40, 18, 12], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 54, "metric": [610, 766], "shown": [12, 29, 40, 18], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 56, "metric": [640, 1345], "shown": [4, 15, 45, 26, 10], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 56, "metric": [640, 917], "shown": [15, 45, 10, 4, 26], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 57, "metric": [638, 953], "shown": [4, 15, 45, 20, 30], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 57, "metric": [638, 933], "shown": [45, 4, 15, 30, 20], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 58, "metric": [600, 787], "shown": [15, 41, 8], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 58, "metric": [600, 1068], "shown": [41, 15, 8], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 59, "metric": [640, 984], "shown": [4, 15, 45, 26, 37], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 59, "metric": [640, 803], "shown": [26, 45, 15, 37, 4], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 61, "metric": [624, 792], "shown": [8, 16, 33, 18, 28], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 61, "metric": [624, 766], "shown": [18, 16, 33, 28, 8], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 62, "metric": [638, 726], "shown": [8, 16, 33, 12, 48], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 62, "metric": [638, 746], "shown": [48, 33, 16, 12, 8], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 63, "metric": [639, 889], "shown": [8, 5, 19, 48, 26], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 63, "metric": [639, 910], "shown": [5, 8, 19, 26, 48], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 64, "metric": [637, 1302], "shown": [8, 16, 33, 30, 13], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 64, "metric": [637, 921], "shown": [16, 30, 13, 33, 8], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 66, "metric": [624, 796], "shown": [5, 27, 41, 12, 40], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 66, "metric": [624, 878], "shown": [41, 5, 40, 12, 27], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 67, "metric": [576, 717], "shown": [5, 27], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 67, "metric": [576, 941], "shown": [5, 27], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 68, "metric": [602, 896], "shown": [41, 8, 32], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 68, "metric": [597, 978], "shown": [8, 32, 41], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 69, "metric": [628, 866], "shown": [5, 27, 41, 31, 30], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 69, "metric": [628, 814], "shown": [27, 31, 41, 30, 5], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 71, "metric": [587, 894], "shown": [36, 38, 48], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 71, "metric": [587, 845], "shown": [36, 38, 48], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 72, "metric": [639, 895], "shown": [36, 46, 34, 35, 41], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 72, "metric": [639, 958], "shown": [46, 35, 34, 41, 36], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 73, "metric": [620, 969], "shown": [36, 38, 48, 46], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 73, "metric": [620, 892], "shown": [46, 48, 38, 36], "slots": [4]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 74, "metric": [612, 1014], "shown": [48, 36, 38, 19], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 74, "metric": [612, 822], "shown": [36, 48, 19, 38], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 76, "metric": [643, 837], "shown": [1, 18, 9, 42, 26], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 76, "metric": [643, 747], "shown": [26, 42, 1, 9, 18], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 77, "metric": [609, 861], "shown": [9, 1, 41], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 77, "metric": [607, 854], "shown": [41, 9, 1], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 78, "metric": [648, 886], "shown": [1, 4, 28, 37, 49], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 78, "metric": [648, 701], "shown": [37, 1, 4, 28, 49], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 79, "metric": [651, 874], "shown": [1, 49, 22, 24, 17], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 79, "metric": [651, 857], "shown": [22, 49, 1, 17, 24], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 81, "metric": [629, 891], "shown": [30, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 81, "metric": [629, 737], "shown": [18, 29, 28, 20, 30], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 82, "metric": [641, 753], "shown": [30, 31, 40, 43, 42], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 82, "metric": [639, 1817], "shown": [42, 40, 30, 31, 43], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 83, "metric": [576, 750], "shown": [30, 31], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 83, "metric": [576, 934], "shown": [30, 31], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 84, "metric": [639, 723], "shown": [30, 10, 45, 41, 26], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 84, "metric": [639, 907], "shown": [10, 41, 45, 26, 30], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 86, "metric": [555, 851], "shown": [14], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 86, "metric": [555, 847], "shown": [14], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 87, "metric": [645, 943], "shown": [14, 2, 45, 21, 4], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 87, "metric": [645, 874], "shown": [14, 45, 4, 2, 21], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 88, "metric": [563, 846], "shown": [14], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 88, "metric": [563, 699], "shown": [14], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 89, "metric": [556, 1116], "shown": [14], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 89, "metric": [556, 855], "shown": [14], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 91, "metric": [645, 779], "shown": [49, 4, 1, 37, 13], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 91, "metric": [645, 694], "shown": [49, 1, 37, 4, 13], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 92, "metric": [658, 786], "shown": [49, 4, 1, 37, 42], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 92, "metric": [658, 821], "shown": [42, 37, 49, 4, 1], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 93, "metric": [657, 695], "shown": [49, 4, 1, 37, 35], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 93, "metric": [652, 760], "shown": [49, 4, 37, 35, 1], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 94, "metric": [641, 1069], "shown": [49, 37, 18, 28, 29], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 94, "metric": [641, 748], "shown": [49, 37, 18, 29, 28], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 96, "metric": [551, 746], "shown": [47], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 96, "metric": [551, 712], "shown": [47], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 97, "metric": [565, 917], "shown": [47], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 97, "metric": [563, 933], "shown": [47], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 98, "metric": [558, 947], "shown": [22], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 98, "metric": [558, 858], "shown": [22], "slots": []}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 99, "metric": [555, 863], "shown": [47], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 99, "metric": [555, 722], "shown": [47], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 101, "metric": [592, 908], "shown": [7, 30, 2], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 101, "metric": [592, 858], "shown": [30, 2, 7], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 102, "metric": [650, 814], "shown": [7, 42, 5, 25, 14], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 102, "metric": [650, 751], "shown": [42, 14, 7, 25, 5], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 103, "metric": [594, 1370], "shown": [7, 1, 27], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 103, "metric": [596, 700], "shown": [27, 7, 1], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 104, "metric": [568, 941], "shown": [20, 45], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 104, "metric": [568, 886], "shown": [20, 45], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 106, "metric": [642, 932], "shown": [42, 35, 49, 8, 46], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 106, "metric": [642, 1009], "shown": [35, 8, 42, 49, 46], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 107, "metric": [645, 787], "shown": [43, 7, 15, 32, 33], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 107, "metric": [643, 727], "shown": [7, 33, 43, 15, 32], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 108, "metric": [582, 832], "shown": [42, 24], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 108, "metric": [582, 793], "shown": [42, 24], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 109, "metric": [553, 824], "shown": [42], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 109, "metric": [553, 718], "shown": [42], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 111, "metric": [635, 1211], "shown": [50, 7, 32, 5, 33], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 111, "metric": [635, 1537], "shown": [7, 32, 5, 50, 33], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 112, "metric": [634, 1212], "shown": [50, 39, 47, 17], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 112, "metric": [629, 1084], "shown": [47, 17, 39, 50], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 113, "metric": [605, 1881], "shown": [39, 50, 2], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 113, "metric": [605, 718], "shown": [2, 39, 50], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 114, "metric": [642, 1028], "shown": [50, 1, 5, 49, 2], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 114, "metric": [642, 1776], "shown": [2, 50, 5, 49, 1], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 116, "metric": [550, 786], "shown": [43], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 116, "metric": [550, 965], "shown": [43], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 117, "metric": [623, 821], "shown": [43, 13, 45, 41], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 117, "metric": [623, 872], "shown": [41, 45, 13, 43], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 118, "metric": [577, 865], "shown": [19, 43], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 118, "metric": [577, 871], "shown": [19, 43], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 119, "metric": [574, 1005], "shown": [6, 9], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 119, "metric": [574, 956], "shown": [6, 9], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 121, "metric": [631, 661], "shown": [32, 33, 30, 10, 16], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 121, "metric": [631, 862], "shown": [16, 32, 10, 30, 33], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 122, "metric": [646, 778], "shown": [32, 20, 49, 40, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 122, "metric": [646, 703], "shown": [40, 32, 39, 49, 20], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 123, "metric": [636, 648], "shown": [32, 40, 6, 17, 22], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 123, "metric": [636, 872], "shown": [22, 32, 17, 40, 6], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 126, "metric": [631, 724], "shown": [26, 18, 29, 37, 45], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 126, "metric": [631, 767], "shown": [29, 18, 26, 45, 37], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 127, "metric": [650, 898], "shown": [26, 29, 18, 8, 24], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 127, "metric": [648, 824], "shown": [29, 24, 26, 18, 8], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 128, "metric": [602, 918], "shown": [26, 8, 32], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 128, "metric": [602, 928], "shown": [26, 8, 32], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 129, "metric": [574, 853], "shown": [13, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 129, "metric": [574, 863], "shown": [13, 41], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 131, "metric": [633, 933], "shown": [24, 18, 28, 29, 20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 131, "metric": [633, 861], "shown": [24, 18, 20, 28, 29], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 132, "metric": [648, 936], "shown": [24, 3, 43, 37, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 132, "metric": [648, 852], "shown": [43, 37, 24, 3, 18], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 133, "metric": [590, 833], "shown": [24, 13], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 133, "metric": [590, 923], "shown": [24, 13], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 136, "metric": [550, 769], "shown": [39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 136, "metric": [550, 892], "shown": [39], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 137, "metric": [613, 646], "shown": [39, 47, 24], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 137, "metric": [613, 756], "shown": [47, 39, 24], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 138, "metric": [639, 1037], "shown": [39, 5, 10, 19, 48], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 138, "metric": [639, 907], "shown": [19, 39, 48, 10, 5], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 139, "metric": [613, 941], "shown": [16, 2, 39, 30], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 139, "metric": [613, 802], "shown": [30, 16, 39, 2], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 141, "metric": [617, 751], "shown": [17, 33, 13, 41], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 141, "metric": [617, 1333], "shown": [41, 17, 13, 33], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 142, "metric": [646, 1030], "shown": [17, 45, 2, 21, 4], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 142, "metric": [646, 884], "shown": [4, 45, 2, 21, 17], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 143, "metric": [637, 812], "shown": [17, 22, 45, 2, 21], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 143, "metric": [637, 916], "shown": [45, 21, 2, 17, 22], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 146, "metric": [638, 953], "shown": [12, 10, 45, 26, 37], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 146, "metric": [638, 714], "shown": [37, 12, 26, 45, 10], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 147, "metric": [646, 676], "shown": [12, 35, 42, 7, 27], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 147, "metric": [646, 1246], "shown": [12, 27, 7, 35, 42], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "new", "case": 148, "metric": [576, 922], "shown": [12, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "new", "case": 148, "metric": [576, 953], "shown": [39, 12], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "new", "case": 149, "metric": [647, 955], "shown": [12, 13, 42, 35, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "new", "case": 149, "metric": [650, 734], "shown": [12, 35, 41, 42, 13], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 1, "metric": [622, 838], "shown": [5, 14, 20, 19, 37], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 1, "metric": [622, 837], "shown": [20, 19, 14, 37, 5], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 2, "metric": [588, 807], "shown": [5, 14, 4], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 2, "metric": [588, 848], "shown": [4, 14, 5], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 3, "metric": [630, 757], "shown": [14, 5, 17, 31, 38], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 3, "metric": [630, 752], "shown": [14, 38, 5, 17, 31], "slots": [1, 3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 4, "metric": [621, 991], "shown": [5, 14, 40, 21, 42], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 4, "metric": [621, 873], "shown": [5, 42, 14, 40, 21], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 5, "metric": [623, 859], "shown": [5, 14, 49, 38, 21], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 5, "metric": [623, 862], "shown": [49, 21, 14, 38, 5], "slots": [3, 5]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 6, "metric": [614, 861], "shown": [26, 46, 21, 42, 19], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 6, "metric": [614, 693], "shown": [46, 26, 19, 21, 42], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 7, "metric": [563, 867], "shown": [26, 46], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 7, "metric": [563, 729], "shown": [46, 26], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 8, "metric": [617, 820], "shown": [26, 46, 24, 38, 48], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 8, "metric": [617, 1026], "shown": [26, 38, 48, 46, 24], "slots": [1, 4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 9, "metric": [617, 874], "shown": [40, 49, 27, 38, 21], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 9, "metric": [617, 762], "shown": [27, 21, 49, 40, 38], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 10, "metric": [622, 843], "shown": [26, 46, 40, 21, 42], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 10, "metric": [622, 785], "shown": [42, 46, 26, 40, 21], "slots": [2, 3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 11, "metric": [616, 887], "shown": [33, 38, 21, 28, 20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 11, "metric": [616, 885], "shown": [33, 20, 38, 21, 28], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 12, "metric": [625, 804], "shown": [33, 38, 49, 21, 42], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 12, "metric": [625, 713], "shown": [49, 21, 33, 38, 42], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 13, "metric": [557, 698], "shown": [33], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 13, "metric": [557, 1373], "shown": [33], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 14, "metric": [616, 769], "shown": [40, 21, 42, 19, 30], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 14, "metric": [616, 828], "shown": [19, 21, 40, 30, 42], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 15, "metric": [622, 665], "shown": [33, 38, 40, 21, 28], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 15, "metric": [622, 754], "shown": [28, 38, 40, 33, 21], "slots": [2, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 16, "metric": [618, 717], "shown": [28, 31, 21, 42, 19], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 16, "metric": [618, 786], "shown": [28, 21, 19, 42, 31], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 17, "metric": [546, 794], "shown": [28], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 17, "metric": [546, 805], "shown": [28], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 18, "metric": [632, 1053], "shown": [28, 1, 3, 14, 10], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 18, "metric": [627, 919], "shown": [10, 1, 14, 28, 3], "slots": [4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 19, "metric": [623, 888], "shown": [28, 31, 21, 20, 44], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 19, "metric": [623, 930], "shown": [31, 20, 44, 28, 21], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 20, "metric": [623, 713], "shown": [28, 31, 49, 40, 38], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 20, "metric": [624, 783], "shown": [40, 28, 38, 49, 31], "slots": [2, 5]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 21, "metric": [584, 933], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 21, "metric": [584, 753], "shown": [32, 29, 7], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 22, "metric": [589, 969], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 22, "metric": [589, 861], "shown": [29, 32, 7], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 23, "metric": [571, 865], "shown": [29, 32], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 23, "metric": [571, 1592], "shown": [32, 29], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 24, "metric": [566, 912], "shown": [32, 29], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 24, "metric": [566, 1851], "shown": [32, 29], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 25, "metric": [628, 736], "shown": [29, 32, 31, 38, 3], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 25, "metric": [633, 1014], "shown": [3, 32, 38, 29, 31], "slots": [2, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 26, "metric": [617, 910], "shown": [12, 39, 21, 42, 19], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 26, "metric": [617, 928], "shown": [19, 21, 12, 39, 42], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 29, "metric": [622, 795], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 29, "metric": [622, 960], "shown": [33, 21, 42, 8, 19], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 30, "metric": [626, 861], "shown": [12, 39, 40, 21, 42], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 30, "metric": [624, 1586], "shown": [12, 40, 42, 39, 21], "slots": [1, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 31, "metric": [559, 722], "shown": [2, 8], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 31, "metric": [559, 855], "shown": [2, 8], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 32, "metric": [563, 919], "shown": [30, 2], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 32, "metric": [563, 706], "shown": [30, 2], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 33, "metric": [586, 843], "shown": [2, 8, 3], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 33, "metric": [586, 717], "shown": [3, 2, 8], "slots": [2, 3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 34, "metric": [546, 817], "shown": [39], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 34, "metric": [546, 748], "shown": [39], "slots": []}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 35, "metric": [619, 788], "shown": [8, 2, 21, 28, 20], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 35, "metric": [619, 847], "shown": [8, 28, 21, 20, 2], "slots": [1, 5]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 36, "metric": [559, 753], "shown": [25, 37], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 36, "metric": [559, 680], "shown": [37, 25], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 37, "metric": [580, 943], "shown": [25, 23, 37], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 37, "metric": [580, 740], "shown": [23, 37, 25], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 38, "metric": [598, 721], "shown": [25, 37, 21, 16], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 38, "metric": [602, 1487], "shown": [25, 21, 37, 16], "slots": [1, 3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 39, "metric": [615, 986], "shown": [25, 37, 40, 21, 42], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 39, "metric": [615, 825], "shown": [21, 37, 40, 42, 25], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 40, "metric": [587, 719], "shown": [25, 37, 39], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 40, "metric": [588, 706], "shown": [39, 37, 25], "slots": [2, 3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 41, "metric": [619, 980], "shown": [7, 16, 21, 28, 20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 41, "metric": [619, 926], "shown": [20, 16, 21, 7, 28], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 42, "metric": [602, 882], "shown": [7, 16, 8, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 42, "metric": [602, 705], "shown": [7, 16, 8, 39], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 43, "metric": [631, 955], "shown": [7, 16, 8, 15, 44], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 43, "metric": [631, 874], "shown": [8, 7, 15, 16, 44], "slots": [2, 4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 44, "metric": [622, 1863], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 44, "metric": [622, 717], "shown": [33, 21, 19, 42, 8], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 45, "metric": [628, 880], "shown": [7, 16, 40, 21, 42], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 45, "metric": [629, 777], "shown": [42, 21, 7, 16, 40], "slots": [3, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 46, "metric": [597, 876], "shown": [24, 41, 39, 2], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 46, "metric": [597, 922], "shown": [24, 39, 41, 2], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 47, "metric": [568, 747], "shown": [24, 41], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 47, "metric": [568, 1334], "shown": [41, 24], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 48, "metric": [627, 919], "shown": [24, 41, 38, 6, 48], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 48, "metric": [627, 1262], "shown": [41, 38, 48, 6, 24], "slots": [1, 5]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 49, "metric": [622, 779], "shown": [21, 42, 19, 33, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 49, "metric": [622, 1029], "shown": [21, 19, 42, 33, 41], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 50, "metric": [620, 938], "shown": [24, 41, 21, 28, 49], "slots": [1, 2]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 50, "metric": [621, 1128], "shown": [24, 28, 49, 41, 21], "slots": [1, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 51, "metric": [603, 977], "shown": [10, 15, 47, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 51, "metric": [603, 716], "shown": [10, 47, 18, 15], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 52, "metric": [550, 883], "shown": [32], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 52, "metric": [550, 670], "shown": [32], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 53, "metric": [586, 959], "shown": [10, 15, 47], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 53, "metric": [586, 850], "shown": [10, 15, 47], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 54, "metric": [617, 1709], "shown": [10, 15, 47, 21, 28], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 54, "metric": [615, 817], "shown": [21, 15, 10, 47, 28], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 56, "metric": [620, 795], "shown": [22, 34, 35, 20, 12], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 56, "metric": [620, 1147], "shown": [35, 22, 20, 12, 34], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 57, "metric": [587, 847], "shown": [34, 27, 40], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 57, "metric": [587, 1810], "shown": [40, 27, 34], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 58, "metric": [629, 808], "shown": [22, 34, 35, 3, 12], "slots": [2, 1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 58, "metric": [625, 881], "shown": [3, 12, 34, 35, 22], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 59, "metric": [624, 873], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 59, "metric": [624, 826], "shown": [20, 44, 7, 21, 28], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 61, "metric": [583, 801], "shown": [19, 43, 49], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 61, "metric": [583, 881], "shown": [43, 49, 19], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 62, "metric": [628, 869], "shown": [19, 43, 49, 45, 17], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 62, "metric": [628, 888], "shown": [45, 17, 49, 43, 19], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 63, "metric": [608, 927], "shown": [19, 43, 49, 14], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 63, "metric": [608, 1246], "shown": [43, 49, 14, 19], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 64, "metric": [623, 750], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 64, "metric": [623, 758], "shown": [7, 28, 20, 44, 21], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 66, "metric": [618, 900], "shown": [23, 44, 48, 19, 39], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 66, "metric": [616, 939], "shown": [19, 48, 39, 23, 44], "slots": [5]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 67, "metric": [569, 876], "shown": [39, 41], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 67, "metric": [569, 925], "shown": [41, 39], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 68, "metric": [610, 1042], "shown": [23, 48, 44, 7], "slots": [1, 2, 3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 68, "metric": [608, 876], "shown": [23, 7, 48, 44], "slots": [1, 3, 4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 69, "metric": [548, 831], "shown": [48], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 69, "metric": [548, 818], "shown": [48], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 71, "metric": [580, 876], "shown": [9, 27, 45], "slots": [2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 71, "metric": [580, 887], "shown": [9, 45, 27], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 72, "metric": [584, 874], "shown": [36, 39, 27], "slots": [3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 72, "metric": [584, 1018], "shown": [36, 39, 27], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 73, "metric": [590, 725], "shown": [45, 9, 27], "slots": [1, 2, 3]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 73, "metric": [586, 896], "shown": [45, 27, 9], "slots": [1]}
+{"action": 2, "arm": "ranked", "batch": "old", "case": 74, "metric": [621, 1523], "shown": [9, 27, 45, 21, 42], "slots": [1, 3]}
+{"action": 2, "arm": "shuffled", "batch": "old", "case": 74, "metric": [621, 779], "shown": [45, 21, 42, 27, 9], "slots": [1, 4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 76, "metric": [623, 784], "shown": [6, 21, 28, 20, 44], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 76, "metric": [623, 813], "shown": [20, 28, 6, 21, 44], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 77, "metric": [567, 889], "shown": [6, 15], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 77, "metric": [567, 889], "shown": [15, 6], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 78, "metric": [554, 898], "shown": [6], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 78, "metric": [554, 1022], "shown": [6], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 79, "metric": [624, 708], "shown": [6, 21, 28, 20, 44], "slots": []}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 79, "metric": [624, 848], "shown": [20, 21, 44, 6, 28], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 81, "metric": [602, 651], "shown": [4, 12, 20, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 81, "metric": [602, 794], "shown": [20, 12, 4, 18], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 82, "metric": [621, 853], "shown": [4, 12, 2, 42, 5], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 82, "metric": [623, 821], "shown": [4, 5, 42, 2, 12], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 83, "metric": [625, 966], "shown": [4, 41, 14, 3, 10], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 83, "metric": [625, 836], "shown": [3, 14, 41, 10, 4], "slots": [5]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 84, "metric": [620, 801], "shown": [21, 42, 19, 33, 8], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 84, "metric": [620, 1616], "shown": [8, 42, 19, 21, 33], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 86, "metric": [544, 762], "shown": [40], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 86, "metric": [544, 965], "shown": [40], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 87, "metric": [587, 1368], "shown": [40, 5, 11], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 87, "metric": [587, 841], "shown": [11, 40, 5], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 88, "metric": [566, 706], "shown": [14, 22], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 88, "metric": [566, 736], "shown": [14, 22], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 89, "metric": [623, 1319], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 89, "metric": [623, 885], "shown": [40, 44, 28, 21, 20], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 91, "metric": [544, 829], "shown": [1], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 91, "metric": [544, 842], "shown": [1], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 92, "metric": [572, 686], "shown": [1, 20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 92, "metric": [572, 773], "shown": [20, 1], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 93, "metric": [624, 1039], "shown": [1, 15, 8, 17, 6], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 93, "metric": [624, 1004], "shown": [15, 17, 6, 1, 8], "slots": [4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 94, "metric": [623, 1014], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 94, "metric": [623, 718], "shown": [44, 21, 28, 20, 7], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 96, "metric": [597, 940], "shown": [50, 27, 26, 40], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 96, "metric": [597, 1270], "shown": [26, 40, 27, 50], "slots": [4]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 97, "metric": [618, 816], "shown": [50, 4, 26, 14, 35], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 97, "metric": [618, 884], "shown": [35, 26, 50, 14, 4], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 99, "metric": [541, 889], "shown": [39], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 99, "metric": [543, 751], "shown": [39], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 101, "metric": [596, 934], "shown": [3, 2, 8, 39], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 101, "metric": [596, 772], "shown": [3, 2, 39, 8], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 102, "metric": [551, 1004], "shown": [3], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 102, "metric": [551, 876], "shown": [3], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 103, "metric": [624, 1073], "shown": [3, 11, 31, 38, 4], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 103, "metric": [624, 858], "shown": [3, 11, 31, 4, 38], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 104, "metric": [546, 891], "shown": [5], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 104, "metric": [546, 850], "shown": [5], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 106, "metric": [541, 867], "shown": [11], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 106, "metric": [541, 1370], "shown": [11], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 107, "metric": [552, 914], "shown": [11], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 107, "metric": [552, 673], "shown": [11], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 108, "metric": [585, 1467], "shown": [11, 5, 30], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 108, "metric": [585, 778], "shown": [30, 5, 11], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 109, "metric": [622, 897], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 109, "metric": [622, 925], "shown": [44, 28, 20, 21, 40], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 111, "metric": [547, 705], "shown": [18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 111, "metric": [547, 713], "shown": [18], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 112, "metric": [571, 891], "shown": [18, 43], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 112, "metric": [571, 856], "shown": [18, 43], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 113, "metric": [624, 1406], "shown": [18, 15, 2, 8, 17], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 113, "metric": [624, 913], "shown": [18, 2, 8, 15, 17], "slots": []}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 114, "metric": [623, 786], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 114, "metric": [623, 661], "shown": [21, 20, 7, 44, 28], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 116, "metric": [565, 1041], "shown": [17, 19], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 116, "metric": [565, 859], "shown": [17, 19], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 117, "metric": [591, 921], "shown": [41, 45, 18], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 117, "metric": [591, 849], "shown": [41, 45, 18], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 118, "metric": [614, 1395], "shown": [17, 19, 50, 35], "slots": [1, 2]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 118, "metric": [614, 828], "shown": [50, 35, 19, 17], "slots": [3, 4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 119, "metric": [623, 833], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 119, "metric": [623, 862], "shown": [21, 28, 44, 20, 7], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 121, "metric": [620, 810], "shown": [20, 16, 21, 28, 44], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 121, "metric": [620, 749], "shown": [20, 28, 44, 21, 16], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 122, "metric": [550, 899], "shown": [20], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 122, "metric": [550, 730], "shown": [20], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 123, "metric": [604, 679], "shown": [20, 2, 42, 5], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 123, "metric": [604, 940], "shown": [5, 2, 42, 20], "slots": [4]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 124, "metric": [621, 843], "shown": [27, 49, 38, 21, 42], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 124, "metric": [621, 880], "shown": [21, 27, 49, 42, 38], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 126, "metric": [577, 980], "shown": [21, 37, 14], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 126, "metric": [577, 810], "shown": [21, 14, 37], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 127, "metric": [547, 1382], "shown": [21], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 127, "metric": [547, 848], "shown": [21], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 128, "metric": [550, 1478], "shown": [21], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 128, "metric": [550, 1168], "shown": [21], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 129, "metric": [617, 699], "shown": [26, 21, 42, 19, 33], "slots": []}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 129, "metric": [617, 1577], "shown": [19, 42, 33, 21, 26], "slots": [5]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 131, "metric": [565, 1298], "shown": [13, 29], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 131, "metric": [565, 1062], "shown": [29, 13], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 132, "metric": [567, 797], "shown": [13, 14], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 132, "metric": [567, 815], "shown": [14, 13], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 133, "metric": [586, 909], "shown": [13, 30, 1], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 133, "metric": [586, 879], "shown": [30, 1, 13], "slots": [3]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 134, "metric": [624, 1672], "shown": [40, 21, 28, 20, 44], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 134, "metric": [624, 843], "shown": [20, 28, 40, 44, 21], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 136, "metric": [614, 877], "shown": [42, 25, 30, 39, 16], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 136, "metric": [614, 697], "shown": [42, 39, 25, 30, 16], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 138, "metric": [552, 686], "shown": [42], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 138, "metric": [552, 690], "shown": [42], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 139, "metric": [548, 1378], "shown": [5], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 139, "metric": [548, 709], "shown": [5], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 141, "metric": [612, 684], "shown": [36, 21, 42, 19, 30], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 141, "metric": [612, 895], "shown": [19, 30, 36, 42, 21], "slots": [3]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 142, "metric": [548, 842], "shown": [36], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 142, "metric": [548, 823], "shown": [36], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 143, "metric": [566, 705], "shown": [36, 7], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 143, "metric": [566, 904], "shown": [36, 7], "slots": [1]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 144, "metric": [622, 881], "shown": [21, 28, 20, 44, 7], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 144, "metric": [622, 883], "shown": [7, 28, 20, 44, 21], "slots": []}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 146, "metric": [613, 702], "shown": [30, 2, 31, 38, 3], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 146, "metric": [613, 717], "shown": [38, 30, 31, 2, 3], "slots": [2]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 147, "metric": [548, 874], "shown": [30], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 147, "metric": [548, 681], "shown": [30], "slots": [1]}
+{"action": 1, "arm": "ranked", "batch": "old", "case": 148, "metric": [568, 1304], "shown": [30, 18], "slots": [1]}
+{"action": 1, "arm": "shuffled", "batch": "old", "case": 148, "metric": [568, 991], "shown": [18, 30], "slots": [2]}
+{"action": 0, "arm": "ranked", "batch": "old", "case": 149, "metric": [615, 783], "shown": [28, 20, 11, 30, 40], "slots": []}
+{"action": 0, "arm": "shuffled", "batch": "old", "case": 149, "metric": [615, 1039], "shown": [40, 30, 11, 20, 28], "slots": []}

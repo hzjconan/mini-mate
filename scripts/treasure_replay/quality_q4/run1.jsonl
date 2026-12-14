@@ -1,0 +1,48 @@
+{"id": 1, "round": 1, "http": 200, "first": 478, "sentence": 693, "tokens": 703, "prompt": 653, "chars": 73, "flags": [1, 1, 0, 1, 1, 0, 0], "copied": [13], "ms": 1139}
+{"id": 8, "round": 1, "http": 200, "first": 378, "sentence": 702, "tokens": 682, "prompt": 663, "chars": 25, "flags": [1, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 702}
+{"id": 15, "round": 1, "http": 200, "first": 785, "sentence": 932, "tokens": 721, "prompt": 661, "chars": 92, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 1764}
+{"id": 5, "round": 1, "http": 200, "first": 542, "sentence": 1045, "tokens": 698, "prompt": 663, "chars": 47, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [7], "ms": 1179}
+{"id": 20, "round": 1, "http": 200, "first": 462, "sentence": 1119, "tokens": 698, "prompt": 657, "chars": 60, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [6], "ms": 1123}
+{"id": 9, "round": 1, "http": 200, "first": 660, "sentence": 1038, "tokens": 693, "prompt": 662, "chars": 51, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [2], "ms": 1327}
+{"id": 41, "round": 1, "http": 200, "first": 520, "sentence": 542, "tokens": 744, "prompt": 674, "chars": 118, "flags": [1, 0, 0, 0, 1, 1, 0], "copied": [4, 0], "ms": 1570}
+{"id": 13, "round": 1, "http": 200, "first": 512, "sentence": 807, "tokens": 718, "prompt": 654, "chars": 111, "flags": [1, 1, 0, 0, 1, 1, 0], "copied": [7], "ms": 1330}
+{"id": 21, "round": 1, "http": 200, "first": 574, "sentence": 779, "tokens": 711, "prompt": 659, "chars": 85, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [0], "ms": 1294}
+{"id": 29, "round": 1, "http": 200, "first": 496, "sentence": 693, "tokens": 704, "prompt": 660, "chars": 74, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 1021}
+{"id": 7, "round": 1, "http": 200, "first": 520, "sentence": 648, "tokens": 735, "prompt": 655, "chars": 131, "flags": [1, 1, 0, 0, 0, 1, 0], "copied": [18], "ms": 1392}
+{"id": 19, "round": 1, "http": 200, "first": 700, "sentence": 1233, "tokens": 697, "prompt": 650, "chars": 72, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [2], "ms": 1746}
+{"id": 23, "round": 1, "http": 200, "first": 522, "sentence": 679, "tokens": 710, "prompt": 656, "chars": 92, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [1], "ms": 1146}
+{"id": 26, "round": 1, "http": 200, "first": 523, "sentence": 742, "tokens": 684, "prompt": 658, "chars": 43, "flags": [1, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 1004}
+{"id": 39, "round": 1, "http": 200, "first": 506, "sentence": 597, "tokens": 732, "prompt": 676, "chars": 88, "flags": [1, 1, 0, 1, 0, 1, 0], "copied": [18, 21], "ms": 1124}
+{"id": 44, "round": 1, "http": 200, "first": 457, "sentence": 888, "tokens": 671, "prompt": 639, "chars": 51, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [], "ms": 968}
+{"id": 31, "round": 1, "http": 200, "first": 444, "sentence": 962, "tokens": 729, "prompt": 664, "chars": 110, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 1621}
+{"id": 27, "round": 1, "http": 200, "first": 403, "sentence": 901, "tokens": 722, "prompt": 658, "chars": 104, "flags": [0, 0, 0, 0, 1, 0, 0], "copied": [0], "ms": 1506}
+{"id": 2, "round": 1, "http": 200, "first": 443, "sentence": 552, "tokens": 701, "prompt": 657, "chars": 64, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [5], "ms": 1121}
+{"id": 11, "round": 1, "http": 200, "first": 479, "sentence": 888, "tokens": 700, "prompt": 658, "chars": 67, "flags": [0, 1, 0, 1, 0, 0, 0], "copied": [7], "ms": 957}
+{"id": 36, "round": 1, "http": 200, "first": 441, "sentence": 682, "tokens": 680, "prompt": 661, "chars": 33, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [1], "ms": 694}
+{"id": 18, "round": 1, "http": 200, "first": 788, "sentence": 1063, "tokens": 693, "prompt": 661, "chars": 49, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 1323}
+{"id": 45, "round": 1, "http": 200, "first": 511, "sentence": 715, "tokens": 680, "prompt": 636, "chars": 73, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [], "ms": 1123}
+{"id": 38, "round": 1, "http": 200, "first": 427, "sentence": 504, "tokens": 753, "prompt": 672, "chars": 126, "flags": [1, 1, 0, 1, 1, 0, 0], "copied": [8, 4], "ms": 1524}
+{"id": 47, "round": 1, "http": 200, "first": 464, "sentence": 986, "tokens": 726, "prompt": 659, "chars": 113, "flags": [0, 0, 0, 1, 1, 1, 0], "copied": [18], "ms": 1522}
+{"id": 4, "round": 1, "http": 200, "first": 509, "sentence": 518, "tokens": 827, "prompt": 655, "chars": 260, "flags": [1, 1, 0, 1, 1, 1, 0], "copied": [1], "ms": 3131}
+{"id": 43, "round": 1, "http": 200, "first": 512, "sentence": 771, "tokens": 684, "prompt": 643, "chars": 66, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [], "ms": 1037}
+{"id": 33, "round": 1, "http": 200, "first": 515, "sentence": 1076, "tokens": 717, "prompt": 661, "chars": 85, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 1379}
+{"id": 16, "round": 1, "http": 200, "first": 708, "sentence": 939, "tokens": 695, "prompt": 651, "chars": 60, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [16], "ms": 1301}
+{"id": 40, "round": 1, "http": 200, "first": 460, "sentence": 969, "tokens": 737, "prompt": 677, "chars": 88, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [18, 24], "ms": 1091}
+{"id": 3, "round": 1, "http": 200, "first": 420, "sentence": 444, "tokens": 678, "prompt": 661, "chars": 23, "flags": [0, 0, 0, 1, 0, 1, 0], "copied": [0], "ms": 650}
+{"id": 6, "round": 1, "http": 200, "first": 565, "sentence": 779, "tokens": 695, "prompt": 662, "chars": 57, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 1018}
+{"id": 17, "round": 1, "http": 200, "first": 566, "sentence": 855, "tokens": 680, "prompt": 657, "chars": 32, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 858}
+{"id": 30, "round": 1, "http": 200, "first": 472, "sentence": 1015, "tokens": 696, "prompt": 666, "chars": 40, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [4], "ms": 1016}
+{"id": 35, "round": 1, "http": 200, "first": 491, "sentence": 745, "tokens": 685, "prompt": 663, "chars": 32, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [19], "ms": 748}
+{"id": 14, "round": 1, "http": 200, "first": 601, "sentence": 894, "tokens": 711, "prompt": 661, "chars": 80, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [4], "ms": 1376}
+{"id": 24, "round": 1, "http": 200, "first": 479, "sentence": 766, "tokens": 678, "prompt": 656, "chars": 35, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 771}
+{"id": 25, "round": 1, "http": 200, "first": 524, "sentence": 684, "tokens": 836, "prompt": 651, "chars": 289, "flags": [1, 1, 0, 0, 1, 1, 0], "copied": [15], "ms": 3832}
+{"id": 37, "round": 1, "http": 200, "first": 504, "sentence": 675, "tokens": 781, "prompt": 668, "chars": 168, "flags": [1, 0, 0, 1, 0, 0, 0], "copied": [7, 0], "ms": 1695}
+{"id": 32, "round": 1, "http": 200, "first": 442, "sentence": 898, "tokens": 696, "prompt": 655, "chars": 67, "flags": [0, 0, 0, 1, 0, 0, 0], "copied": [0], "ms": 1008}
+{"id": 46, "round": 1, "http": 200, "first": 459, "sentence": 984, "tokens": 693, "prompt": 656, "chars": 60, "flags": [0, 0, 0, 1, 1, 1, 0], "copied": [5], "ms": 985}
+{"id": 42, "round": 1, "http": 200, "first": 468, "sentence": 993, "tokens": 719, "prompt": 670, "chars": 76, "flags": [1, 1, 0, 1, 0, 1, 0], "copied": [14, 14], "ms": 1040}
+{"id": 10, "round": 1, "http": 200, "first": 476, "sentence": 653, "tokens": 673, "prompt": 653, "chars": 30, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [24], "ms": 657}
+{"id": 34, "round": 1, "http": 200, "first": 480, "sentence": 853, "tokens": 682, "prompt": 663, "chars": 32, "flags": [1, 1, 0, 1, 1, 0, 0], "copied": [19], "ms": 854}
+{"id": 12, "round": 1, "http": 200, "first": 503, "sentence": 1016, "tokens": 695, "prompt": 661, "chars": 49, "flags": [0, 0, 0, 0, 0, 0, 0], "copied": [0], "ms": 1029}
+{"id": 22, "round": 1, "http": 200, "first": 496, "sentence": 827, "tokens": 678, "prompt": 649, "chars": 47, "flags": [1, 1, 0, 0, 0, 0, 0], "copied": [4], "ms": 1028}
+{"id": 48, "round": 1, "http": 200, "first": 499, "sentence": 722, "tokens": 700, "prompt": 660, "chars": 60, "flags": [0, 0, 0, 1, 1, 0, 0], "copied": [24], "ms": 1030}
+{"id": 28, "round": 1, "http": 200, "first": 495, "sentence": 717, "tokens": 684, "prompt": 659, "chars": 37, "flags": [1, 1, 0, 1, 0, 0, 0], "copied": [4], "ms": 721}

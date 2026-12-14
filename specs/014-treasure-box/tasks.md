@@ -2,6 +2,8 @@
 
 In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
+续接探索实验见[实验进度与下一步](experiment-progress.md)。正式任务验收以本清单和契约为准。
+
 ## 接手必读
 
 1. 依次阅读 [产品场景与 FR](spec.md)、[计划](plan.md)、[探测结论](research.md)、[数据模型](data-model.md)、[探针 P1–P3](contracts/probe.md)、[对话 C1–C3](contracts/conversation.md)、[存储 S1–S2](contracts/storage.md)、[检索设计](retrieval-design.md)、[R9–R11](contracts/retrieval.md) 与 [Q0–Q8](quickstart.md)。数值以对应契约和研究门槛为准。不得从本清单猜测模型已通过。
