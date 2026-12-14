@@ -33,7 +33,7 @@ In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享
 
 ## Phase 0C · 可替换能力的离线核验（仅依赖 T005）
 
-- [ ] T005d 在 MMConversationTests/TreasureProbePolicyTests.swift 先写失败测试，MMProbeCore 内实现仅测试可达的合成决策宿主。按 [P7](contracts/probe.md#p7-能力替换探针) 和执行单验证 trigger、extract、assess、select 的独立替换、自动闭环、权限收紧与版本失效。无网络、无 CLI 扩展、不连接实际存储或播放。此项不能替代 R0、R1、R2 或 T013。
+- [x] T005d 在 MMConversationTests/TreasureProbePolicyTests.swift 先写失败测试，MMProbeCore 内实现仅测试可达的合成决策宿主。按 [P7](contracts/probe.md#p7-能力替换探针) 和执行单验证 trigger、extract、assess、select 的独立替换、自动闭环、权限收紧与版本失效。无网络、无 CLI 扩展、不连接实际存储或播放。此项不能替代 R0、R1、R2 或 T013。
 
 ## Phase 1 · 模型能力与路线决策（依赖 T005，生产实现之前）
 
