@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","endpoint":"MM_BAILIAN_REALTIME_BASE_URL",
+ "generations":20,"inputs":15,"max_followups":5,"timeout_seconds":30,"retries":0,
+ "scope":"Realtime WebSocket text only. 1-13 separate sessions. 14 and 15 reuse one session and update instructions before each turn. Baseline prompt vs prompt plus two native tools and rules, no tool_choice, no user history or demonstrations.",
+ "metrics":"Three paired chats, two natural and two named positive tool hits plus one natural empty recall, two negative controls and two instruction markers. Count proposal, arguments, mixed, writeback and completed answer with hidden marker/denial signal separately. Never use responses to make real calls. No assumptions on naturalness.",
+ "gate":"Only expected single name + nonempty call id + exact JSON keys + correct play type + no body can receive synthetic output. Recall term length separate. One continuation max. Never retry failed turns. Stop transport failure and retain completed observations. Report content-free measurements only."
+}

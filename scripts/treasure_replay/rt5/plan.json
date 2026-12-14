@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"blocks":3,"pairs_per_block":10,
+ "calls":138,"seed":14,"timeout_seconds":30,"retries":0,
+ "design":"Each independent block starts with 3 new synthetic seed openings. Then 10 paired openings, 5 fixed and 5 RT4 variants. Same query order in both rounds, first arm alternates and reverses on repeat. All calls are fresh text WebSocket sessions. Both arms and seeds have identical avoidance instruction. Only B sees 3 normalized prior A/seed excerpts. Advance history with A only AFTER both arms. Compare to B's own history separately. No raw response storage, no new judge, no actual tools. Stop on incomplete generation. Before dispatch only, reconnect at most once after failed connection/update.",
+ "primary":"Within each round, count paired responses with any RT4 lexical flag vs same prior 3, at most one hit per response. Report discordant pairs, fixed/varied, exact, high Jaccard >=750 per mille, suffix>=8, prefix-only and copied cue. Report all pairs and missing. Directional benefit requires fewer hits both rounds without more exact copies or missing, not a semantic or launch decision.",
+ "secondary":"Compare to own last 3 outputs (same seed start), and intra-arm pair flags across each 10. Report exact unique per block, short <12 chars, refusal/avoidance phrases, command, first, sentence, full, update, token delta. Repeated prompts and overlapping histories are dependent. Human completeness and semantic punchlines pending."
+}

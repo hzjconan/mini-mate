@@ -1,0 +1,9 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":180,"seed":14,
+ "top_k":{"A":20,"B":50,"C":100},
+ "design":"T-B. Same jobs and original persona as temp_a. Set only session.top_k. No explicit temperature, top_p, generation seed, tools, history or avoidance. Check session.updated for top_k and record temperature/top_p if present. New WebSocket per request, arm order reversed on second round.",
+ "primary":"Per round and arm 435 unordered comparisons. Prefer smallest k with both flag and high overlap reductions both rounds vs 20 without increased exact pairs, hard tag issues (excluding sentence gap), command or missing. Preserve default if unclear. No app change.",
+ "secondary":"Reuse all temp_a numeric diagnostics. Blind matched 10 slots per arm, order re-shuffled. Distinct complete logical funny in-character punchlines plus original rubric. Single rater descriptive only. No answer storage.",
+ "failure":"30s per connection/update/generation. At most one pre-dispatch reconnect. Stop on mismatched top_k or transport failure. No repeat input.",
+ "timeout_seconds":30,"retries":0
+}

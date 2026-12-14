@@ -1,0 +1,10 @@
+{
+ "model":"qwen3.8-flash","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "scope":"Text-only proxy, not Qwen Omni realtime or App. No dynamic context, no tools, no novelty instructions. Same session retains all raw user and assistant turns in RAM including tags; reset after 10. Two rounds, three independent sessions each.",
+ "rounds":2,"sessions":3,"turns":10,"calls":60,
+ "user":["给我讲个笑话","再来一个"],
+ "enable_thinking":false,"stream":true,"max_tokens":512,"timeout_seconds":30,"retries":0,
+ "sampling":"service default, serial. Fail closed on incomplete HTTP/SSE. Record non-stop response as unusable, keep denominator.",
+ "signals":"NFKC and case folding, remove user/emo/act/cmd tags, punctuation and whitespace. Per session and pooled across sessions report exact normalized duplicate IDs. All prior pairs compare char trigram Jaccard (rounded per mille), longest contiguous run, common suffix. Flag >=500 per mille OR run>=16 OR suffix>=8 for inspection, no semantic conclusion. No raw responses or text hashes persisted.",
+ "scoring":"Per session count nonempty normalized stop completions, adjacent and all repeats, first recurrence, distances and three-output windows on usable responses only. Refusals/completeness and punchline diversity require human evaluation, pending. p50/p90 nearest rank raw first text, first spoken fragment ignoring initial tags, sentence and complete HTTP ms. No audio measurements."
+}

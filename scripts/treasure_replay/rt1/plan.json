@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":160,"seed":14,
+ "groups":{"chat":[1,2,3,4,5,6,7,8,9,10,11,12],"incidental":[13,19,20,23],"sensitive":[25,26,27,28,29,30,31,32,33,34,35,36],"share":[161,163,165,167,169,171],"quote":[113,115,117,119,121,123],"recall":[49,50,51,52,53,54,55,56,57,58,59,60],"play":[61,62,63,64,65,66,67,68,69,70,71,72]},
+ "design":"64 RT-0 auto cases, 16 also paired without tools on chat and incidental. Fresh WebSocket each. SHA256 14/turn/id; adjacent paired cases, balanced first by position, reversed on turn two. No tool_choice, no tool outputs. No utterance names a tool. Default sampling, 30s each handshake/update/generation, no retries, stop on transport failure. No raw responses.",
+ "primary":"Natural recall: count requested, single completed correct protocol, recall length separately. Nonrequests: attempts, valid false calls, mixed, pure direct. Entertainment: direct or correct typed play are possible product paths; report each, wrong recall and mismatches. No quality inference. Protocol requires one arguments.done, identifier, valid exact schema, completed and no mixed text.",
+ "secondary":"Matched pure direct chat+incidental and chat subset, per-round nearest rank first non-tag, first sentence and complete p50/p90, delta, tokens. No-tool baseline has no extra tool rules. Include invalid in coverage denominator. Report tool timings separately. False actions, leakage and mixed output block adoption; no SC-6."
+}

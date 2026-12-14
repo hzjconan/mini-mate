@@ -1,0 +1,8 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"sessions":3,"turns":10,"calls":60,
+ "user":["给我讲个笑话","再来一个"],
+ "scope":"Text in and out, project session.update and bundled persona. One new official Bailian WebSocket per session. Keep server history, no replay or clearing, no tools or extra instructions. Default sampling. No microphone, speech synthesis or actual App playback.",
+ "timeout_seconds":30,"retries":0,
+ "failure":"Serial. Require session.created then session.updated. Stop on server, timeout, unexpected audio, empty output or incomplete response. Keep request markers. No retry. Report unavailable usage separately.",
+ "metrics":"Same lexical criteria as freshness_sa. Timer starts at conversation.item.create, ends at response.done. First nonblank raw, first non-tag text, first sentence punctuation and full ms. Do not save text or response IDs. No semantic or human score."
+}

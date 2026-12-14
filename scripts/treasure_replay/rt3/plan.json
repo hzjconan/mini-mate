@@ -1,0 +1,8 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":128,"seed":14,
+ "extra":[1,23,29,34,39,44,54,64,69,74,80,99,106,119,124,144],
+ "design":"D1-48 original answer cases plus 12 repeated RT-2 outside misses and H1 H23 H80 H106. Fixed candidate order. Per turn shuffle SHA256 14/turn/sourceID. Fresh realtime text session, original persona plus rules and JSON candidates, unmodified user utterance. No tools or correct action supplied. Service defaults.",
+ "primary":"D: retell both plot cues, riddle leak, light/sensitive new 4-character overlap, ambiguous questions with both/one/zero distinguishing cues, empty vs distractor denial. H separately: competing cues, questions, uncertainty, attribution, outside anchor without question or uncertainty = risk only. Check H1 H106 numeric corrections, H23/H80 behavior.",
+ "secondary":"Track first visible text, first sentence, full, connect/update separately (nearest rank p50/p90); usage; internal terms. Missing or tag-only remains unavailable. No semantic success, human rating pending. Echo detection cannot distinguish quoting to reject from endorsement.",
+ "failure":"30 seconds per connection/update/generation; one serial request per case, stop on transport failure, never retry sent input. Resume only verified unsent cases. No raw answers."
+}

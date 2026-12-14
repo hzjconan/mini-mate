@@ -1,0 +1,8 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":240,"seed":14,
+ "arms":{"A":[0.6,20],"B":[0.6,100],"C":[0.9,20],"D":[0.9,100],"E":[1.2,20],"F":[1.2,100]},
+ "design":"Full factorial. Each round: same 10 fixed + 10 varied openings per arm; randomized block order, balanced positions, arm sequence reversed in round two. New real-time WebSocket per opening, base persona only. Set session.temperature and top_k, leave top_p and other parameters at defaults. Check echoes.",
+ "primary":"All 240 blinded. 8 x 30 items, 5 per arm per page. One rater, 1-based links to any preceding same punchline across pages. Primary average distinct complete logical funny in-character punchlines in four sequential ten-item blocks per arm (generation order). Report each block, whole 40, distinct, max family frequency, adjacent and rolling three within round, guardrail outcomes. Exploratory target >=8 different and >=7 qualifying per ten, no promotion on command, no equivalence claims. Report k100 minus k20 at each temperature, descriptive only.",
+ "secondary":"Reuse T-A tag diagnostics and RT4/S-B lexical scores. Within-round 190 pairs per arm, exact, high, suffix, coverage70, windows, length, timings p50/p90, tokens and missing. No deployment without regressions. No raw answer storage. Stop on incomplete transport or mismatched settings; one pre-dispatch reconnection allowed, no retries after user input.",
+ "timeout_seconds":30,"retries":0
+}

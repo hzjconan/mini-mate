@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":60,"seed":14,
+ "design":"One text request per fresh session with S-A original session.update. 15 fixed + 15 varied each round. Within a round each varied query appears once. Interleave matched blocks, reverse order in round 2. Default sampling. No history, tools or novelty cues.",
+ "primary":"Within-arm per-round unordered pairs among usable replies. S-A similarity: rounded trigram Jaccard >=500/1000 OR common run >=16 OR common suffix >=8. Exact equality separately. Also report affected replies, maximum direct neighbours, nearest preceding match within three and across rounds same vs different variant. Never treat pairs as independent.",
+ "secondary":"Common prefix >=8, common suffix >=8, high overlap (Jaccard >=750), prefix-only flag (common run equals prefix, no suffix>=8 and Jaccard<500). Flag repeated opening wording if within-arm signal in both rounds. Human joke completeness and semantic repetition pending. Response times nearest rank p50/p90. Retain only numeric scores, no text, hashes of answers or real user data.",
+ "failure":"30 seconds per connect, update and generation. No retries. Stop on transport failure. Only resume unsent if prior lexical comparisons remain possible. Non-completed and tag-only responses are not credited as novel."
+}

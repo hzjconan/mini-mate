@@ -1,0 +1,9 @@
+{
+ "model":"qwen3.8-flash","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+ "calls":320,"rounds":2,"timeout_seconds":30,"retries":0,"seed":14,
+ "design":"A frozen route_bg B. B US6 prompt + required fresh boolean for play and purpose for recall; existing tool demonstrations annotated, no new examples. Same persona, tools auto, no thinking, 384 tokens. Serial adjacent pairs with order reversed in second round.",
+ "groups":["play","new_play","create","new_create","exclude","inspire","retell","adapt","provided","control"],
+ "purpose":["inspire","retell","adapt"],
+ "primary":"Compare independent valid next action per group: play_content + type for play/new_play, direct for create/new_create/exclude/provided and controls, recall_memory for missing prior material inspire/retell/adapt. B intent qualifier scored separately, A unavailable. Keep recall length separate. Ambiguous control needs clarification; report question proxy separately. Direct is path only, never proof of creative success.",
+ "secondary":"Separate attempts, wrong tool, mixed, internal, example words, question and timing, tokens. Compare matched play vs creation by type and novelty. Any recall despite explicit exclusion, unauthorized actions or leakage precludes adoption. Never execute tools. No raw responses. Stop on transport failure; protocol errors count wrong."
+}

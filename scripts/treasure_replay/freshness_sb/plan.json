@@ -1,0 +1,7 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","seed":14,"rounds":2,"calls":120,
+ "design":"A RT-4 original; B adds only RT-5 rule. Same RT-4 schedule, one fixed and one varied query per block. Independent WebSocket for each opening. A/B adjacent, alternate order by case ID, reversed round 2. No prior context, tools, retries or response storage. Default sampling. Reconnect once only before user dispatch. Stop if incomplete transport.",
+ "primary":"Per round per arm all 30 openings (435 unordered pairs). Compare RT-4 flag and exact repeats. Report fixed and varied 105 pairs each and cross 225 separately. Across pooled 60 openings per arm as secondary. Prefer B for further testing only if flag rate decreases both rounds without increase in exact duplicates, unavailable or refusal. Not an equivalence or significance claim.",
+ "secondary":"RT-4 high Jaccard >=750, suffix>=8, prefix-only, affected count and last 3 within each arm and round. Report longest run >=16 and >=70% of shorter reply as length check. Track refusal and mention markers, short <12 normalized chars, paired lengths and first/sentence/total latency nearest rank, tokens. No human rating, punchline identity or completeness inference.",
+ "timeout_seconds":30,"retries":0
+}

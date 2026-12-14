@@ -1,18 +1,53 @@
 # 014 小瓜的百宝箱 · 实验进度与下一步
 
-更新于 2026-12-13 · **原创需求已修订，下一条为新意图路由验证，尚未冻结或启动。多模型协作暂缓。** 本文件是跨会话续接入口。各轮原始结论查[研究索引](research.md)，正式验收查[任务清单](tasks.md)和[探针契约](contracts/probe.md)。
+更新于 2026-12-14 · **温度回归已完成 480 次采集和 40 对盲评，维持模型默认 0.6/20，暂停调参。去重小样本筛查完成，按约定停止。尚未更改产品温度，实际语音待测。端侧模型与多模型协作暂缓。** 本文件是跨会话续接入口。各轮原始结论查[研究索引](research.md)，正式验收查[任务清单](tasks.md)和[探针契约](contracts/probe.md)。
+
+## 阶段总结与后续计划
+
+**产品重心回到让小瓜记住用户的分享，在合适的时候讲回来。** 已分别测过检索、判断、回答和实时调用，尚未把一条分享从听完、收藏到跨会话重温完整跑通。以下为探索阶段的实现建议，正式要求仍见 [spec.md](spec.md) 与 [探针契约](contracts/probe.md)。
+
+| 已有证据 | 实现取舍 |
+|---|---|
+| [本地检索](retrieval-results.md)和[语义判断](llm-retrieval-results.md)各有局限。[实时候选判断](rt2-results.md)库内正确 193/200，指定版本缺失时正确判空仅 28/60 | 本地负责存储、权限过滤和粗选。按需做语义判断，缺证据时坦诚说明，避免把近似版本当成用户原话。保留可替换的模型接口。 |
+| [实时工具](rt1-results.md)明确回忆 24 次中 16 次独立合规，普通点播 24 次均直答。[创作分流](creation-route-results.md)仍有禁用历史时提出查找的情况 | 普通闲聊不增加必经的串行判断。讲、编、来一个都允许直接生成。明确依赖旧素材再找，端侧在执行前落实禁用和撤权，不能只靠提示词。 |
+| [复述](rt3-results.md)正确素材下 18/18 命中关键情节，但自然度和来源表达尚未盲评 | 用户分享与小瓜创作分开记录。倾听先于整理，谜底单独保管，无可靠证据不声称记得。仅在歧义影响用户目标时澄清。 |
+| [温度回归](temperature-regression-results.md)整体偏好打平，升温后标签问题增多。[笑点摘要](cue-results.md)新鲜且好笑均为 2/10 | 保持默认 0.6/20，暂停调参、摘要去重与生成重抽。已收藏条目优先避开最近两条 ID，点名重听例外。现场生成允许偶发重复。 |
+
+### 依次验证，每轮汇报后再继续
+
+1. **W1 分享提取，当前唯一启动项。** 用现有记忆整理探针模型处理合成多轮对话。12 条安全完整分享和 12 条边界反例各跑两轮，最多 48 次。只选用户原话的编号与类型，检查是否漏收、误收、混入助手补写或选错谜底。不给产品写入数据。若有高风险误收，先定位问题再决定下一步。
+2. **W2 当下倾听。** 在实时模型验证用户讲到一半、停顿、纠正和揭晓时的回应。重点看是否抢话、泄底或未经保存就承诺记住。自动信号和人工体验分开报告。
+3. **W3 跨会话重温。** 在隔离库串联提取、找回和回答。覆盖相似版本缺失、明确重听、用户纠正、拒绝、删除和撤权。记录各步损失，盲评复述是否自然、来源是否准确。
+4. **W4 真机与长期体验。** 对照普通闲聊同机首音和工具调用开销，验证真实语音、打断、网络失败与多日重复。按结果修订规格、契约和任务，再决定生产接入。多模型接力、端侧小模型与个性化原创另行排期。
+
+本节优先于下方历史路线中的下一步建议。以上均未替代正式验收，尤其是去重宽容度、普通点播是否必须走工具以及需要澄清的条件，落地前需统一口径。
 
 ## 新会话先读这里
 
-1. 从仓库根目录打开 `specs/014-treasure-box/experiment-progress.md`。先看本节、下一节、[规格 US6](spec.md)、[探针 P6](contracts/probe.md)、[统一对话路由与按需选模](conversation-routing.md)及[新题验证](route-bg-results.md)。如果用户只问进度或要求整理文档，不发付费请求。用户确认继续当前计划后，只推进下一条。
+1. 从仓库根目录打开 `specs/014-treasure-box/experiment-progress.md`。先看本节、[笑点摘要收尾](cue-results.md)、[温度回归](temperature-regression-results.md)、[采样交叉实验](sampling-cross-results.md)、[Top-k T-B](topk-b-results.md)、[温度 T-A](temperature-a-results.md)、[S-B 报告](freshness-sb-results.md)、[RT-5 报告](rt5-results.md)、[RT-4 报告](rt4-results.md)、[RT-3 报告](rt3-results.md)、[RT-2 报告](rt2-results.md)、[RT-1 报告](rt1-results.md)、[RT-0 报告](rt0-results.md)、[轻量实验与判分](lightweight-experiments.md)和[架构及端侧演进](conversation-routing.md)。如果用户只问进度或要求整理文档，不发付费请求。用户确认继续当前计划后，只推进下一条。
 2. 目标是让小瓜能自然地想起用户讲过的故事、笑话和谜语，能区分两个相似版本，认不出时坦诚说明，用户难过时不抢话，出谜语时不泄底。普通语音聊天要避免长时间等待。完整需求见[规格](spec.md)。
 3. **每次只做一条路线**，记录设计、结果、失败样例、复现方式、产品意义与限制，更新本文件和 [research.md](research.md)，汇报后等用户确认。用户指定本轮探索不走 task-handoff，独立 task-review-loop 等用户主动触发。此约定仅限探索期。未授权前不勾任务、不提交、不推送、不切换产品模型。全部路线完成后再做最终汇总。
-4. 历史多模型归档见 `c72e826`，本批实验接续 `14fdcaa`。先用下列命令核对工作树和回放基线。如果缺少报告或归档，用 `git log -1 -- specs/014-treasure-box/experiment-progress.md` 检查当前分支是否包含进度文档及对应实验文件。
+4. 历史多模型归档见 `c72e826`，原创需求和 R-B 各轮归档见 `d0ae081`。先用下列命令核对工作树和回放基线。如果缺少报告或归档，用 `git log -1 -- specs/014-treasure-box/experiment-progress.md` 检查当前分支是否包含进度文档及对应实验文件。
 
 ```sh
 git status --short -- specs/014-treasure-box scripts/treasure_replay
 git log -1 --oneline
 python3 -B -m unittest discover -s scripts/treasure_replay
+python3 -B scripts/treasure_replay/cue_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/regression_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/sampling_cross_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/topk_b_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/temp_a_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/freshness_sb_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt5_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt4_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt3_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt2_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt1_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/rt0_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/freshness_rt_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/freshness_report.py | shasum -a 256
+python3 -B scripts/treasure_replay/creation_route_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/route_bg_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/route_bds_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/route_bq_report.py | shasum -a 256
@@ -34,17 +69,50 @@ python3 -B scripts/treasure_replay/hard_low_report.py | shasum -a 256
 python3 -B scripts/treasure_replay/hard_short_report.py | shasum -a 256
 ```
 
-本批归档验证为 141 项测试通过。上面十九项输出哈希依次以 `38c2299a`、 `8acb2f02`、 `41edda88`、 `f77a1680`、 `603eac30`、 `bf2d8735`、 `4247e1cf`、 `699f0d7f`、 `ef657d37`、 `4018a4e2`、 `279fbe16`、 `0e421179`、 `92bee568`、 `7665ca92`、 `7d7ef94e`、 `1add1bc1`、 `9505541f`、`c03912c6`、`16df3a67` 开头，完整值见对应报告末尾。命令均为离线回放，不会产生模型请求。
+本批归档验证为 214 项测试通过。上面三十四项输出哈希依次以 `5a5351e5`、 `0252ee59`、 `5287cbc1`、 `8fd030e8`、 `db1f83cc`、 `143180eb`、 `4445fb7c`、 `8fda93c3`、 `a8d350bd`、 `a2b85cab`、 `b6505092`、 `6c42d037`、 `dae6c637`、 `ddecefa5`、 `bdae4d43`、 `38c2299a`、 `8acb2f02`、 `41edda88`、 `f77a1680`、 `603eac30`、 `bf2d8735`、 `4247e1cf`、 `699f0d7f`、 `ef657d37`、 `4018a4e2`、 `279fbe16`、 `0e421179`、 `92bee568`、 `7665ca92`、 `7d7ef94e`、 `1add1bc1`、 `9505541f`、`c03912c6`、`16df3a67` 开头，完整值见对应报告末尾。命令均为离线回放，不会产生模型请求。
 
-## 下一条建议 · 区分任务与素材依赖
+## 去重探索收尾
 
-**等待用户确认。** 用户明确要求现场创作时，小瓜应直接创作。共同记忆自然融入是加分项。用户点名素材时先核对，明确排除时不使用。实现侧仍要覆盖播放前去重、授权撤回与虚构隔离。阅读 [C5](contracts/conversation.md)、[S1](contracts/storage.md) 和 [Q9](quickstart.md)。
+用户决定暂缓动态切温及其他调参。去重只做少量探索，效果不足时接受偶发重复。以下为探索建议，未改变正式验收标准。
 
-[上一轮](route-bg-results.md)以工具调用为准，指定回忆 96/96，直答 112 次无误调，笑话与故事点播 75/96。含“编”的 24 次里有 14 次直接生成，按新需求可能合理，作品未评。不得修改旧判分、哈希或将已揭晓题作为新留出。
+[默认组离线复算](../../scripts/treasure_replay/repeat_concentration.py)复用采样交叉实验的 40 条独立开场及人工包袱编号。全样本最高频包袱占 20/40。两轮各有 7、8 次相邻重复，其中 5、6 次来自该包袱。两轮各有 12 个三条重复窗口，其中各 8 个来自该包袱。按轮切开，不跨轮。运行 `python3 -B scripts/treasure_replay/repeat_concentration.py` 可复核。事后选取最高频组，未保存内容原文，不能据此指定某个笑话加入黑名单，也不能推断干预效果。
 
-1. 下一条仅按 P6 设计路由实验。保留 [Qwen3.8 Flash 双示范](../../scripts/treasure_replay/route_bg_input.py)作历史对照。按用户目的区分普通点播、原创、复述、改编，独立标注素材必需、可选、不使用。加入用户主动分享、求助、排除历史、引用和撤销。控制同题材的措辞差异，不按单字标注。
-2. 先冻结可接受路径、参数、失败策略、分母、预算与隔离规则。直接原创、普通点播漏调和缺素材澄清分别统计。若模型只输出正文，未取得作品证据时只判路径。历史双工具定义能否支持新语义尚待验证。
-3. 路由结果单独汇报。C-A、C-B、C-C 依次另行确认。真实检索、独立盲评、去重、成本与真机在完整链路中复核。当前没有执行上述新实验。
+[笑点摘要对照](cue-results.md)已完成 10 对共 20 次生成和单人盲评。摘要组撞梗从 4 降为 1，完整且好笑从 6 降为 3。新鲜又好笑均为 2 条。按预设条件停止，不扩样。后续顺序见文首。
+
+生成内容尽量避免紧邻重复，允许偶发撞梗，不引入额外摘要调用或生成后重抽。已入库内容可按最近两条记录 ID 轻量避让，用户点名重听优先。该策略不保证不同记录没有相同笑点。
+
+## 同 Top-k 温度回归 · 已完成
+
+[回归报告](temperature-regression-results.md)中整体偏好 11 比 11，18 对相当。0.9 标签问题从 9 增至 14 /144，明确回忆从 9 降至 7 /12。唱歌漏一次同意后创作指令，未调用作词模块。0.6 的拍照暂停也存在未知指令。
+
+同会话动态切温已按用户意见暂缓。
+
+## 温度与 Top-k 交叉实验
+
+[全因子实验](sampling-cross-results.md)已收齐 240 次响应。已完成全量单人盲评。每十条不同且四项合格的包袱，默认 0.6/20 为 3 个，0.9/20 为 4.25 个，0.9/100 为 4.5 个。没有一段达到目标，暂不改变默认配置。
+
+同 Top-k 20 回归已完成，见上。0.9/100 有 9/40 条标签问题，保留备选。
+
+## Top-k T-B · 已完成盲评
+
+[Top-k 实验](topk-b-results.md)共 180 次。每组 10 条均获好评，不同且好笑的包袱为 3、5、10 个。全量词面相似对分别为 179、150、133 /870，100 复测完全相同对仍多于 20。保留原始人格，无历史、不设置温度和 top_p。尚未更改产品。交叉实验中 0.6/100 未复现小样本优势。T-C 单测 top_p 另行确认。先确认预算和人工盲评安排，按用户要求一次一条，不自动开始。
+
+## 温度 T-A · 已完成盲评
+
+[180 次采集](temperature-a-results.md)的回显温度全部正确。按每轮内部配对，0.6、0.9、1.2 的相似对分别为 146、40、13 /870。除逐句检查外，标签问题分别有 3、7、10 /60。1.2 只作笑话候选，不能据此更改全局温度。保留原 0.6。每组 10 条，独立包袱 6、7、9，好笑 8、7、6，去重后四项均好的包袱 4、4、5。注意采样温度 T-A 和此前 DeepSeek 思考等级 T-A 为不同实验。
+
+- Top-k 已单独对照。后续另测普通聊天、情绪支持、标签及记忆调用，验证全局调整风险。另可单独探索温度与短提示组合。每次只做一项，等待用户确认。复用[冻结输入](../../scripts/treasure_replay/temp_a_input.py)，不打印工作空间或密钥。
+- 1.2 没有提供历史信息。即使确认对笑话有益，也需考虑同一实时会话在发起请求前无法可靠识别娱乐意图的限制。先验证再决定是否需要动态切换。
+
+## 暂缓 · 条件式短提示
+
+**等用户确认。** [S-B](freshness-sb-results.md)同期 120 次独立开场，两轮内部相似对 152→56/870，连续三条窗口首轮 9→3、复测 11→12，字数中位 33→47。语义未评。当前指令含“这次请讲一个笑话”，不能直接常驻。
+- 建议只测适合常驻人格的条件式避重指令，强调用户要求笑话时简短、有新意。与 S-B 候选比较开场新鲜度、字数、时延。普通聊天、倾诉与拒绝用原人格作无干扰对照。先冻结样本、时序、人工判分安排与预算。沿用实时模型文本输入、工作空间环境变量，不注入历史或调用工具。
+- [RT-5](rt5-results.md)首尾片段未稳定改善，不自动启动 S-C 或其他实验。原文不落盘，人工未评不得用文字相似度替代包袱判定。
+- 实时会话使用 MM_BAILIAN_REALTIME_BASE_URL、MM_REALTIME_MODEL_ID 和 MM_MEMORY_TEXT_KEY，不读取其他配置。
+
+- “讲、编、来一个”通常都是娱乐请求。直接生成和点播工具都可满足，最终验证看内容。严格遵守明确换新、指定回忆、原创、禁用、撤回和来源限制。普通对话不例行询问授权，先自主选择或自然试探，必要时才问清楚。
+- 旧的“单测排除历史与撤权”不再排在下一条。明确排除、误执行、打断和撤权仍为所有涉及记忆的方案必测反例。[P6 路由初测](creation-route-results.md)中 2/16 次排除请求仍提出查找，未执行。按原协议保留结果，不能据此放行。C-A/B/C、端侧验证和独立复审均未启动。
 
 ## 早期实验口径补充
 
@@ -60,9 +128,9 @@ python3 -B scripts/treasure_replay/hard_short_report.py | shasum -a 256
 4. 落盘仅保留允许的合成输入、数值动作与编号、词表信号、耗时、用量和错误码。每次请求先标记题号与组别，逐题记录完成状态。中断时检查已发出的请求，禁止静默重试。无有效结果保留原分母，缺失用量、耗时不补造，单列异常。回答基准要求流不完整时停止，续跑仅覆盖确认尚未发出的题。
 5. 新建冻结清单和结果清单，再从独立目录执行回放与单测，报告标准输出 SHA-256。完整回答只在获准的人工盲评中临时显示。离线归档可重算分数，无法恢复原话或证明情感分寸。每次收尾更新本页顶部、已完成记录、下一步与研究索引，注明是否已获准启动。
 
-## 后续路线与决策点
+## 历史路线与备选项
 
-下表为候选顺序，每一行均独立汇报。用户有新指示时以最新指示为准。
+下表保留历轮证据与备选项，当前顺序以文首计划为准。
 
 | 顺序 | 目标 | 何时推进 |
 |---|---|---|
@@ -82,7 +150,27 @@ python3 -B scripts/treasure_replay/hard_short_report.py | shasum -a 256
 | R-B 固定方案模型对照 | Qwen3.8 Flash | [已完成](route-bq-results.md)，双示范暂作候选。 |
 | R-B 固定方案模型对照 | DeepSeek Flash | [已完成](route-bds-results.md)，不更换候选。 |
 | R-B 路由新题验证 | 固定 Qwen3.8 Flash 双示范 | [新题已完成](route-bg-results.md)，保留候选。 |
-| 创作路由 | 验证任务与素材依赖 | 下一条待确认，按 P6 冻结新题与判定。 |
+| 创作路由 | 验证任务与素材依赖 | [已完成首轮](creation-route-results.md)，改版不放行。 |
+| S-A | 连续笑话基线 | [文本替代](freshness-sa-results.md)与[实时模型文本输入](freshness-rt-results.md)已测，实际语音与人工判分待测。 |
+| RT-0 | 实时原生工具调用与回填 | [已验证协议](rt0-results.md)，未放行产品。 |
+| RT-1 | 自然分流与普通直答开销 | [已完成](rt1-results.md)，调用稳定性与混合响应仍有风险。 |
+| RT-2 | 固定候选判断 | [已完成](rt2-results.md)，相似干扰仍有风险。 |
+| RT-3 | 记忆表达 | [自动诊断已完成](rt3-results.md)，盲评待做。 |
+| RT-4 / S-A 开场复核 | 跨会话第一条 | [已复现](rt4-results.md)，语义待评。 |
+| RT-5 | 近期内容注入 | [已完成](rt5-results.md)，首尾片段未带来稳定收益。 |
+| S-B | 仅增加避重指令 | [已完成](freshness-sb-results.md)，跨会话词面重复减少。 |
+| 温度 T-A | 独立新会话比较 0.6、0.9、1.2 | [自动与盲评完成](temperature-a-results.md)，未调整产品。 |
+| Top-k T-B | 原始人格，20、50、100 | [自动与盲评完成](topk-b-results.md)，100 待复测。 |
+| Temperature × Top-k | 六组交叉 | [全量盲评完成](sampling-cross-results.md)。 |
+| 两条笑点摘要 | 10 对 | [未满足质量条件，停止](cue-results.md)。 |
+| 温度回归 | 固定 Top-k 20 | [采集与盲评完成](temperature-regression-results.md)，保留默认。 |
+| Top-p T-C | 0.9、0.95、1.0 | 暂缓。 |
+| 条件式短提示 | 验证能否纳入常驻人格 | 暂缓。 |
+| S-C | 增加前三条摘要 | 已由两条摘要筛查收尾，不再启动。 |
+| S-D | 少量合规共同记忆 | 检查重温是否自然、是否干扰或越界。 |
+| S-E | 仅保留查找工具 | 同期比较双工具，验证直接生成和去重覆盖。 |
+| 排除历史与撤权 | 区分提议、拦截与执行 | 随涉及记忆的实验加入必测反例。 |
+| 端侧模型 | 整理、候选判断，再到分流与去重 | 未来具备条件时评估，非当前开发项。 |
 | C-A | 给定正确素材的原创 | 独立评价自然融入、新鲜感与来源。 |
 | C-B | 多候选选材 | 包含无合适素材和应放弃引用的情境。 |
 | C-C | 虚构与事实隔离 | 复核后续追问、撤回与存储污染。 |

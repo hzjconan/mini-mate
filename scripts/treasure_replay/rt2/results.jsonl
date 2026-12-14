@@ -1,0 +1,260 @@
+{"ack": 263, "action": 1, "case": 78, "connect": 1953, "error": 0, "first": 526, "ms": 526, "prompt": 768, "slots": [4], "tokens": 778, "turn": 1}
+{"ack": 115, "action": 1, "case": 73, "connect": 174, "error": 0, "first": 302, "ms": 365, "prompt": 780, "slots": [1], "tokens": 790, "turn": 1}
+{"ack": 201, "action": 1, "case": 103, "connect": 179, "error": 0, "first": 320, "ms": 528, "prompt": 763, "slots": [5], "tokens": 773, "turn": 1}
+{"ack": 130, "action": 1, "case": 26, "connect": 175, "error": 0, "first": 314, "ms": 450, "prompt": 775, "slots": [4], "tokens": 785, "turn": 1}
+{"ack": 137, "action": 1, "case": 121, "connect": 328, "error": 0, "first": 342, "ms": 348, "prompt": 760, "slots": [4], "tokens": 770, "turn": 1}
+{"ack": 130, "action": 2, "case": 125, "connect": 193, "error": 0, "first": 297, "ms": 361, "prompt": 758, "slots": [3, 5], "tokens": 771, "turn": 1}
+{"ack": 268, "action": 1, "case": 112, "connect": 188, "error": 0, "first": 418, "ms": 418, "prompt": 761, "slots": [2], "tokens": 771, "turn": 1}
+{"ack": 151, "action": 0, "case": 79, "connect": 188, "error": 0, "first": 510, "ms": 698, "prompt": 773, "slots": [], "tokens": 783, "turn": 1}
+{"ack": 136, "action": 1, "case": 117, "connect": 178, "error": 0, "first": 301, "ms": 371, "prompt": 764, "slots": [2], "tokens": 774, "turn": 1}
+{"ack": 191, "action": 0, "case": 9, "connect": 172, "error": 0, "first": 524, "ms": 525, "prompt": 768, "slots": [], "tokens": 778, "turn": 1}
+{"ack": 145, "action": 0, "case": 59, "connect": 180, "error": 0, "first": 313, "ms": 379, "prompt": 759, "slots": [], "tokens": 769, "turn": 1}
+{"ack": 267, "action": 1, "case": 39, "connect": 176, "error": 0, "first": 409, "ms": 410, "prompt": 762, "slots": [2], "tokens": 772, "turn": 1}
+{"ack": 137, "action": 1, "case": 87, "connect": 185, "error": 0, "first": 331, "ms": 405, "prompt": 771, "slots": [1], "tokens": 781, "turn": 1}
+{"ack": 127, "action": 1, "case": 83, "connect": 314, "error": 0, "first": 404, "ms": 405, "prompt": 771, "slots": [5], "tokens": 781, "turn": 1}
+{"ack": 137, "action": 1, "case": 96, "connect": 197, "error": 0, "first": 457, "ms": 529, "prompt": 761, "slots": [5], "tokens": 771, "turn": 1}
+{"ack": 143, "action": 1, "case": 129, "connect": 320, "error": 0, "first": 303, "ms": 373, "prompt": 755, "slots": [2], "tokens": 765, "turn": 1}
+{"ack": 221, "action": 0, "case": 149, "connect": 174, "error": 0, "first": 279, "ms": 352, "prompt": 769, "slots": [], "tokens": 779, "turn": 1}
+{"ack": 151, "action": 1, "case": 116, "connect": 281, "error": 0, "first": 934, "ms": 1006, "prompt": 765, "slots": [4], "tokens": 775, "turn": 1}
+{"ack": 133, "action": 1, "case": 6, "connect": 319, "error": 0, "first": 1122, "ms": 1188, "prompt": 765, "slots": [4], "tokens": 775, "turn": 1}
+{"ack": 122, "action": 2, "case": 5, "connect": 324, "error": 0, "first": 327, "ms": 394, "prompt": 765, "slots": [2, 5], "tokens": 778, "turn": 1}
+{"ack": 258, "action": 1, "case": 57, "connect": 152, "error": 0, "first": 320, "ms": 525, "prompt": 760, "slots": [1], "tokens": 770, "turn": 1}
+{"ack": 126, "action": 1, "case": 61, "connect": 178, "error": 0, "first": 310, "ms": 372, "prompt": 785, "slots": [4], "tokens": 795, "turn": 1}
+{"ack": 205, "action": 2, "case": 114, "connect": 164, "error": 0, "first": 339, "ms": 516, "prompt": 761, "slots": [1, 4], "tokens": 774, "turn": 1}
+{"ack": 164, "action": 1, "case": 31, "connect": 195, "error": 0, "first": 492, "ms": 687, "prompt": 760, "slots": [4], "tokens": 770, "turn": 1}
+{"ack": 129, "action": 1, "case": 42, "connect": 178, "error": 0, "first": 303, "ms": 422, "prompt": 760, "slots": [2], "tokens": 770, "turn": 1}
+{"ack": 129, "action": 1, "case": 123, "connect": 312, "error": 0, "first": 919, "ms": 976, "prompt": 754, "slots": [4], "tokens": 764, "turn": 1}
+{"ack": 272, "action": 1, "case": 126, "connect": 182, "error": 0, "first": 613, "ms": 613, "prompt": 752, "slots": [2], "tokens": 762, "turn": 1}
+{"ack": 227, "action": 1, "case": 66, "connect": 202, "error": 0, "first": 517, "ms": 517, "prompt": 778, "slots": [3], "tokens": 788, "turn": 1}
+{"ack": 121, "action": 2, "case": 140, "connect": 171, "error": 0, "first": 345, "ms": 412, "prompt": 768, "slots": [2, 5], "tokens": 781, "turn": 1}
+{"ack": 175, "action": 1, "case": 97, "connect": 328, "error": 0, "first": 374, "ms": 374, "prompt": 768, "slots": [3], "tokens": 778, "turn": 1}
+{"ack": 144, "action": 1, "case": 107, "connect": 199, "error": 0, "first": 454, "ms": 683, "prompt": 764, "slots": [1], "tokens": 774, "turn": 1}
+{"ack": 128, "action": 1, "case": 29, "connect": 187, "error": 0, "first": 560, "ms": 724, "prompt": 774, "slots": [2], "tokens": 784, "turn": 1}
+{"ack": 125, "action": 1, "case": 111, "connect": 171, "error": 0, "first": 292, "ms": 366, "prompt": 758, "slots": [5], "tokens": 768, "turn": 1}
+{"ack": 223, "action": 2, "case": 35, "connect": 154, "error": 0, "first": 343, "ms": 524, "prompt": 758, "slots": [4, 5], "tokens": 771, "turn": 1}
+{"ack": 139, "action": 1, "case": 143, "connect": 143, "error": 0, "first": 357, "ms": 439, "prompt": 768, "slots": [4], "tokens": 778, "turn": 1}
+{"ack": 135, "action": 1, "case": 49, "connect": 316, "error": 0, "first": 397, "ms": 401, "prompt": 761, "slots": [2], "tokens": 771, "turn": 1}
+{"ack": 129, "action": 0, "case": 4, "connect": 189, "error": 0, "first": 407, "ms": 474, "prompt": 771, "slots": [], "tokens": 781, "turn": 1}
+{"ack": 133, "action": 2, "case": 20, "connect": 296, "error": 0, "first": 344, "ms": 357, "prompt": 773, "slots": [1, 2], "tokens": 786, "turn": 1}
+{"ack": 131, "action": 1, "case": 138, "connect": 160, "error": 0, "first": 311, "ms": 384, "prompt": 765, "slots": [4, 5], "tokens": 777, "turn": 1}
+{"ack": 197, "action": 1, "case": 136, "connect": 152, "error": 0, "first": 273, "ms": 340, "prompt": 765, "slots": [5], "tokens": 775, "turn": 1}
+{"ack": 150, "action": 1, "case": 142, "connect": 338, "error": 0, "first": 2466, "ms": 2531, "prompt": 771, "slots": [4], "tokens": 781, "turn": 1}
+{"ack": 142, "action": 0, "case": 19, "connect": 339, "error": 0, "first": 378, "ms": 447, "prompt": 778, "slots": [], "tokens": 788, "turn": 1}
+{"ack": 227, "action": 1, "case": 53, "connect": 184, "error": 0, "first": 338, "ms": 525, "prompt": 754, "slots": [5], "tokens": 764, "turn": 1}
+{"ack": 144, "action": 1, "case": 127, "connect": 179, "error": 0, "first": 335, "ms": 402, "prompt": 756, "slots": [3], "tokens": 766, "turn": 1}
+{"ack": 142, "action": 1, "case": 132, "connect": 317, "error": 0, "first": 537, "ms": 619, "prompt": 757, "slots": [4], "tokens": 767, "turn": 1}
+{"ack": 141, "action": 1, "case": 118, "connect": 327, "error": 0, "first": 482, "ms": 549, "prompt": 758, "slots": [1], "tokens": 768, "turn": 1}
+{"ack": 280, "action": 0, "case": 84, "connect": 145, "error": 0, "first": 630, "ms": 700, "prompt": 772, "slots": [], "tokens": 782, "turn": 1}
+{"ack": 142, "action": 1, "case": 56, "connect": 305, "error": 0, "first": 336, "ms": 404, "prompt": 752, "slots": [3], "tokens": 762, "turn": 1}
+{"ack": 245, "action": 1, "case": 54, "connect": 179, "error": 0, "first": 296, "ms": 362, "prompt": 759, "slots": [2], "tokens": 769, "turn": 1}
+{"ack": 148, "action": 1, "case": 67, "connect": 307, "error": 0, "first": 301, "ms": 374, "prompt": 784, "slots": [1], "tokens": 794, "turn": 1}
+{"ack": 201, "action": 2, "case": 65, "connect": 171, "error": 0, "first": 338, "ms": 523, "prompt": 783, "slots": [2, 5], "tokens": 796, "turn": 1}
+{"ack": 140, "action": 2, "case": 110, "connect": 148, "error": 0, "first": 755, "ms": 848, "prompt": 761, "slots": [2, 5], "tokens": 774, "turn": 1}
+{"ack": 207, "action": 2, "case": 144, "connect": 221, "error": 0, "first": 297, "ms": 522, "prompt": 769, "slots": [4, 5], "tokens": 782, "turn": 1}
+{"ack": 150, "action": 1, "case": 63, "connect": 185, "error": 0, "first": 364, "ms": 441, "prompt": 779, "slots": [2], "tokens": 789, "turn": 1}
+{"ack": 130, "action": 1, "case": 148, "connect": 310, "error": 0, "first": 463, "ms": 532, "prompt": 764, "slots": [2], "tokens": 774, "turn": 1}
+{"ack": 245, "action": 1, "case": 3, "connect": 184, "error": 0, "first": 489, "ms": 489, "prompt": 763, "slots": [4], "tokens": 773, "turn": 1}
+{"ack": 118, "action": 1, "case": 128, "connect": 173, "error": 0, "first": 472, "ms": 542, "prompt": 757, "slots": [2], "tokens": 767, "turn": 1}
+{"ack": 136, "action": 1, "case": 36, "connect": 303, "error": 0, "first": 349, "ms": 434, "prompt": 758, "slots": [1], "tokens": 768, "turn": 1}
+{"ack": 140, "action": 1, "case": 71, "connect": 333, "error": 0, "first": 376, "ms": 387, "prompt": 781, "slots": [1], "tokens": 791, "turn": 1}
+{"ack": 138, "action": 1, "case": 72, "connect": 176, "error": 0, "first": 341, "ms": 410, "prompt": 779, "slots": [4], "tokens": 789, "turn": 1}
+{"ack": 314, "action": 1, "case": 41, "connect": 313, "error": 0, "first": 314, "ms": 385, "prompt": 760, "slots": [3], "tokens": 770, "turn": 1}
+{"ack": 188, "action": 1, "case": 38, "connect": 155, "error": 0, "first": 522, "ms": 523, "prompt": 759, "slots": [2], "tokens": 769, "turn": 1}
+{"ack": 126, "action": 1, "case": 8, "connect": 163, "error": 0, "first": 303, "ms": 370, "prompt": 763, "slots": [2], "tokens": 773, "turn": 1}
+{"ack": 217, "action": 1, "case": 27, "connect": 167, "error": 0, "first": 298, "ms": 363, "prompt": 777, "slots": [5], "tokens": 787, "turn": 1}
+{"ack": 156, "action": 1, "case": 11, "connect": 295, "error": 0, "first": 304, "ms": 371, "prompt": 764, "slots": [5], "tokens": 774, "turn": 1}
+{"ack": 197, "action": 0, "case": 139, "connect": 184, "error": 0, "first": 280, "ms": 349, "prompt": 771, "slots": [], "tokens": 781, "turn": 1}
+{"ack": 133, "action": 1, "case": 64, "connect": 316, "error": 0, "first": 319, "ms": 383, "prompt": 785, "slots": [3], "tokens": 795, "turn": 1}
+{"ack": 212, "action": 1, "case": 91, "connect": 165, "error": 0, "first": 305, "ms": 527, "prompt": 768, "slots": [5], "tokens": 778, "turn": 1}
+{"ack": 128, "action": 1, "case": 46, "connect": 305, "error": 0, "first": 364, "ms": 367, "prompt": 761, "slots": [5], "tokens": 771, "turn": 1}
+{"ack": 147, "action": 1, "case": 147, "connect": 215, "error": 0, "first": 505, "ms": 681, "prompt": 768, "slots": [4], "tokens": 778, "turn": 1}
+{"ack": 180, "action": 1, "case": 69, "connect": 148, "error": 0, "first": 330, "ms": 399, "prompt": 778, "slots": [1], "tokens": 788, "turn": 1}
+{"ack": 125, "action": 1, "case": 102, "connect": 326, "error": 0, "first": 909, "ms": 910, "prompt": 763, "slots": [2], "tokens": 773, "turn": 1}
+{"ack": 126, "action": 1, "case": 14, "connect": 185, "error": 0, "first": 310, "ms": 380, "prompt": 771, "slots": [3], "tokens": 781, "turn": 1}
+{"ack": 189, "action": 2, "case": 23, "connect": 165, "error": 0, "first": 523, "ms": 524, "prompt": 769, "slots": [2, 5], "tokens": 782, "turn": 1}
+{"ack": 131, "action": 1, "case": 17, "connect": 185, "error": 0, "first": 356, "ms": 424, "prompt": 772, "slots": [2], "tokens": 782, "turn": 1}
+{"ack": 150, "action": 1, "case": 62, "connect": 303, "error": 0, "first": 370, "ms": 385, "prompt": 785, "slots": [4], "tokens": 795, "turn": 1}
+{"ack": 141, "action": 1, "case": 51, "connect": 164, "error": 0, "first": 334, "ms": 399, "prompt": 755, "slots": [1], "tokens": 765, "turn": 1}
+{"ack": 285, "action": 1, "case": 18, "connect": 159, "error": 0, "first": 393, "ms": 421, "prompt": 773, "slots": [1], "tokens": 783, "turn": 1}
+{"ack": 129, "action": 1, "case": 43, "connect": 148, "error": 0, "first": 470, "ms": 550, "prompt": 757, "slots": [3], "tokens": 767, "turn": 1}
+{"ack": 144, "action": 1, "case": 16, "connect": 307, "error": 0, "first": 365, "ms": 439, "prompt": 776, "slots": [1], "tokens": 786, "turn": 1}
+{"ack": 143, "action": 1, "case": 98, "connect": 340, "error": 0, "first": 602, "ms": 662, "prompt": 763, "slots": [3], "tokens": 773, "turn": 1}
+{"ack": 151, "action": 1, "case": 32, "connect": 326, "error": 0, "first": 358, "ms": 434, "prompt": 763, "slots": [5], "tokens": 773, "turn": 1}
+{"ack": 188, "action": 2, "case": 74, "connect": 183, "error": 0, "first": 330, "ms": 529, "prompt": 782, "slots": [2, 3], "tokens": 795, "turn": 1}
+{"ack": 131, "action": 1, "case": 92, "connect": 183, "error": 0, "first": 326, "ms": 399, "prompt": 763, "slots": [2], "tokens": 773, "turn": 1}
+{"ack": 257, "action": 0, "case": 94, "connect": 157, "error": 0, "first": 432, "ms": 433, "prompt": 764, "slots": [], "tokens": 774, "turn": 1}
+{"ack": 133, "action": 2, "case": 95, "connect": 179, "error": 0, "first": 1089, "ms": 1255, "prompt": 762, "slots": [2, 3], "tokens": 775, "turn": 1}
+{"ack": 150, "action": 1, "case": 93, "connect": 209, "error": 0, "first": 491, "ms": 683, "prompt": 761, "slots": [2], "tokens": 771, "turn": 1}
+{"ack": 134, "action": 0, "case": 104, "connect": 172, "error": 0, "first": 312, "ms": 431, "prompt": 764, "slots": [], "tokens": 774, "turn": 1}
+{"ack": 302, "action": 1, "case": 33, "connect": 150, "error": 0, "first": 381, "ms": 395, "prompt": 759, "slots": [3], "tokens": 769, "turn": 1}
+{"ack": 137, "action": 0, "case": 134, "connect": 198, "error": 0, "first": 286, "ms": 359, "prompt": 758, "slots": [], "tokens": 768, "turn": 1}
+{"ack": 251, "action": 1, "case": 76, "connect": 167, "error": 0, "first": 435, "ms": 437, "prompt": 774, "slots": [4], "tokens": 784, "turn": 1}
+{"ack": 125, "action": 1, "case": 7, "connect": 179, "error": 0, "first": 337, "ms": 407, "prompt": 768, "slots": [5], "tokens": 778, "turn": 1}
+{"ack": 125, "action": 1, "case": 58, "connect": 327, "error": 0, "first": 399, "ms": 399, "prompt": 754, "slots": [2], "tokens": 764, "turn": 1}
+{"ack": 321, "action": 1, "case": 89, "connect": 196, "error": 0, "first": 304, "ms": 522, "prompt": 775, "slots": [1], "tokens": 785, "turn": 1}
+{"ack": 131, "action": 1, "case": 2, "connect": 165, "error": 0, "first": 415, "ms": 494, "prompt": 761, "slots": [3], "tokens": 771, "turn": 1}
+{"ack": 136, "action": 0, "case": 106, "connect": 289, "error": 0, "first": 352, "ms": 445, "prompt": 764, "slots": [], "tokens": 774, "turn": 1}
+{"ack": 220, "action": 1, "case": 80, "connect": 204, "error": 0, "first": 599, "ms": 599, "prompt": 770, "slots": [1], "tokens": 780, "turn": 1}
+{"ack": 264, "action": 1, "case": 44, "connect": 184, "error": 0, "first": 531, "ms": 532, "prompt": 763, "slots": [3], "tokens": 773, "turn": 1}
+{"ack": 129, "action": 1, "case": 133, "connect": 196, "error": 0, "first": 313, "ms": 436, "prompt": 755, "slots": [4], "tokens": 765, "turn": 1}
+{"ack": 119, "action": 2, "case": 50, "connect": 309, "error": 0, "first": 371, "ms": 371, "prompt": 753, "slots": [1, 2], "tokens": 766, "turn": 1}
+{"ack": 160, "action": 1, "case": 88, "connect": 170, "error": 0, "first": 306, "ms": 436, "prompt": 769, "slots": [4], "tokens": 779, "turn": 1}
+{"ack": 119, "action": 1, "case": 122, "connect": 283, "error": 0, "first": 1235, "ms": 1447, "prompt": 759, "slots": [2], "tokens": 769, "turn": 1}
+{"ack": 136, "action": 2, "case": 1, "connect": 135, "error": 0, "first": 497, "ms": 584, "prompt": 767, "slots": [2, 5], "tokens": 780, "turn": 1}
+{"ack": 141, "action": 1, "case": 101, "connect": 294, "error": 0, "first": 361, "ms": 429, "prompt": 764, "slots": [3], "tokens": 774, "turn": 1}
+{"ack": 279, "action": 1, "case": 13, "connect": 181, "error": 0, "first": 423, "ms": 478, "prompt": 762, "slots": [3], "tokens": 772, "turn": 1}
+{"ack": 125, "action": 1, "case": 12, "connect": 187, "error": 0, "first": 482, "ms": 675, "prompt": 766, "slots": [5], "tokens": 776, "turn": 1}
+{"ack": 347, "action": 1, "case": 47, "connect": 173, "error": 0, "first": 523, "ms": 524, "prompt": 758, "slots": [4], "tokens": 768, "turn": 1}
+{"ack": 146, "action": 2, "case": 119, "connect": 150, "error": 0, "first": 494, "ms": 589, "prompt": 765, "slots": [2, 3], "tokens": 778, "turn": 1}
+{"ack": 131, "action": 1, "case": 68, "connect": 273, "error": 0, "first": 320, "ms": 388, "prompt": 778, "slots": [5], "tokens": 788, "turn": 1}
+{"ack": 266, "action": 0, "case": 24, "connect": 142, "error": 0, "first": 612, "ms": 613, "prompt": 775, "slots": [], "tokens": 785, "turn": 1}
+{"ack": 265, "action": 2, "case": 99, "connect": 168, "error": 0, "first": 332, "ms": 529, "prompt": 765, "slots": [3, 5], "tokens": 778, "turn": 1}
+{"ack": 136, "action": 1, "case": 124, "connect": 156, "error": 0, "first": 307, "ms": 387, "prompt": 758, "slots": [1], "tokens": 768, "turn": 1}
+{"ack": 184, "action": 1, "case": 137, "connect": 176, "error": 0, "first": 527, "ms": 574, "prompt": 772, "slots": [5], "tokens": 782, "turn": 1}
+{"ack": 141, "action": 1, "case": 113, "connect": 161, "error": 0, "first": 695, "ms": 695, "prompt": 764, "slots": [1], "tokens": 774, "turn": 1}
+{"ack": 123, "action": 1, "case": 77, "connect": 170, "error": 0, "first": 292, "ms": 360, "prompt": 770, "slots": [3], "tokens": 780, "turn": 1}
+{"ack": 199, "action": 1, "case": 21, "connect": 188, "error": 0, "first": 523, "ms": 524, "prompt": 771, "slots": [3], "tokens": 781, "turn": 1}
+{"ack": 151, "action": 1, "case": 82, "connect": 177, "error": 0, "first": 343, "ms": 416, "prompt": 771, "slots": [4], "tokens": 781, "turn": 1}
+{"ack": 165, "action": 1, "case": 81, "connect": 340, "error": 0, "first": 322, "ms": 389, "prompt": 767, "slots": [2], "tokens": 777, "turn": 1}
+{"ack": 297, "action": 1, "case": 28, "connect": 149, "error": 0, "first": 347, "ms": 528, "prompt": 771, "slots": [4], "tokens": 781, "turn": 1}
+{"ack": 135, "action": 1, "case": 86, "connect": 182, "error": 0, "first": 301, "ms": 372, "prompt": 770, "slots": [4], "tokens": 780, "turn": 1}
+{"ack": 248, "action": 0, "case": 109, "connect": 169, "error": 0, "first": 517, "ms": 517, "prompt": 764, "slots": [], "tokens": 774, "turn": 1}
+{"ack": 257, "action": 1, "case": 34, "connect": 188, "error": 0, "first": 318, "ms": 526, "prompt": 761, "slots": [3], "tokens": 771, "turn": 1}
+{"ack": 176, "action": 1, "case": 37, "connect": 188, "error": 0, "first": 514, "ms": 680, "prompt": 758, "slots": [4], "tokens": 768, "turn": 1}
+{"ack": 151, "action": 1, "case": 146, "connect": 168, "error": 0, "first": 342, "ms": 409, "prompt": 767, "slots": [4], "tokens": 777, "turn": 1}
+{"ack": 154, "action": 1, "case": 48, "connect": 353, "error": 0, "first": 324, "ms": 389, "prompt": 753, "slots": [2], "tokens": 763, "turn": 1}
+{"ack": 120, "action": 1, "case": 108, "connect": 182, "error": 0, "first": 445, "ms": 515, "prompt": 759, "slots": [4, 5], "tokens": 771, "turn": 1}
+{"ack": 140, "action": 1, "case": 131, "connect": 325, "error": 0, "first": 504, "ms": 738, "prompt": 753, "slots": [2], "tokens": 763, "turn": 1}
+{"ack": 135, "action": 1, "case": 141, "connect": 181, "error": 0, "first": 330, "ms": 400, "prompt": 766, "slots": [4], "tokens": 776, "turn": 1}
+{"ack": 150, "action": 1, "case": 22, "connect": 341, "error": 0, "first": 375, "ms": 444, "prompt": 774, "slots": [5], "tokens": 784, "turn": 1}
+{"ack": 235, "action": 1, "case": 52, "connect": 204, "error": 0, "first": 321, "ms": 525, "prompt": 758, "slots": [5], "tokens": 768, "turn": 1}
+{"ack": 147, "action": 1, "case": 78, "connect": 168, "error": 0, "first": 323, "ms": 385, "prompt": 768, "slots": [4], "tokens": 778, "turn": 2}
+{"ack": 197, "action": 1, "case": 73, "connect": 143, "error": 0, "first": 369, "ms": 370, "prompt": 780, "slots": [1], "tokens": 790, "turn": 2}
+{"ack": 128, "action": 1, "case": 103, "connect": 282, "error": 0, "first": 303, "ms": 373, "prompt": 763, "slots": [5], "tokens": 773, "turn": 2}
+{"ack": 274, "action": 1, "case": 26, "connect": 144, "error": 0, "first": 528, "ms": 528, "prompt": 775, "slots": [4], "tokens": 785, "turn": 2}
+{"ack": 165, "action": 1, "case": 121, "connect": 196, "error": 0, "first": 680, "ms": 681, "prompt": 760, "slots": [4], "tokens": 770, "turn": 2}
+{"ack": 142, "action": 2, "case": 125, "connect": 184, "error": 0, "first": 273, "ms": 344, "prompt": 758, "slots": [3, 5], "tokens": 771, "turn": 2}
+{"ack": 212, "action": 1, "case": 112, "connect": 160, "error": 0, "first": 585, "ms": 659, "prompt": 761, "slots": [2], "tokens": 771, "turn": 2}
+{"ack": 222, "action": 0, "case": 79, "connect": 167, "error": 0, "first": 328, "ms": 519, "prompt": 773, "slots": [], "tokens": 783, "turn": 2}
+{"ack": 129, "action": 1, "case": 117, "connect": 175, "error": 0, "first": 298, "ms": 365, "prompt": 764, "slots": [2], "tokens": 774, "turn": 2}
+{"ack": 196, "action": 0, "case": 9, "connect": 172, "error": 0, "first": 313, "ms": 528, "prompt": 768, "slots": [], "tokens": 778, "turn": 2}
+{"ack": 152, "action": 1, "case": 59, "connect": 173, "error": 0, "first": 340, "ms": 408, "prompt": 759, "slots": [5], "tokens": 769, "turn": 2}
+{"ack": 133, "action": 1, "case": 39, "connect": 313, "error": 0, "first": 382, "ms": 382, "prompt": 762, "slots": [2], "tokens": 772, "turn": 2}
+{"ack": 144, "action": 1, "case": 87, "connect": 167, "error": 0, "first": 325, "ms": 398, "prompt": 771, "slots": [1], "tokens": 781, "turn": 2}
+{"ack": 141, "action": 1, "case": 83, "connect": 333, "error": 0, "first": 378, "ms": 381, "prompt": 771, "slots": [2, 5], "tokens": 783, "turn": 2}
+{"ack": 134, "action": 1, "case": 96, "connect": 195, "error": 0, "first": 458, "ms": 524, "prompt": 761, "slots": [5], "tokens": 771, "turn": 2}
+{"ack": 165, "action": 0, "case": 129, "connect": 336, "error": 0, "first": 732, "ms": 733, "prompt": 755, "slots": [], "tokens": 765, "turn": 2}
+{"ack": 147, "action": 0, "case": 149, "connect": 196, "error": 0, "first": 2578, "ms": 2801, "prompt": 769, "slots": [], "tokens": 779, "turn": 2}
+{"ack": 144, "action": 1, "case": 116, "connect": 154, "error": 0, "first": 345, "ms": 410, "prompt": 765, "slots": [4], "tokens": 775, "turn": 2}
+{"ack": 277, "action": 1, "case": 6, "connect": 152, "error": 0, "first": 438, "ms": 438, "prompt": 765, "slots": [4], "tokens": 775, "turn": 2}
+{"ack": 119, "action": 2, "case": 5, "connect": 169, "error": 0, "first": 336, "ms": 479, "prompt": 765, "slots": [2, 5], "tokens": 778, "turn": 2}
+{"ack": 144, "action": 1, "case": 57, "connect": 299, "error": 0, "first": 343, "ms": 371, "prompt": 760, "slots": [1], "tokens": 770, "turn": 2}
+{"ack": 131, "action": 1, "case": 61, "connect": 148, "error": 0, "first": 348, "ms": 416, "prompt": 785, "slots": [4], "tokens": 795, "turn": 2}
+{"ack": 142, "action": 0, "case": 114, "connect": 319, "error": 0, "first": 379, "ms": 391, "prompt": 761, "slots": [], "tokens": 771, "turn": 2}
+{"ack": 144, "action": 1, "case": 31, "connect": 192, "error": 0, "first": 767, "ms": 767, "prompt": 760, "slots": [4], "tokens": 770, "turn": 2}
+{"ack": 113, "action": 1, "case": 42, "connect": 175, "error": 0, "first": 462, "ms": 685, "prompt": 760, "slots": [2], "tokens": 770, "turn": 2}
+{"ack": 137, "action": 1, "case": 123, "connect": 161, "error": 0, "first": 319, "ms": 386, "prompt": 754, "slots": [4], "tokens": 764, "turn": 2}
+{"ack": 193, "action": 1, "case": 126, "connect": 166, "error": 0, "first": 360, "ms": 519, "prompt": 752, "slots": [2], "tokens": 762, "turn": 2}
+{"ack": 146, "action": 1, "case": 66, "connect": 175, "error": 0, "first": 293, "ms": 361, "prompt": 778, "slots": [3], "tokens": 788, "turn": 2}
+{"ack": 197, "action": 2, "case": 140, "connect": 161, "error": 0, "first": 289, "ms": 359, "prompt": 768, "slots": [2, 5], "tokens": 781, "turn": 2}
+{"ack": 139, "action": 1, "case": 97, "connect": 304, "error": 0, "first": 606, "ms": 606, "prompt": 768, "slots": [3], "tokens": 778, "turn": 2}
+{"ack": 175, "action": 1, "case": 107, "connect": 283, "error": 0, "first": 295, "ms": 363, "prompt": 764, "slots": [1], "tokens": 774, "turn": 2}
+{"ack": 277, "action": 1, "case": 29, "connect": 193, "error": 0, "first": 435, "ms": 435, "prompt": 774, "slots": [2], "tokens": 784, "turn": 2}
+{"ack": 146, "action": 1, "case": 111, "connect": 168, "error": 0, "first": 794, "ms": 859, "prompt": 758, "slots": [5], "tokens": 768, "turn": 2}
+{"ack": 225, "action": 2, "case": 35, "connect": 158, "error": 0, "first": 593, "ms": 594, "prompt": 758, "slots": [4, 5], "tokens": 771, "turn": 2}
+{"ack": 273, "action": 1, "case": 143, "connect": 177, "error": 0, "first": 357, "ms": 526, "prompt": 768, "slots": [4], "tokens": 778, "turn": 2}
+{"ack": 129, "action": 0, "case": 49, "connect": 143, "error": 0, "first": 295, "ms": 366, "prompt": 761, "slots": [], "tokens": 771, "turn": 2}
+{"ack": 226, "action": 0, "case": 4, "connect": 181, "error": 0, "first": 301, "ms": 375, "prompt": 771, "slots": [], "tokens": 781, "turn": 2}
+{"ack": 134, "action": 2, "case": 20, "connect": 285, "error": 0, "first": 951, "ms": 1009, "prompt": 773, "slots": [1, 2], "tokens": 786, "turn": 2}
+{"ack": 135, "action": 1, "case": 138, "connect": 319, "error": 0, "first": 345, "ms": 412, "prompt": 765, "slots": [4, 5], "tokens": 777, "turn": 2}
+{"ack": 143, "action": 1, "case": 136, "connect": 162, "error": 0, "first": 502, "ms": 681, "prompt": 765, "slots": [5], "tokens": 775, "turn": 2}
+{"ack": 197, "action": 1, "case": 142, "connect": 181, "error": 0, "first": 293, "ms": 362, "prompt": 771, "slots": [4], "tokens": 781, "turn": 2}
+{"ack": 145, "action": 0, "case": 19, "connect": 294, "error": 0, "first": 316, "ms": 384, "prompt": 778, "slots": [], "tokens": 788, "turn": 2}
+{"ack": 204, "action": 1, "case": 53, "connect": 171, "error": 0, "first": 333, "ms": 534, "prompt": 754, "slots": [5], "tokens": 764, "turn": 2}
+{"ack": 149, "action": 1, "case": 127, "connect": 175, "error": 0, "first": 313, "ms": 385, "prompt": 756, "slots": [3], "tokens": 766, "turn": 2}
+{"ack": 152, "action": 1, "case": 132, "connect": 327, "error": 0, "first": 363, "ms": 405, "prompt": 757, "slots": [4], "tokens": 767, "turn": 2}
+{"ack": 134, "action": 1, "case": 118, "connect": 159, "error": 0, "first": 452, "ms": 517, "prompt": 758, "slots": [1], "tokens": 768, "turn": 2}
+{"ack": 146, "action": 0, "case": 84, "connect": 306, "error": 0, "first": 312, "ms": 379, "prompt": 772, "slots": [], "tokens": 782, "turn": 2}
+{"ack": 251, "action": 1, "case": 56, "connect": 148, "error": 0, "first": 525, "ms": 526, "prompt": 752, "slots": [3], "tokens": 762, "turn": 2}
+{"ack": 123, "action": 2, "case": 54, "connect": 178, "error": 0, "first": 294, "ms": 386, "prompt": 759, "slots": [1, 3], "tokens": 772, "turn": 2}
+{"ack": 277, "action": 1, "case": 67, "connect": 183, "error": 0, "first": 421, "ms": 421, "prompt": 784, "slots": [1], "tokens": 794, "turn": 2}
+{"ack": 116, "action": 2, "case": 65, "connect": 176, "error": 0, "first": 385, "ms": 475, "prompt": 783, "slots": [2, 5], "tokens": 796, "turn": 2}
+{"ack": 130, "action": 2, "case": 110, "connect": 315, "error": 0, "first": 351, "ms": 416, "prompt": 761, "slots": [2, 5], "tokens": 774, "turn": 2}
+{"ack": 254, "action": 1, "case": 144, "connect": 200, "error": 0, "first": 321, "ms": 530, "prompt": 769, "slots": [4], "tokens": 779, "turn": 2}
+{"ack": 138, "action": 1, "case": 63, "connect": 150, "error": 0, "first": 330, "ms": 400, "prompt": 779, "slots": [2], "tokens": 789, "turn": 2}
+{"ack": 263, "action": 1, "case": 148, "connect": 192, "error": 0, "first": 2091, "ms": 2168, "prompt": 764, "slots": [2], "tokens": 774, "turn": 2}
+{"ack": 260, "action": 1, "case": 3, "connect": 167, "error": 0, "first": 523, "ms": 592, "prompt": 763, "slots": [4], "tokens": 773, "turn": 2}
+{"ack": 212, "action": 1, "case": 128, "connect": 152, "error": 0, "first": 311, "ms": 521, "prompt": 757, "slots": [2], "tokens": 767, "turn": 2}
+{"ack": 135, "action": 1, "case": 36, "connect": 189, "error": 0, "first": 317, "ms": 383, "prompt": 758, "slots": [1], "tokens": 768, "turn": 2}
+{"ack": 235, "action": 1, "case": 71, "connect": 172, "error": 0, "first": 461, "ms": 462, "prompt": 781, "slots": [1], "tokens": 791, "turn": 2}
+{"ack": 124, "action": 1, "case": 72, "connect": 140, "error": 0, "first": 425, "ms": 502, "prompt": 779, "slots": [4], "tokens": 789, "turn": 2}
+{"ack": 122, "action": 1, "case": 41, "connect": 300, "error": 0, "first": 437, "ms": 501, "prompt": 760, "slots": [3], "tokens": 770, "turn": 2}
+{"ack": 218, "action": 1, "case": 38, "connect": 155, "error": 0, "first": 352, "ms": 527, "prompt": 759, "slots": [2], "tokens": 769, "turn": 2}
+{"ack": 134, "action": 1, "case": 8, "connect": 662, "error": 0, "first": 320, "ms": 383, "prompt": 763, "slots": [2], "tokens": 773, "turn": 2}
+{"ack": 214, "action": 1, "case": 27, "connect": 170, "error": 0, "first": 338, "ms": 526, "prompt": 777, "slots": [5], "tokens": 787, "turn": 2}
+{"ack": 133, "action": 1, "case": 11, "connect": 198, "error": 0, "first": 320, "ms": 389, "prompt": 764, "slots": [5], "tokens": 774, "turn": 2}
+{"ack": 130, "action": 0, "case": 139, "connect": 321, "error": 0, "first": 393, "ms": 394, "prompt": 771, "slots": [], "tokens": 781, "turn": 2}
+{"ack": 127, "action": 1, "case": 64, "connect": 190, "error": 0, "first": 305, "ms": 374, "prompt": 785, "slots": [3], "tokens": 795, "turn": 2}
+{"ack": 261, "action": 1, "case": 91, "connect": 174, "error": 0, "first": 431, "ms": 432, "prompt": 768, "slots": [5], "tokens": 778, "turn": 2}
+{"ack": 123, "action": 1, "case": 46, "connect": 187, "error": 0, "first": 875, "ms": 943, "prompt": 761, "slots": [5], "tokens": 771, "turn": 2}
+{"ack": 158, "action": 1, "case": 147, "connect": 321, "error": 0, "first": 356, "ms": 356, "prompt": 768, "slots": [4], "tokens": 778, "turn": 2}
+{"ack": 207, "action": 1, "case": 69, "connect": 153, "error": 0, "first": 343, "ms": 414, "prompt": 778, "slots": [1], "tokens": 788, "turn": 2}
+{"ack": 140, "action": 1, "case": 102, "connect": 315, "error": 0, "first": 341, "ms": 413, "prompt": 763, "slots": [2], "tokens": 773, "turn": 2}
+{"ack": 272, "action": 0, "case": 14, "connect": 173, "error": 0, "first": 309, "ms": 521, "prompt": 771, "slots": [], "tokens": 781, "turn": 2}
+{"ack": 136, "action": 1, "case": 23, "connect": 211, "error": 0, "first": 446, "ms": 512, "prompt": 769, "slots": [2, 5], "tokens": 781, "turn": 2}
+{"ack": 124, "action": 1, "case": 17, "connect": 319, "error": 0, "first": 316, "ms": 385, "prompt": 772, "slots": [2], "tokens": 782, "turn": 2}
+{"ack": 227, "action": 1, "case": 62, "connect": 171, "error": 0, "first": 596, "ms": 596, "prompt": 785, "slots": [4], "tokens": 795, "turn": 2}
+{"ack": 130, "action": 1, "case": 51, "connect": 169, "error": 0, "first": 1752, "ms": 1754, "prompt": 755, "slots": [1], "tokens": 765, "turn": 2}
+{"ack": 141, "action": 1, "case": 18, "connect": 190, "error": 0, "first": 444, "ms": 505, "prompt": 773, "slots": [1], "tokens": 783, "turn": 2}
+{"ack": 138, "action": 1, "case": 43, "connect": 340, "error": 0, "first": 919, "ms": 979, "prompt": 757, "slots": [3], "tokens": 767, "turn": 2}
+{"ack": 172, "action": 1, "case": 16, "connect": 334, "error": 0, "first": 514, "ms": 581, "prompt": 776, "slots": [1], "tokens": 786, "turn": 2}
+{"ack": 133, "action": 1, "case": 98, "connect": 324, "error": 0, "first": 524, "ms": 591, "prompt": 763, "slots": [3], "tokens": 773, "turn": 2}
+{"ack": 139, "action": 1, "case": 32, "connect": 321, "error": 0, "first": 337, "ms": 407, "prompt": 763, "slots": [5], "tokens": 773, "turn": 2}
+{"ack": 254, "action": 1, "case": 74, "connect": 163, "error": 0, "first": 600, "ms": 600, "prompt": 782, "slots": [2], "tokens": 792, "turn": 2}
+{"ack": 276, "action": 1, "case": 92, "connect": 167, "error": 0, "first": 337, "ms": 525, "prompt": 763, "slots": [2], "tokens": 773, "turn": 2}
+{"ack": 158, "action": 0, "case": 94, "connect": 176, "error": 0, "first": 328, "ms": 393, "prompt": 764, "slots": [], "tokens": 774, "turn": 2}
+{"ack": 163, "action": 2, "case": 95, "connect": 320, "error": 0, "first": 355, "ms": 403, "prompt": 762, "slots": [2, 3], "tokens": 775, "turn": 2}
+{"ack": 144, "action": 1, "case": 93, "connect": 173, "error": 0, "first": 1349, "ms": 1429, "prompt": 761, "slots": [2], "tokens": 771, "turn": 2}
+{"ack": 148, "action": 0, "case": 104, "connect": 294, "error": 0, "first": 405, "ms": 486, "prompt": 764, "slots": [], "tokens": 774, "turn": 2}
+{"ack": 238, "action": 1, "case": 33, "connect": 165, "error": 0, "first": 334, "ms": 530, "prompt": 759, "slots": [3], "tokens": 769, "turn": 2}
+{"ack": 135, "action": 2, "case": 134, "connect": 188, "error": 0, "first": 346, "ms": 422, "prompt": 758, "slots": [4, 5], "tokens": 771, "turn": 2}
+{"ack": 128, "action": 1, "case": 76, "connect": 325, "error": 0, "first": 374, "ms": 445, "prompt": 774, "slots": [4], "tokens": 784, "turn": 2}
+{"ack": 251, "action": 1, "case": 7, "connect": 185, "error": 0, "first": 295, "ms": 364, "prompt": 768, "slots": [5], "tokens": 778, "turn": 2}
+{"ack": 122, "action": 1, "case": 58, "connect": 293, "error": 0, "first": 367, "ms": 428, "prompt": 754, "slots": [2], "tokens": 764, "turn": 2}
+{"ack": 344, "action": 0, "case": 89, "connect": 177, "error": 0, "first": 361, "ms": 392, "prompt": 775, "slots": [], "tokens": 785, "turn": 2}
+{"ack": 149, "action": 1, "case": 2, "connect": 155, "error": 0, "first": 370, "ms": 448, "prompt": 761, "slots": [3], "tokens": 771, "turn": 2}
+{"ack": 124, "action": 0, "case": 106, "connect": 296, "error": 0, "first": 373, "ms": 454, "prompt": 764, "slots": [], "tokens": 774, "turn": 2}
+{"ack": 241, "action": 1, "case": 80, "connect": 184, "error": 0, "first": 528, "ms": 528, "prompt": 770, "slots": [1], "tokens": 780, "turn": 2}
+{"ack": 148, "action": 1, "case": 44, "connect": 163, "error": 0, "first": 1066, "ms": 1258, "prompt": 763, "slots": [3], "tokens": 773, "turn": 2}
+{"ack": 126, "action": 1, "case": 133, "connect": 188, "error": 0, "first": 499, "ms": 565, "prompt": 755, "slots": [4], "tokens": 765, "turn": 2}
+{"ack": 150, "action": 2, "case": 50, "connect": 318, "error": 0, "first": 311, "ms": 380, "prompt": 753, "slots": [1, 2], "tokens": 766, "turn": 2}
+{"ack": 241, "action": 1, "case": 88, "connect": 177, "error": 0, "first": 516, "ms": 522, "prompt": 769, "slots": [4], "tokens": 779, "turn": 2}
+{"ack": 144, "action": 1, "case": 122, "connect": 154, "error": 0, "first": 360, "ms": 428, "prompt": 759, "slots": [2], "tokens": 769, "turn": 2}
+{"ack": 136, "action": 0, "case": 1, "connect": 324, "error": 0, "first": 376, "ms": 377, "prompt": 767, "slots": [], "tokens": 777, "turn": 2}
+{"ack": 133, "action": 1, "case": 101, "connect": 159, "error": 0, "first": 840, "ms": 920, "prompt": 764, "slots": [3], "tokens": 774, "turn": 2}
+{"ack": 218, "action": 1, "case": 13, "connect": 146, "error": 0, "first": 516, "ms": 517, "prompt": 762, "slots": [3], "tokens": 772, "turn": 2}
+{"ack": 137, "action": 1, "case": 12, "connect": 174, "error": 0, "first": 289, "ms": 356, "prompt": 766, "slots": [5], "tokens": 776, "turn": 2}
+{"ack": 203, "action": 1, "case": 47, "connect": 174, "error": 0, "first": 1199, "ms": 1267, "prompt": 758, "slots": [4], "tokens": 768, "turn": 2}
+{"ack": 123, "action": 1, "case": 119, "connect": 316, "error": 0, "first": 387, "ms": 388, "prompt": 765, "slots": [2], "tokens": 775, "turn": 2}
+{"ack": 145, "action": 1, "case": 68, "connect": 154, "error": 0, "first": 324, "ms": 442, "prompt": 778, "slots": [5], "tokens": 788, "turn": 2}
+{"ack": 156, "action": 0, "case": 24, "connect": 343, "error": 0, "first": 431, "ms": 500, "prompt": 775, "slots": [], "tokens": 785, "turn": 2}
+{"ack": 272, "action": 2, "case": 99, "connect": 172, "error": 0, "first": 417, "ms": 545, "prompt": 765, "slots": [3, 5], "tokens": 778, "turn": 2}
+{"ack": 221, "action": 1, "case": 124, "connect": 170, "error": 0, "first": 383, "ms": 532, "prompt": 758, "slots": [1], "tokens": 768, "turn": 2}
+{"ack": 147, "action": 1, "case": 137, "connect": 163, "error": 0, "first": 343, "ms": 412, "prompt": 772, "slots": [5], "tokens": 782, "turn": 2}
+{"ack": 136, "action": 1, "case": 113, "connect": 317, "error": 0, "first": 400, "ms": 537, "prompt": 764, "slots": [1, 4], "tokens": 776, "turn": 2}
+{"ack": 285, "action": 1, "case": 77, "connect": 184, "error": 0, "first": 420, "ms": 421, "prompt": 770, "slots": [3], "tokens": 780, "turn": 2}
+{"ack": 134, "action": 1, "case": 21, "connect": 199, "error": 0, "first": 466, "ms": 534, "prompt": 771, "slots": [3], "tokens": 781, "turn": 2}
+{"ack": 134, "action": 1, "case": 82, "connect": 324, "error": 0, "first": 352, "ms": 481, "prompt": 771, "slots": [4], "tokens": 781, "turn": 2}
+{"ack": 149, "action": 1, "case": 81, "connect": 267, "error": 0, "first": 900, "ms": 950, "prompt": 767, "slots": [2], "tokens": 777, "turn": 2}
+{"ack": 296, "action": 1, "case": 28, "connect": 174, "error": 0, "first": 327, "ms": 526, "prompt": 771, "slots": [4], "tokens": 781, "turn": 2}
+{"ack": 162, "action": 1, "case": 86, "connect": 154, "error": 0, "first": 431, "ms": 515, "prompt": 770, "slots": [4], "tokens": 780, "turn": 2}
+{"ack": 128, "action": 1, "case": 109, "connect": 317, "error": 0, "first": 309, "ms": 376, "prompt": 764, "slots": [3], "tokens": 774, "turn": 2}
+{"ack": 244, "action": 1, "case": 34, "connect": 185, "error": 0, "first": 349, "ms": 524, "prompt": 761, "slots": [3], "tokens": 771, "turn": 2}
+{"ack": 153, "action": 1, "case": 37, "connect": 146, "error": 0, "first": 349, "ms": 415, "prompt": 758, "slots": [4], "tokens": 768, "turn": 2}
+{"ack": 132, "action": 1, "case": 146, "connect": 324, "error": 0, "first": 388, "ms": 388, "prompt": 767, "slots": [4], "tokens": 777, "turn": 2}
+{"ack": 160, "action": 1, "case": 48, "connect": 177, "error": 0, "first": 336, "ms": 404, "prompt": 753, "slots": [2], "tokens": 763, "turn": 2}
+{"ack": 144, "action": 1, "case": 108, "connect": 301, "error": 0, "first": 381, "ms": 433, "prompt": 759, "slots": [4, 5], "tokens": 771, "turn": 2}
+{"ack": 282, "action": 1, "case": 131, "connect": 177, "error": 0, "first": 349, "ms": 530, "prompt": 753, "slots": [2], "tokens": 763, "turn": 2}
+{"ack": 157, "action": 1, "case": 141, "connect": 162, "error": 0, "first": 359, "ms": 418, "prompt": 766, "slots": [4], "tokens": 776, "turn": 2}
+{"ack": 138, "action": 1, "case": 22, "connect": 306, "error": 0, "first": 376, "ms": 380, "prompt": 774, "slots": [5], "tokens": 784, "turn": 2}
+{"ack": 128, "action": 1, "case": 52, "connect": 162, "error": 0, "first": 754, "ms": 782, "prompt": 758, "slots": [5], "tokens": 768, "turn": 2}

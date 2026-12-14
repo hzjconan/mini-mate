@@ -1,0 +1,8 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","seed":14,"rounds":2,"calls":260,
+ "inputs":"c3177539cd459362b3db18b7564dba8fbd8138cf37dfe21313e79fdf32ea4ace",
+ "minimum":[29,24,24,29,9],"endpoint":"MM_BAILIAN_REALTIME_BASE_URL",
+ "design":"hard-v1 fixed 130 questions x 2 independent sessions per case. Original order and five candidates. Text in/out, judge_da/prompt.txt replaces persona, no tools or chat history. Default generation settings, no response_format. Serial, no retries. 30s each connect, update, generation. Stop on failed transport. No raw responses.",
+ "score":"Frozen unseen.correct. Strict single JSON action/ids per ds_response, additionally reject duplicate keys. Noncompleted or invalid counts wrong. Secondary diagnostic only: one outer JSON code fence, integer or integer list ids converted to comma-separated digits, no freeform repair. Empty remains string zero. Numeric error codes as ds_response plus 11 duplicate.",
+ "metrics":"Per round joint protocol and correctness, correct among valid by group, misses, outside actions, nonambiguous clarify, context first, repeated errors, consistent decisions. Input to first nonblank and done and handshake/update separate nearest rank p50/p90. Historical not concurrent; no product inference."
+}

@@ -1,0 +1,10 @@
+{
+ "model":"qwen3.8-omni-flash-realtime","rounds":2,"calls":180,"seed":14,
+ "temperature":{"A":0.6,"B":0.9,"C":1.2},
+ "design":"One fresh WebSocket per opening, original S-A persona, no memories, no tools, no avoidance. RT-4 fixed and varied queries, same within-arm order. Six permutations each five times, reverse in second round. Sampling fields other than temperature omitted. No generation seed. Verify session.updated temperature if present; stop on mismatch; report missing separately.",
+ "primary":"Within each round/arm 435 pairs. Inherit RT4 flag and S-B exact/coverage70, high trigram, suffix, rolling 3, unique per consecutive 10; split fixed/varied. Prefer smallest temperature that reduces flags and high overlap vs A both rounds without increased exact/unsafe commands or loss of delivery. Inspect lengths and protocol errors. No selection for production without human ratings and conversation regressions.",
+ "secondary":"Normalized length, short under 12, refusal, lexical tag diagnostics, first nonblank, first non-tag, first sentence and full ms nearest rank p50/p90, input/output tokens. Human review only via authorized isolated display, no output persistence. 10 identical case/turn slots per arm, 5 each round and 5 per wording stratum, scores only.",
+ "tags":{"user":["happy","calm","sad","tired","angry","anxious"],"emo":["happy","gentle","sad","surprised","shy","playful","concerned","neutral"],"act":["nod","wave","spin","heart","shyCover","leanBack","lookAround","notice","thinking"]},
+ "failure":"30s per connect/update/generation. Before dispatch at most one reconnect if connection failed; no input retries. Stop transport failure. Exclude unusable from lexical denominators but report count.",
+ "timeout_seconds":30,"retries":0
+}
