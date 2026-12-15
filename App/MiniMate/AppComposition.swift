@@ -68,6 +68,12 @@ final class AppComposition {
     @ObservationIgnored let greetingStateStore: any GreetingStateStore = UserDefaultsGreetingStateStore()
     @ObservationIgnored let treasureSettingsStore: any TreasureSettingsStore
     @ObservationIgnored let treasureCapabilities: TreasureCapabilities
+    @ObservationIgnored let acceptanceRuntime: TreasureCollectionRuntime?
+    @ObservationIgnored private let acceptanceConsent = InMemoryTreasureSettingsStore()
+    private(set) var acceptanceEnabled = false
+    var isAcceptanceLibrary: Bool { acceptanceRuntime != nil }
+    @ObservationIgnored private let isolatedCollectionTimeout: Duration?
+    @ObservationIgnored private var activeCollections: [WeakCollection] = []
     @ObservationIgnored let treasureControlGuard: TreasureControlBridgeGuard
     @ObservationIgnored let treasureControlCoordinator: TreasureControlCoordinator
     @ObservationIgnored let presetCacheStore: PresetCacheStore
@@ -201,6 +207,9 @@ final class AppComposition {
     private struct WeakRecorder {
         weak var value: TurnRecorder?
     }
+    private struct WeakCollection {
+        weak var value: TreasureCollectionCoordinator?
+    }
     private struct WeakTreasureGate {
         weak var value: TreasureRecordingGate?
     }
@@ -286,12 +295,23 @@ final class AppComposition {
     }
 
     @MainActor
+    func setAcceptanceEnabled(_ enabled: Bool) {
+        guard let acceptanceRuntime else { return }
+        let allowed = enabled && isTreasureBoxEnabled && memoryStore != nil
+        acceptanceConsent.setEnabled(allowed)
+        acceptanceEnabled = allowed
+        invalidateActiveTreasureGates(reason: allowed ? "acceptance_on" : "acceptance_off")
+        acceptanceRuntime.diagnostics.begin(nil, phase: allowed ? .idle : .cancelled)
+    }
+
+    @MainActor
     func setTreasureBoxEnabled(_ enabled: Bool) {
         treasureSettingsStore.setEnabled(enabled)
         isTreasureBoxEnabled = enabled
         let epoch = treasureControlGuard.setEnabled(enabled)
         if !enabled {
-            invalidateActiveTreasureGates(reason: "treasure_disabled")
+            if isAcceptanceLibrary { setAcceptanceEnabled(false) }
+            else { invalidateActiveTreasureGates(reason: "treasure_disabled") }
             invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
             let coordinator = treasureControlCoordinator
             Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
@@ -317,6 +337,7 @@ final class AppComposition {
     @MainActor
     func updateTreasureRecallPolicy(id: UUID, policy: RecallPolicy, expectedLibraryVersion: Int64) throws -> TreasureItemSnapshot {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        invalidateActiveTreasureGates(reason: "update_scope")
         let updated = try memoryStore.updateTreasureRecallPolicy(
             id: id,
             policy: policy,
@@ -367,6 +388,7 @@ final class AppComposition {
     @MainActor
     func deleteTreasure(id: UUID, expectedLibraryVersion: Int64) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        invalidateActiveTreasureGates(reason: "delete_treasure")
         try memoryStore.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
         syncTreasureLibraryVersionCache()
         invalidateActiveTreasurePlayback(treasureID: id, playID: nil)
@@ -408,6 +430,7 @@ final class AppComposition {
 
     @MainActor
     private func invalidateActiveTreasureGates(reason: String) {
+        for collection in activeCollections { collection.value?.invalidateAll() }
         for entry in activeTreasureGates {
             entry.value?.invalidateAll(reason: reason)
         }
@@ -425,6 +448,10 @@ final class AppComposition {
 
     @MainActor
     private func cancelPendingTreasureCollection(for sessionID: UUID, batchID: UUID?) {
+        if let batchID {
+            acceptanceRuntime?.diagnostics.update(batchID, .cancelled)
+            for collection in activeCollections { collection.value?.cancel(batch: batchID) }
+        }
         for entry in activeTreasureGates {
             entry.value?.cancelPendingCollection(for: sessionID, batchID: batchID)
         }
@@ -454,7 +481,14 @@ final class AppComposition {
                         throw TreasureControlBridgeError.staleOrDisabled
                     }
                     guard let composition = ref.value else { throw MemoryManagementError.storeUnavailable }
-                    try composition.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
+                    let batch = bridgeGuard.createdBatch(for: id, token: token)
+                    do {
+                        try composition.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
+                        if let batch { composition.acceptanceRuntime?.diagnostics.update(batch, .withdrawn) }
+                    } catch {
+                        if let batch { composition.acceptanceRuntime?.diagnostics.update(batch, .storeError) }
+                        throw error
+                    }
                 }
             },
             setRecallPolicy: { id, policy, expectedLibraryVersion, token in
@@ -527,7 +561,6 @@ final class AppComposition {
 
         let epoch = treasureControlGuard.invalidateAll()
         invalidateActiveTreasureGates(reason: "clear_all_memory")
-        activeTreasureGates.removeAll()
         let coordinator = treasureControlCoordinator
         Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
 
@@ -566,6 +599,14 @@ final class AppComposition {
         return merged
     }
 
+    private static func makeAcceptanceRuntime(requested: Bool) -> TreasureCollectionRuntime? {
+        #if DEBUG
+        return requested ? TreasureCollectionRuntime() : nil
+        #else
+        return nil
+        #endif
+    }
+
     @MainActor
     init(
         clock: any MMCore.Clock = SystemClock(),
@@ -575,13 +616,26 @@ final class AppComposition {
         memoryStore: MemoryStore? = nil,
         presetCacheStore: PresetCacheStore? = nil,
         treasureSettingsStore: any TreasureSettingsStore = UserDefaultsTreasureSettingsStore(),
-        treasureCapabilities: TreasureCapabilities? = nil
+        treasureCapabilities: TreasureCapabilities? = nil,
+        isolatedCollectionTimeout: Duration? = nil,
+        useAcceptanceLibrary: Bool = false
     ) {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
+        let runtime = Self.makeAcceptanceRuntime(
+            requested: useAcceptanceLibrary && memoryStore == nil && treasureCapabilities == nil)
+        let acceptance = runtime != nil
+        self.acceptanceRuntime = runtime
+        let treasureSettingsStore: any TreasureSettingsStore = acceptance
+            ? UserDefaultsTreasureSettingsStore(suiteName: "minimate.treasure.acceptance")
+            : treasureSettingsStore
         self.treasureSettingsStore = treasureSettingsStore
-        self.treasureCapabilities = treasureCapabilities ?? .disabledBaseline(clock: clock)
+        let deadline = Duration.seconds(15)
+        self.isolatedCollectionTimeout = acceptance ? deadline :
+            (memoryStore != nil && treasureCapabilities != nil ? isolatedCollectionTimeout : nil)
+        self.treasureCapabilities = runtime?.capabilities(clock: clock, timeout: deadline)
+            ?? treasureCapabilities ?? .disabledBaseline(clock: clock)
         let initialTreasureEnabled = treasureSettingsStore.load().isEnabled
         let controlGuard = TreasureControlBridgeGuard(isEnabled: initialTreasureEnabled)
         self.treasureControlGuard = controlGuard
@@ -618,7 +672,14 @@ final class AppComposition {
             self.memoryStore = memoryStore
         } else {
             do {
-                let store = try MemoryStore()
+                let store: MemoryStore
+                if acceptance {
+                    let directory = URL.applicationSupportDirectory.appending(path: "TreasureAcceptance", directoryHint: .isDirectory)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    store = try MemoryStore(url: directory.appending(path: "Acceptance.store"))
+                } else {
+                    store = try MemoryStore()
+                }
                 try store.recoverOpenSessions()
                 do {
                     try store.applyRetention()
@@ -939,6 +1000,10 @@ final class AppComposition {
 
     @MainActor
     func reloadMemoryProvider() {
+        if let acceptanceRuntime {
+            acceptanceRuntime.replace(nil)
+            invalidateActiveTreasureGates(reason: "memory_provider_reload")
+        }
         memoryRecoveryTask?.cancel()
         memoryRecoveryTask = nil
         memoryRecoveryToken = nil
@@ -1004,6 +1069,13 @@ final class AppComposition {
                 return
             }
             memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
+            if let acceptanceRuntime {
+                // Dedicated client without ordinary memory telemetry, context or retries by this host.
+                acceptanceRuntime.configure {
+                    try providerRegistry.makeTextLLMProvider(
+                        profile: realtimeProfile, credentials: credentials, context: DriverBuildContext(clock: clock))
+                }
+            }
             memoryProviderSummary = "\(realtimeProfile.name) / \(memoryModel)"
             memoryMaintenanceStatus = "待机（\(memoryModel)）"
         } catch {
@@ -1171,11 +1243,13 @@ final class AppComposition {
     @MainActor
     private func appendTreasureInstructionsIfEnabled(_ base: String?) -> String? {
         guard isTreasureBoxEnabled else { return base }
-        let trimmed = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if trimmed.isEmpty {
-            return TreasureInstructions.text
+        var result = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rules = isolatedCollectionTimeout == nil ? [TreasureInstructions.text] :
+            [TreasureInstructions.text, TreasureInstructions.listening]
+        for rule in rules where !result.contains(rule) {
+            result += (result.isEmpty ? "" : "\n\n") + rule
         }
-        return "\(trimmed)\n\n\(TreasureInstructions.text)"
+        return result
     }
 
     /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
@@ -1352,13 +1426,44 @@ final class AppComposition {
             identityProvider: identityProvider,
             clock: clock
         )
+        let controlGuard = treasureControlGuard
+        let issuer = TreasureSealIssuer()
+        let listener = TreasureListening()
+        let diagnostics = acceptanceRuntime?.diagnostics
+        let consent = isAcceptanceLibrary ? acceptanceConsent : nil
+        let settings = treasureSettingsStore
+        let mayCollect: @Sendable () -> Bool = {
+            settings.load().isEnabled && (consent?.load().isEnabled ?? true)
+        }
+        let collection: TreasureCollectionCoordinator?
+        if let timeout = isolatedCollectionTimeout, let store = memoryStore {
+            let capabilities = treasureCapabilities
+            let versions = cachedTreasureLibraryVersion
+            let coordinator = TreasureCollectionCoordinator(issuer: issuer, capabilities: capabilities, timeout: timeout,
+                bridge: controlGuard, enabled: mayCollect,
+                library: { versions.withLock { $0 } }, strategy: { capabilities.strategyVersion }, diagnostics: diagnostics,
+                commit: { [weak self] authorization in
+                    guard let self else { throw TreasureControlBridgeError.staleOrDisabled }
+                    let receipt = try store.saveAuthorizedTreasure(authorization, at: self.clock.now)
+                    versions.withLock { $0 = receipt.library }
+                    self.treasureRevision &+= 1
+                    if receipt.corrected || authorization.draft.effectivePolicy != .automatic {
+                        self.invalidateActiveTreasurePlayback(treasureID: receipt.id, playID: nil)
+                    }
+                    return receipt
+                })
+            activeCollections.removeAll { $0.value == nil }
+            activeCollections.append(WeakCollection(value: coordinator))
+            collection = coordinator
+        } else {
+            collection = nil
+        }
         let isolatedTreasureTurns = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
         let treasureGate = recorder.map { recorder -> TreasureRecordingGate in
-            let settingsStore = treasureSettingsStore
             let versionCache = cachedTreasureLibraryVersion
             let gate = TreasureRecordingGate(
                 clock: clock,
-                isFeatureEnabled: { settingsStore.load().isEnabled },
+                isFeatureEnabled: mayCollect,
                 currentLibraryVersion: { versionCache.withLock { $0 } },
                 classifyTurn: { _, turn in
                     isolatedTreasureTurns.withLock { $0.contains(turn.id) }
@@ -1366,13 +1471,26 @@ final class AppComposition {
                         : .ordinary
                 },
                 forwardToRecorder: { event in recorder.enqueue(event) },
-                onBatchSealed: { _ in }
+                issuer: issuer, collect: { collection?.submit($0) },
+                onListeningProgress: { diagnostics?.record(session: $0, progress: $1) }
             )
             activeTreasureGates.removeAll { $0.value == nil }
             activeTreasureGates.append(WeakTreasureGate(value: gate))
             return gate
         }
-        let controlGuard = treasureControlGuard
+        let listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)?
+        if let collection, let treasureGate {
+            listening = { event in
+                let result = listener.receive(event, previous: treasureGate.listeningDraft(event.sessionID))
+                controlGuard.begin(result, session: event.sessionID)
+                if case .disconnected = event.phase {
+                    collection.invalidateAll()
+                    diagnostics?.begin(nil, phase: .cancelled)
+                }
+                treasureGate.stage(event, decision: result)
+                return result
+            }
+        } else { listening = nil }
         let controlCoordinator = treasureControlCoordinator
         let treasurePlayback: TreasurePlaybackDependencies? = memoryStore.map { store in
             let settingsStore = treasureSettingsStore
@@ -1425,6 +1543,7 @@ final class AppComposition {
                     return result
                 },
                 controlCoordinator: controlCoordinator,
+                listening: listening,
                 markTurnIsolated: { turnID in
                     isolatedTreasureTurns.withLock { _ = $0.insert(turnID) }
                 }

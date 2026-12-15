@@ -496,6 +496,11 @@ private actor EngineActor {
         var hasEmittedDiscardExit = false
         var isReplayingHeldSentences = false
         var deferredReplaySentences: [Sentence] = []
+        var listeningExclusive = false
+        var listeningShare = false
+        var clarifyWithdrawal = false
+        var withdrawal: DefaultTreasureIntentRecognizer.WithdrawalTarget?
+        var listeningConnection: UInt64 = 0
         var treasureGeneration: UInt64 = 0
         var treasureReservation: TreasurePlayReservation?
         var hasPlayedTreasureContentAudio = false
@@ -577,6 +582,8 @@ private actor EngineActor {
     private var completedRecordingTurns = 0
     private var lastRollingAttemptTurns = 0
 
+    private var ambiguousListeningConnection: UInt64?
+    private var currentListeningBatch: UUID?
     private struct RecordingTurn {
         let startedAt: Date
         var userText = ""
@@ -722,7 +729,7 @@ private actor EngineActor {
     private var treasureTurnGeneration: UInt64 = 0
     private var lastDeliveredTreasureKind: TreasureKind?
     private var lastDeliveredTreasureWasStored = false
-    private var lastActiveTreasureTarget: (itemID: UUID?, playID: UUID?, safeShortTitle: String?)?
+    private var lastActiveTreasureTarget: (kind: TreasureKind, itemID: UUID?, playID: UUID, safeShortTitle: String?)?
 
     init(
         audioIO: any AudioIO,
@@ -3800,6 +3807,39 @@ private actor EngineActor {
 
         case .userTranscript(let transcript, let isFinal):
             guard let turnID = turnCoordinator.activeTurnID else { return }
+            if isFinal, let old = recordingTurns[turnID], old.hasFinalTranscript,
+               !transcript.hasPrefix(old.userText), !old.userText.hasPrefix(transcript) {
+                // Without a remote turn key two unrelated finals cannot safely be merged.
+                runtimes[turnID]?.listeningExclusive = true
+            }
+            let decision = listen(turnID, phase: .transcript(transcript, final: isFinal))
+            if isFinal {
+                let target = DefaultTreasureIntentRecognizer.withdrawalTarget(transcript)
+                runtimes[turnID]?.withdrawal = target
+                runtimes[turnID]?.clarifyWithdrawal = target == .ambiguous ||
+                    (target == .incoming && decision?.targetBatch == nil)
+            }
+            if let id = decision?.targetBatch {
+                currentListeningBatch = id
+                lastActiveTreasureTarget = nil
+            }
+            if isFinal, let decision, decision != .ordinary {
+                let intent = DefaultTreasureIntentRecognizer.recognize(.init(finalTranscript: transcript))
+                // An inseparable modifier is not a command about an older work.
+                let rejectedControl: Bool
+                if case .rejected = decision, intent != .control(.doNotRemember) {
+                    rejectedControl = true
+                } else {
+                    rejectedControl = false
+                }
+                if case .control = intent, !rejectedControl {
+                    runtimes[turnID]?.listeningShare = false
+                } else {
+                    runtimes[turnID]?.listeningShare = true
+                    treasureRouter.claimListening(turnID: turnID, generation: runtimes[turnID]?.treasureGeneration ?? 0)
+                }
+                markTurnIsolatedForTreasure(turnID)
+            }
             emit(.userTranscript(transcript, isFinal: isFinal))
             if let recording = recordingTurns[turnID], isFinal || !recording.hasFinalTranscript {
                 recordingTurns[turnID]?.userText = transcript
@@ -3811,7 +3851,7 @@ private actor EngineActor {
                 record.userTranscript = transcript
                 debugRecords[turnID] = record
             }
-            if isFinal {
+            if isFinal, runtimes[turnID]?.listeningShare != true {
                 await handleTreasureFinalTranscript(transcript, turnID: turnID)
             }
 
@@ -4257,6 +4297,8 @@ private actor EngineActor {
                 let isExclusive = repliesHeld || isMuted || gazeDecision == .paused
                     || isOfflineTransport || isCloudVoiceSuspended
                     || scriptedPerformanceInFlight || isSongComposingCueActive
+                runtime.listeningExclusive = isExclusive
+                runtime.listeningConnection = sessionGeneration
                 treasureRouter.beginTurn(turnID: turnID, generation: gen, isExclusiveFlowActive: isExclusive)
             }
             let queue = runtime.queue
@@ -4280,6 +4322,8 @@ private actor EngineActor {
 
         var currentSentence: Sentence
         var currentPrefetched: PrefetchedSentence? = nil
+        var playedOpening = ""
+        let openingLimit = 120
         let ttsProvider = synthesisProvider(for: turnID)
 
         switch firstItem {
@@ -4414,6 +4458,15 @@ private actor EngineActor {
                 turnID: turnID,
                 prefetched: currentPrefetched
             )
+            // 首音只登记播放对象。标题等实际播完再取，不能用尚未播出的预取文本。
+            if outcome == .completed, runtimes[turnID]?.hadIncompleteTreasureSentence == false,
+               let reservation = runtimes[turnID]?.treasureReservation,
+               reservation.source == .fresh, lastActiveTreasureTarget?.playID == reservation.playID,
+               playedOpening.count < openingLimit {
+                playedOpening += currentSentence.text.prefix(openingLimit - playedOpening.count)
+                lastActiveTreasureTarget?.safeShortTitle = TreasureMarkerTitle.make(from: playedOpening)
+                    ?? TreasureMarkerTitle.fallback
+            }
             if outcome == .skipped || outcome == .completedWithoutAudio || outcome == .cancelled {
                 runtimes[turnID]?.hadIncompleteTreasureSentence = true
             }
@@ -4714,7 +4767,7 @@ private actor EngineActor {
                 remaining = max(0, remaining - (chunk.duration.isFinite ? max(0, chunk.duration) : 0))
                 runtimes[turnID]?.activeSentenceRemaining = .exact(remaining)
                 markTurnHasPlayedAudio(turnID)
-                guard await recordTreasureFirstAudibleDeliveryIfNeeded(turnID: turnID, sentenceText: sentence.text) else {
+                guard await recordTreasureFirstAudibleDeliveryIfNeeded(turnID: turnID) else {
                     cancelActionSchedule(for: turnID)
                     runtimes[turnID]?.activeSentenceRemaining = nil
                     return .cancelled
@@ -4811,7 +4864,7 @@ private actor EngineActor {
                     enqueuedSoFar: enqueuedSoFar
                 )
                 markTurnHasPlayedAudio(turnID)
-                guard await recordTreasureFirstAudibleDeliveryIfNeeded(turnID: turnID, sentenceText: sentence.text) else {
+                guard await recordTreasureFirstAudibleDeliveryIfNeeded(turnID: turnID) else {
                     cancelActionSchedule(for: turnID)
                     runtimes[turnID]?.activeSentenceRemaining = nil
                     return .cancelled
@@ -5443,6 +5496,7 @@ private actor EngineActor {
               gazeDecision != .paused
         else { return }
 
+        disconnectListening()
         let isFirstFailureForGeneration = endedOutputGeneration != generation
         endedOutputGeneration = generation
         endedOutputError = error
@@ -5947,19 +6001,45 @@ private actor EngineActor {
         guard let onRecordingEvent, recordingSessionID == nil else { return }
         let id = UUID()
         recordingSessionID = id
+        currentListeningBatch = nil
         completedRecordingTurns = 0
         lastRollingAttemptTurns = 0
         onRecordingEvent(.sessionStarted(id, date))
     }
 
+    private func disconnectListening() {
+        guard let sessionID = recordingSessionID, let receive = treasurePlayback?.listening else { return }
+        _ = receive(.init(sessionID: sessionID, connection: sessionGeneration,
+            turnID: turnCoordinator.activeTurnID ?? sessionID, generation: treasureTurnGeneration,
+            time: clock.now, phase: .disconnected, interrupted: true, exclusive: true))
+    }
+
+    @discardableResult
+    private func listen(_ id: UUID, phase: TreasureListeningEvent.Phase,
+                        interrupted: Bool = false) -> TreasureListeningDecision? {
+        guard let sessionID = recordingSessionID, let receive = treasurePlayback?.listening,
+              let runtime = runtimes[id], runtime.treasureGeneration > 0 else { return nil }
+        return receive(.init(sessionID: sessionID, connection: sessionGeneration, turnID: id,
+            generation: runtime.treasureGeneration, time: clock.now, phase: phase, interrupted: interrupted,
+            exclusive: runtime.listeningExclusive || runtime.listeningConnection != sessionGeneration
+                || isMuted || repliesHeld || isReconnecting,
+            canCollect: isTreasureActiveForOnlineTurn(id) && ambiguousListeningConnection != sessionGeneration))
+    }
+
     private func finishRecordingTurn(_ turnID: UUID, interrupted: Bool) {
         guard let snapshot = recordingTurns.removeValue(forKey: turnID),
-              let sessionID = recordingSessionID,
-              !interrupted || !snapshot.userText.isEmpty || !snapshot.assistantText.isEmpty ||
-                snapshot.hasAssistantResponse || runtimes[turnID]?.hasPlayedAudio == true
-        else { return }
+              let sessionID = recordingSessionID else { return }
 
-        let isTreasureIsolated = runtimes[turnID]?.isTreasureIsolatedTurn == true
+        // The transport carries no remote turn ID. After a cut without a final,
+        // the next transcript on that connection cannot prove ownership.
+        if !snapshot.hasFinalTranscript, runtimes[turnID]?.treasureGeneration ?? 0 > 0 {
+            ambiguousListeningConnection = sessionGeneration
+        }
+        guard !interrupted || !snapshot.userText.isEmpty || !snapshot.assistantText.isEmpty ||
+                snapshot.hasAssistantResponse || runtimes[turnID]?.hasPlayedAudio == true else { return }
+        let decision = listen(turnID, phase: .finished(snapshot.userText, final: snapshot.hasFinalTranscript),
+                              interrupted: interrupted)
+        let isTreasureIsolated = (decision != nil && decision != .ordinary) || runtimes[turnID]?.isTreasureIsolatedTurn == true
             || runtimes[turnID]?.treasureReservation != nil
             || runtimes[turnID]?.isTreasureControlTurn == true
             || runtimes[turnID]?.suppressCloudDirectResponseForTreasure == true
@@ -5969,7 +6049,11 @@ private actor EngineActor {
         let answerLatencyMs = metricsByTurn[turnID]?.mAnswer.flatMap { answer in
             answer >= 0 ? Int(exactly: (answer * 1000).rounded()) : nil
         }
-        completedRecordingTurns += 1
+        if decision == nil || !isTreasureIsolated {
+            completedRecordingTurns += 1
+        } else if case .share(_, _, _, .some, _, _) = decision {
+            completedRecordingTurns += 1
+        }
         onRecordingEvent?(.turnFinished(sessionID, RecordedTurn(
             id: turnID,
             startedAt: snapshot.startedAt,
@@ -6022,7 +6106,18 @@ private actor EngineActor {
     }
 
     private func makeDiagnosticsSnapshot() -> ConversationDiagnosticsSnapshot {
-        let orderedTurns = turnOrder.reversed().compactMap { debugRecords[$0] }
+        let protect = treasurePlayback?.listening != nil
+        let orderedTurns = turnOrder.reversed().compactMap { id -> TurnDebugRecord? in
+            guard var record = debugRecords[id] else { return nil }
+            if protect {
+                record.userTranscript = ""
+                record.rawAssistantText = ""
+                record.assistantText = ""
+                record.tagWarnings = []
+                record.commandTags = []
+            }
+            return record
+        }
         let speechDetector = voiceGate as? SpeechDetectorGate
         let effectiveLooking: Bool?
         if gazeTracker.rawIsLooking == nil {
@@ -6049,7 +6144,7 @@ private actor EngineActor {
             playbackGain: config.playbackGain,
             latestInputLevelDB: latestInputLevelDB,
             uploadedAudioBytes: uploadedAudioBytes,
-            lastErrorMessage: lastErrorMessage,
+            lastErrorMessage: protect ? nil : lastErrorMessage,
             recentTurns: Array(orderedTurns.prefix(config.maxRecentTurns)),
             latencyRecorder: latencyRecorder,
             bargeInParams: config.bargeInParams,
@@ -6057,7 +6152,7 @@ private actor EngineActor {
             estimatedRemainingPlaybackDuration: latestEstimatedRemainingPlaybackDuration,
             isResponseTextStreaming: latestIsResponseTextStreaming,
             stopPhraseStatus: cachedStopPhraseStatus,
-            lastStopPhraseTranscript: lastStopPhraseTranscript,
+            lastStopPhraseTranscript: protect ? nil : lastStopPhraseTranscript,
             lastMatchedStopPhrase: lastMatchedStopPhrase,
             gazeDecision: gazeDecision,
             onDeviceListeningMode: listeningMode,
@@ -6231,6 +6326,7 @@ private extension EngineActor {
     }
 
     func enterOffline(lifecycle: UUID, retry: Bool) async {
+        disconnectListening()
         switchingTransport = true
         for turnID in runtimes.keys {
             runtimes[turnID]?.treasureDecisionTask?.cancel()
@@ -6728,6 +6824,7 @@ private extension EngineActor {
 
     private func markTreasureExclusiveFlow(turnID: UUID) {
         guard let gen = runtimes[turnID]?.treasureGeneration, gen > 0 else { return }
+        runtimes[turnID]?.listeningExclusive = true
         treasureRouter.markExclusiveFlow(turnID: turnID, generation: gen)
         runtimes[turnID]?.treasureDecisionTask?.cancel()
         runtimes[turnID]?.treasureDecisionTask = nil
@@ -6940,6 +7037,8 @@ private extension EngineActor {
     }
 
     private func handleTreasureCommandTag(turnID: UUID) async {
+        if treasurePlayback?.listening != nil,
+           recordingTurns[turnID]?.hasFinalTranscript != true || runtimes[turnID]?.listeningShare == true { return }
         guard isTreasureActiveForOnlineTurn(turnID),
               let gen = runtimes[turnID]?.treasureGeneration, gen > 0
         else { return }
@@ -6953,7 +7052,7 @@ private extension EngineActor {
     }
 
     func receiveTreasureToolSignal(_ signal: TreasureToolSignal) async {
-        guard isTreasureActiveForOnlineTurn(signal.turnID) else { return }
+        guard runtimes[signal.turnID]?.listeningShare != true, isTreasureActiveForOnlineTurn(signal.turnID) else { return }
         let action = treasureRouter.receiveToolSignal(
             signal,
             context: makeTreasureRouteContext(turnID: signal.turnID)
@@ -7050,11 +7149,13 @@ private extension EngineActor {
 
     private func prepareTurnForTreasureControl(turnID: UUID, isLate: Bool) {
         if let activeRes = runtimes[turnID]?.treasureReservation {
-            if activeRes.hasRegisteredAudibleDelivery || runtimes[turnID]?.hasPlayedTreasureContentAudio == true {
+            if lastActiveTreasureTarget?.playID != activeRes.playID,
+               activeRes.hasRegisteredAudibleDelivery || runtimes[turnID]?.hasPlayedTreasureContentAudio == true {
                 lastActiveTreasureTarget = (
+                    kind: activeRes.kind,
                     itemID: activeRes.primaryTreasureID,
                     playID: activeRes.playID,
-                    safeShortTitle: activeRes.safeShortTitle ?? "刚才讲的内容"
+                    safeShortTitle: activeRes.safeShortTitle ?? TreasureMarkerTitle.fallback
                 )
             }
             runtimes[turnID]?.treasureReservation = nil
@@ -7378,11 +7479,26 @@ private extension EngineActor {
         Task { await activeSession?.cancelResponse() }
 
         let target = lastActiveTreasureTarget
-        let command: TreasureControlCommand = switch intent {
+        let command: TreasureControlCommand? = switch intent {
         case .doNotRemember:
-            .doNotRemember(batchID: nil)
+            if runtimes[turnID]?.clarifyWithdrawal == true {
+                nil
+            } else if case .previous(let kind) = runtimes[turnID]?.withdrawal, deps.listening != nil || kind != nil {
+                .withdrawPrevious(batchID: currentListeningBatch, kind: kind)
+            } else {
+                .doNotRemember(batchID: currentListeningBatch)
+            }
         case .explicitOnly(let cue):
             .explicitOnly(cue: cue, explicitTargetID: cue == nil ? target?.itemID : nil)
+        case .stopTellingLast(let kind):
+            // 只使用已首音登记的当前对象，不能回退到标题搜索或待收藏的分享。
+            if let target, target.kind == kind {
+                .stopTelling(cue: nil, explicitTargetID: target.itemID,
+                             freshPlayID: target.itemID == nil ? target.playID : nil,
+                             safeShortTitle: target.safeShortTitle)
+            } else {
+                nil
+            }
         case .stopTelling(let cue):
             .stopTelling(
                 cue: cue,
@@ -7400,7 +7516,7 @@ private extension EngineActor {
         }
 
         let spokenReply: String
-        if let coordinator = deps.controlCoordinator {
+        if let command, let coordinator = deps.controlCoordinator {
             let outcome = await coordinator.handle(command)
             switch outcome {
             case .disabledItem(let targetID):
@@ -7427,6 +7543,8 @@ private extension EngineActor {
                 break
             }
             spokenReply = Self.controlOutcomeSpokenText(outcome)
+        } else if command == nil {
+            spokenReply = Self.controlOutcomeSpokenText(.clarify([]))
         } else {
             spokenReply = "好的，我先不讲这个了。"
         }
@@ -7445,6 +7563,8 @@ private extension EngineActor {
 
     private static func controlOutcomeSpokenText(_ outcome: TreasureControlOutcome) -> String {
         switch outcome {
+        case .pendingExplicitOnly:
+            return "好，只有你点名的时候我才讲。"
         case .cancelledPendingCollection:
             return "好，这条我不记下来。"
         case .updatedRecallPolicy(_, .explicitOnly):
@@ -7458,6 +7578,7 @@ private extension EngineActor {
         case .disabledRequiresSettingsRestore(_, let guidance):
             return guidance
         case .clarify(let options):
+            guard !options.isEmpty else { return "你是指哪一条呀？" }
             let titles = options.prefix(2).map(\.title).joined(separator: "」或「")
             return "你是指哪一条呀？可以告诉我具体标题，比如「\(titles)」。"
         case .noMatch(let message):
@@ -7525,7 +7646,7 @@ private extension EngineActor {
         return turnCoordinator.isActive(turnID) && isTreasureReservationStillValid(turnID: turnID)
     }
 
-    private func recordTreasureFirstAudibleDeliveryIfNeeded(turnID: UUID, sentenceText: String) async -> Bool {
+    private func recordTreasureFirstAudibleDeliveryIfNeeded(turnID: UUID) async -> Bool {
         guard let reservation = runtimes[turnID]?.treasureReservation,
               runtimes[turnID]?.hasPlayedTreasureContentAudio != true
         else { return true }
@@ -7548,13 +7669,14 @@ private extension EngineActor {
             runtimes[turnID]?.hasPlayedTreasureContentAudio = true
             runtimes[turnID]?.treasureReservation?.hasRegisteredAudibleDelivery = true
             runtimes[turnID]?.treasureReservation?.expectedLibraryVersion = written.libraryVersion
+            currentListeningBatch = nil
             lastDeliveredTreasureKind = reservation.kind
             lastDeliveredTreasureWasStored = (reservation.source != .fresh)
-            let shortTitle = reservation.safeShortTitle ?? String(sentenceText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
             lastActiveTreasureTarget = (
+                kind: reservation.kind,
                 itemID: reservation.primaryTreasureID,
                 playID: reservation.playID,
-                safeShortTitle: shortTitle.isEmpty ? "刚才讲的内容" : shortTitle
+                safeShortTitle: reservation.safeShortTitle ?? TreasureMarkerTitle.fallback
             )
             return true
         } catch {

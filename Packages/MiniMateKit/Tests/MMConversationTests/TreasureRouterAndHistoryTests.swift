@@ -7,6 +7,53 @@ import Testing
 struct TreasureRouterAndHistoryTests {
     private let baseDate = Date(timeIntervalSince1970: 1_770_000_000)
 
+    @Test func markerTitleUsesTheSetupAndSkipsSensitiveOrMissingContent() {
+        #expect(TreasureMarkerTitle.make(from: "当然可以！来个笑话：小猫走进了一家咖啡店。它要了一杯热牛奶。") == "小猫走进了一家咖啡店")
+        #expect(TreasureMarkerTitle.make(from: "好呀，那我给你讲个冷笑话，为什么鸡蛋怕听笑话？因为会笑裂。") == "为什么鸡蛋怕听笑话？")
+        #expect(TreasureMarkerTitle.make(from: "我来考考你。什么东西越洗越脏？谜底是水。") == "什么东西越洗越脏？")
+        #expect(TreasureMarkerTitle.make(from: "好呀，给你讲个笑话。") == nil)
+        #expect(TreasureMarkerTitle.make(from: "手机号码是13800000000。再见。") == nil)
+        #expect(TreasureMarkerTitle.make(from: "小兔住院了。医生来了。") == nil)
+        #expect(TreasureMarkerTitle.make(from: "谜底是月亮。") == nil)
+        let long = String(repeating: "小熊", count: 30)
+        #expect(TreasureMarkerTitle.make(from: long) == String(long.prefix(23)) + "…")
+        let short = "一只小鸭子在河边散步"
+        let title = TreasureMarkerTitle.make(from: short)
+        #expect(title?.hasPrefix("一只小鸭子") == true && title?.hasSuffix("…") == true)
+        #expect(title?.contains(short) == false)
+    }
+
+    @Test func legacyMarkerShowsOnlyRecoverableClues() {
+        #expect(TreasureMarkerTitle.displayTitle("好呀，给你讲个关于程序员的冷笑话。") == "程序员的冷笑话")
+        #expect(TreasureMarkerTitle.displayTitle("好呀，那我给你讲个冷笑话。") == "未保留内容线索")
+        #expect(TreasureMarkerTitle.displayTitle("为什么鸡蛋怕听笑话？") == "为什么鸡蛋怕听笑话？")
+        #expect(TreasureMarkerTitle.displayTitle(nil) == "未保留内容线索")
+    }
+
+    @Test func stopTellingDistinguishesLastPlaybackFromTitlesAndFeedback() {
+        func recognize(_ text: String) -> TreasureTurnIntent {
+            DefaultTreasureIntentRecognizer.recognize(.init(finalTranscript: text, lastDeliveredKind: .joke))
+        }
+        for (phrase, kind) in [
+            ("这个笑话讲过很多次了，以后别讲了", TreasureKind.joke),
+            ("这个笑话以后别讲了", .joke),
+            ("这个笑话，你已经讲过好几次了，以后不要再讲了。", .joke),
+            ("小瓜，以后别讲刚才那个故事了", .story),
+            ("这条谜语，以后不要讲了吧", .riddle),
+            ("刚刚那个脑筋急转弯别再讲了", .brainTeaser)
+        ] {
+            #expect(recognize(phrase) == .control(.stopTellingLast(kind: kind)))
+        }
+        for phrase in ["这个以后别讲了", "以后别讲这个"] {
+            #expect(recognize(phrase) == .control(.stopTelling(cue: nil)))
+        }
+        for title in ["小鸭子过河", "这个笑话的秘密"] {
+            #expect(recognize(title + "以后别讲了") == .control(.stopTelling(cue: title)))
+        }
+        #expect(recognize("《这个笑话》以后别讲了") == .control(.stopTelling(cue: "这个笑话")))
+        #expect(recognize("这个笑话讲过很多次了") == .none)
+    }
+
     private func fixedUUID(_ n: UInt8) -> UUID {
         UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, n))
     }

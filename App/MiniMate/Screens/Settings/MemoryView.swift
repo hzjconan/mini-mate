@@ -30,6 +30,9 @@ struct MemoryView: View {
 
     var body: some View {
         List {
+            if composition.isAcceptanceLibrary {
+                Label("验收库 · 仅使用合成素材", systemImage: "testtube.2")
+            }
             Section {
                 NavigationLink {
                     TreasureBoxView()

@@ -156,6 +156,21 @@ public struct TreasureExtractInput: Sendable, Equatable {
         self.versionStamp = versionStamp
         self.fragments = fragments
     }
+
+    // Unbound host values remain usable for pure local extraction only.
+    private var permit: (@Sendable () -> Bool)?
+    package func authorized(while permitted: @escaping @Sendable () -> Bool) -> Self {
+        var copy = self
+        copy.permit = permitted
+        return copy
+    }
+    package var maySend: Bool { permit?() == true }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.batchID == rhs.batchID && lhs.sessionID == rhs.sessionID &&
+            lhs.versionStamp == rhs.versionStamp && lhs.fragments == rhs.fragments
+    }
+
 }
 
 public struct TreasureAssessInput: Sendable, Equatable {
@@ -266,6 +281,8 @@ public struct TreasureSelectInput: Sendable, Equatable {
 
 /// K1 四能力注入点容器：严禁绑定特定厂商、模型 ID、硬编码阈值或存储/UI 引用。
 public struct TreasureCapabilities: Sendable {
+    /// Transport leases can rotate without a policy revision.
+    public let collectionGeneration: @Sendable () -> UInt64
     public let strategyVersion: String
     public let clock: any MMCore.Clock
     public let nextBucketSample: @Sendable () -> Int
@@ -280,6 +297,7 @@ public struct TreasureCapabilities: Sendable {
         clock: any MMCore.Clock,
         nextBucketSample: @escaping @Sendable () -> Int = { 0 },
         nextSelectionSample: @escaping @Sendable () -> Int = { 0 },
+        collectionGeneration: @escaping @Sendable () -> UInt64 = { 0 },
         trigger: @escaping @Sendable (TreasureTriggerInput) async -> TreasureTriggerDecision,
         extract: @escaping @Sendable (TreasureExtractInput) async -> [TreasureCandidate],
         assess: @escaping @Sendable (TreasureAssessInput) async -> TreasureAssessment?,
@@ -289,6 +307,7 @@ public struct TreasureCapabilities: Sendable {
         self.clock = clock
         self.nextBucketSample = nextBucketSample
         self.nextSelectionSample = nextSelectionSample
+        self.collectionGeneration = collectionGeneration
         self.trigger = trigger
         self.extract = extract
         self.assess = assess
@@ -519,7 +538,7 @@ public enum TreasurePolicyHost {
         if let failure = checkGuard(initialGuard, expected: batch.versionStamp) {
             return TreasureHostCollectionResult(drafts: [], extractCallCount: 0, stages: stages, rejectionReason: failure)
         }
-        guard validateBatchInput(batch) else {
+        guard validateBatchInput(batch), capabilities.strategyVersion == batch.versionStamp.strategyVersion else {
             return TreasureHostCollectionResult(drafts: [], extractCallCount: 0, stages: stages, rejectionReason: .invalidBatchInput)
         }
         var strictestUserLimit = initialGuard.userLimit
@@ -529,7 +548,10 @@ public enum TreasurePolicyHost {
             batchID: batch.batchID,
             sessionID: batch.sessionID,
             versionStamp: batch.versionStamp,
-            fragments: batch.fragments,
+            fragments: batch.fragments.map {
+                TreasureTurnFragment(sessionID: $0.sessionID, turnID: $0.turnID, turnNumber: $0.turnNumber,
+                                     userFinalText: "", recordedAt: $0.recordedAt)
+            },
             isFeatureEnabled: initialGuard.isFeatureEnabled
         )
         let decision = await capabilities.trigger(triggerInput)
@@ -645,7 +667,8 @@ public enum TreasurePolicyHost {
             strictestUserLimit = RecallPolicy.strictest(strictestUserLimit, afterAssessGuard.userLimit)
 
             stages.append(.assessmentValidation)
-            guard let assessment, validateAssessment(assessment, for: candidate) else {
+            guard let assessment, assessment.strategyVersion == capabilities.strategyVersion,
+                  validateAssessment(assessment, for: candidate) else {
                 lastRejection = .assessmentRejected
                 continue
             }
@@ -884,7 +907,10 @@ public enum TreasurePolicyHost {
         guard !batch.versionStamp.strategyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard !batch.fragments.isEmpty else { return false }
         var seenTurnIDs: Set<UUID> = []
-        for fragment in batch.fragments {
+        guard batch.fragments.count <= 12,
+              batch.fragments.reduce(0, { $0 + $1.userFinalText.count }) <= 3000 else { return false }
+        for (index, fragment) in batch.fragments.enumerated() {
+            guard fragment.turnNumber == index + 1 else { return false }
             guard fragment.sessionID == batch.sessionID else { return false }
             guard seenTurnIDs.insert(fragment.turnID).inserted else { return false }
             guard !fragment.userFinalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -911,13 +937,11 @@ public enum TreasurePolicyHost {
         for fragment in fragments where fragmentByID[fragment.turnID] == nil {
             fragmentByID[fragment.turnID] = fragment
         }
-        var seenTurnIDs: Set<UUID> = []
-        var uniqueSourceTurnIDs: [UUID] = []
-        for turnID in candidate.sourceTurnIDs where seenTurnIDs.insert(turnID).inserted {
-            uniqueSourceTurnIDs.append(turnID)
-        }
-        let referencedFragments = uniqueSourceTurnIDs.compactMap { fragmentByID[$0] }
-        guard referencedFragments.count == uniqueSourceTurnIDs.count else { return false }
+        let ids = candidate.sourceTurnIDs
+        let referencedFragments = ids.compactMap { fragmentByID[$0] }
+        guard Set(ids).count == ids.count, referencedFragments.count == ids.count,
+              zip(referencedFragments, referencedFragments.dropFirst()).allSatisfy({ $0.turnNumber < $1.turnNumber })
+        else { return false }
 
         let sessionIDs = Set(referencedFragments.map(\.sessionID))
         guard sessionIDs.count == 1 else { return false }
@@ -927,10 +951,11 @@ public enum TreasurePolicyHost {
 
         let normalizedCombinedUserText = TreasureStructureKey.normalize(
             referencedFragments
-                .sorted { $0.turnNumber < $1.turnNumber }
                 .map(\.userFinalText)
-                .joined(separator: " ")
+                .joined()
         )
+        if let hint = candidate.hint, hint.isEmpty || !normalizedCombinedUserText.contains(hint) { return false }
+        if candidate.isExplicitlyUserOriginal && TreasureWorkPrefix(normalizedCombinedUserText)?.originalClaim != true { return false }
         let normalizedExcerpt = TreasureStructureKey.normalize(trimmedExcerpt)
         guard !normalizedExcerpt.isEmpty, normalizedCombinedUserText.contains(normalizedExcerpt) else {
             return false
@@ -962,8 +987,7 @@ public enum TreasurePolicyHost {
         guard assessment.riskReasons.isEmpty else { return false }
         guard !assessment.strategyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard !assessment.evidenceTurnIDs.isEmpty else { return false }
-        let candidateTurns = Set(candidate.sourceTurnIDs)
-        guard Set(assessment.evidenceTurnIDs).isSubset(of: candidateTurns) else { return false }
+        guard assessment.evidenceTurnIDs == candidate.sourceTurnIDs else { return false }
         if let score = assessment.score {
             guard score.isFinite && (0.0...1.0).contains(score) else { return false }
         }

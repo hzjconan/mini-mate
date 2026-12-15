@@ -4,6 +4,8 @@ public enum TreasureControlIntent: Sendable, Equatable {
     case doNotRemember
     case explicitOnly(cue: String?)
     case stopTelling(cue: String?)
+    /// “这个笑话”指向刚播出的同类作品，不作为收藏搜索词。
+    case stopTellingLast(kind: TreasureKind)
     case forget(cue: String?)
 }
 

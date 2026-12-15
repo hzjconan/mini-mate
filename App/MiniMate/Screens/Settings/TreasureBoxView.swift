@@ -61,6 +61,26 @@ struct TreasureBoxView: View {
 
     var body: some View {
         List {
+            if let runtime = composition.acceptanceRuntime {
+                Section("验收库 · 仅使用合成素材") {
+                    Toggle("本次启动允许在线提取", isOn: Binding(
+                        get: { composition.acceptanceEnabled },
+                        set: { composition.setAcceptanceEnabled($0) }
+                    ))
+                    .disabled(!canUseStore || !composition.isTreasureBoxEnabled)
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(!canUseStore ? "验收库不可用" : !runtime.ready ? "记忆文本能力未就绪" :
+                                composition.acceptanceEnabled ? "在线提取已就绪" : "未开启提取")
+                            Text(runtime.diagnostics.summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("先启用百宝箱。开启提取后，完整分享中通过本地检查的用户原话会单独发送给已授权的记忆模型，可能产生费用。不会附带助手回答、历史或感知信息。重启后需重新授权。")
+                        .font(.footnote)
+                }
+            } else {
+                Text("普通库暂未开放自动收藏。")
+            }
             Section {
                 Toggle(
                     "启用小瓜的百宝箱",
@@ -139,7 +159,7 @@ struct TreasureBoxView: View {
                     } header: {
                         Text("已禁讲的新作（\(disabledFreshMarkers.count)）")
                     } footer: {
-                        Text("仅保存用于识别的简短标题与禁讲标记，不保留正文全文。")
+                        Text("仅保留已播内容的简短线索和禁讲标记，不保存全文。")
                     }
                 }
             }
@@ -211,7 +231,7 @@ struct TreasureBoxView: View {
 
     private func disabledMarkerRow(_ marker: TreasureDeliverySnapshot) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(marker.safeShortTitle ?? "已禁讲内容")
+            Text(TreasureMarkerTitle.displayTitle(marker.safeShortTitle))
                 .font(.body)
             HStack(spacing: 8) {
                 Text(marker.kind.displayName)

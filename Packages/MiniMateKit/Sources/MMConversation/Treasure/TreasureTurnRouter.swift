@@ -34,17 +34,13 @@ public enum TreasureRouteAction: Sendable, Equatable {
 
 /// 纯本地同步意图信号分类器（C1/K2）：零网络、零额外 LLM、零存储或 UI 引用。
 public enum DefaultTreasureIntentRecognizer {
-    private static let doNotRememberTriggers = [
-        "别记这个", "不要记这个", "别记刚才", "不要记刚才",
-        "别记下来", "不要记下来", "别记住", "不要记住",
-        "别收藏", "不要收藏",
-    ]
-    private static let exactDoNotRememberUtterances: Set<String> = [
-        "别记", "不要记", "别记了", "不要记了",
-    ]
-    private static let explicitOnlyTriggers = [
-        "只在我点名时", "只有我点名时", "点名时再讲", "我点名再讲", "点名的时候再讲",
-    ]
+    private static let withdrawalVerbs = [
+        "别记下来", "不要记下来", "别记住", "不要记住", "别收藏", "不要收藏",
+        "别记", "不要记", "别存", "不要保存", "不许记", "别保存", "不要存"
+    ].sorted { $0.count > $1.count }
+
+    enum WithdrawalTarget: Sendable, Equatable { case previous(TreasureKind?), incoming, ambiguous }
+
     private static let stopTellingTriggers = [
         "以后别讲", "以后不要讲", "别再讲", "不要再讲", "别讲这个", "不要讲这个",
     ]
@@ -97,6 +93,13 @@ public enum DefaultTreasureIntentRecognizer {
         if !normalized.isEmpty {
             // 1. FR-10 控制语优先级最高
             if let control = matchControlIntent(raw: raw, normalized: normalized) {
+                if case .explicitOnly(.some) = control,
+                   ShareDraft.introducesWork(raw) || ShareDraft.continuesWork(raw) ||
+                    raw.contains("？") || raw.contains("?") {
+                    // Narrative material around a restriction cannot identify
+                    // the title of an older item. Keep it on the listener path.
+                    return .none
+                }
                 return .control(control)
             }
 
@@ -163,16 +166,74 @@ public enum DefaultTreasureIntentRecognizer {
         return .none
     }
 
+    /// Strip the control before interpreting the rest of the utterance.
+    /// Only a fully consumed back-reference is allowed to revoke an older item.
+    static func withdrawalTarget(_ raw: String) -> WithdrawalTarget? {
+        let line = normalize(raw)
+        guard let verb = withdrawalVerbs.first(where: line.contains),
+              let range = line.range(of: verb), !line[range.upperBound...].hasPrefix("错") else { return nil }
+        let pointers = ["这一个", "那一个", "这个", "那个", "这条", "那条", "它"]
+        let after = line[range.upperBound...]
+        let object = pointers.first(where: after.hasPrefix)
+        let residual = String(line[..<range.lowerBound]) + after.dropFirst(object?.count ?? 0)
+        var rest = residual[...]
+        func take(_ tokens: [String]) -> Bool {
+            guard let matched = tokens.first(where: rest.hasPrefix) else { return false }
+            rest = rest.dropFirst(matched.count)
+            return true
+        }
+        _ = take(["请你", "帮我", "请"])
+        _ = take(["把"])
+        let leadingPointer = take(pointers)
+        let recent = take(["刚才", "刚刚"])
+        let speaker = take(["我"])
+        let whenSpoken = speaker && !recent && take(["刚才", "刚刚"])
+        let recipient = take(["给你", "跟你", "向你", "对你"])
+        let narrated = take(["讲", "说", "分享"])
+        let completed = narrated && take(["过的", "过", "的", "了"])
+        let retold = completed || (narrated && (recent || whenSpoken))
+        let pointer = take(pointers)
+        if retold { _ = take(["一个", "个", "一条", "条"]) }
+        var requestedKind: TreasureKind?
+        if object != nil || recent || whenSpoken || retold || pointer || leadingPointer {
+            if take(["脑筋急转弯"]) { requestedKind = .brainTeaser }
+            else if take(["谜语"]) { requestedKind = .riddle }
+            else if take(["短故事", "故事"]) { requestedKind = .story }
+            else if take(["笑话", "段子"]) { requestedKind = .joke }
+            else { _ = take(["内容"]) }
+        }
+        _ = take(["了", "呀", "哦", "吧"])
+        if rest.isEmpty && (!(speaker || recipient || narrated) || retold) {
+            return .previous(requestedKind)
+        }
+        if retold || requestedKind != nil { return .ambiguous }
+
+        if residual.contains("还是") || residual.contains("哪一条") { return .ambiguous }
+        let question = ["为什么", "什么", "怎么", "谁", "哪种"].contains(where: rest.hasPrefix)
+            || raw.contains("？") || raw.contains("?")
+        if question || ShareDraft.introducesWork(residual) || TreasureWorkPrefix(residual)?.hasModifier == true {
+            return .incoming
+        }
+        return .ambiguous
+    }
+
     private static func matchControlIntent(raw: String, normalized: String) -> TreasureControlIntent? {
-        if exactDoNotRememberUtterances.contains(normalized)
-            || doNotRememberTriggers.contains(where: { normalized.contains($0) })
-        {
+        if withdrawalTarget(raw) != nil {
             return .doNotRemember
         }
-        if let trigger = explicitOnlyTriggers.first(where: { normalized.contains($0) }) {
+        if let trigger = TreasureWorkPrefix.restrictions.first(where: { normalized.contains($0) }) {
+            // A scope modifier in the introduction belongs to the incoming
+            // work. It must not tighten the previous playback or save.
+            if let prefix = TreasureWorkPrefix(raw), prefix.hasModifier,
+               prefix.kind != nil || ShareDraft.introducesWork(prefix.body) {
+                return nil
+            }
             return .explicitOnly(cue: extractCue(from: raw, removing: trigger))
         }
         if let trigger = stopTellingTriggers.first(where: { normalized.contains($0) }) {
+            if !raw.contains("《"), let kind = stopPlaybackReference(in: normalized) {
+                return .stopTellingLast(kind: kind)
+            }
             return .stopTelling(cue: extractCue(from: raw, removing: trigger))
         }
         if let trigger = forgetTriggers.first(where: { normalized.contains($0) }) {
@@ -182,6 +243,28 @@ public enum DefaultTreasureIntentRecognizer {
             return .forget(cue: extractCue(from: raw, removing: trigger))
         }
         return nil
+    }
+
+    /// 仅对明确禁讲的整句做指代消解。保留“这个”，避免把“别讲这个笑话”拆成标题“笑话”。
+    private static func stopPlaybackReference(in text: String) -> TreasureKind? {
+        let line = TreasureWorkPrefix.withoutSpeechTail(text.replacing(/^小瓜/, with: ""), control: true)
+        guard let verb = line.firstMatch(of: /(?:以后)?(?:请你|你)?(?:别|不要)(?:再)?讲/) else { return nil }
+        let subject: Substring
+        if verb.range.lowerBound == line.startIndex {
+            subject = line[verb.range.upperBound...]
+        } else if verb.range.upperBound == line.endIndex {
+            subject = line[..<verb.range.lowerBound]
+        } else {
+            return nil
+        }
+        guard let reference = subject.prefixMatch(
+            of: /(?:(?:刚才|刚刚)(?:你)?(?:讲的|说的)?)?[这那]一?[个条则道段](笑话|段子|短故事|故事|谜语|脑筋急转弯)/
+        ) else { return nil }
+        let feedback = subject[reference.range.upperBound...]
+        guard feedback.isEmpty || feedback.wholeMatch(
+            of: /[你我]?(?:已经)?[讲听说](?:过了?|了)(?:(?:很多|好多|好几|太多)次)?了?/
+        ) != nil else { return nil }
+        return reference.1 == "段子" ? .joke : detectExplicitKind(in: String(reference.1))
     }
 
     private static func isDirectedForgetCommand(normalized: String) -> Bool {
@@ -304,6 +387,12 @@ public struct TreasureTurnSignalRouter: Sendable {
         dispatchedEntertainment = false
         dispatchedByCommandTagOnly = false
         dispatchedControl = nil
+    }
+
+    mutating func claimListening(turnID: UUID, generation: UInt64) {
+        guard matches(turnID: turnID, generation: generation) else { return }
+        pendingToolSignal = nil
+        if ownership == .unclaimed { ownership = .directStreaming }
     }
 
     public mutating func markExclusiveFlow(turnID: UUID, generation: UInt64) {

@@ -8,7 +8,7 @@ import Testing
 
 // MARK: - Deterministic test infrastructure for Phase 3 Treasure Playback
 
-private final class TreasureTestClock: MMCore.Clock, @unchecked Sendable {
+final class TreasureTestClock: MMCore.Clock, @unchecked Sendable {
     private struct Waiter {
         let target: TimeInterval
         let continuation: CheckedContinuation<Void, any Error>
@@ -59,6 +59,10 @@ private final class TreasureTestClock: MMCore.Clock, @unchecked Sendable {
             }
             waiter?.continuation.resume(throwing: CancellationError())
         }
+    }
+
+    func hasSleeper(after seconds: TimeInterval) -> Bool {
+        state.withLock { s in s.waiters.values.contains { $0.target == s.now + seconds } }
     }
 
     func advance(by seconds: TimeInterval) {
@@ -122,7 +126,12 @@ private final class TreasureScriptedSession: RealtimeTextSession, @unchecked Sen
 
 private final class RecordingTTSProvider: TTSProvider, @unchecked Sendable {
     let outputFormat = AudioFormatDescription(sampleRate: 24_000)
+    let silentSentence: String?
     private let state = OSAllocatedUnfairLock(initialState: (sentences: [String](), onSynthesize: Optional<(@Sendable (String) -> Void)>.none))
+
+    init(silentSentence: String? = nil) {
+        self.silentSentence = silentSentence
+    }
 
     var synthesizedSentences: [String] { state.withLock { $0.sentences } }
 
@@ -136,6 +145,7 @@ private final class RecordingTTSProvider: TTSProvider, @unchecked Sendable {
             return s.onSynthesize
         }
         handler?(sentence)
+        if sentence == silentSentence { return AsyncThrowingStream { $0.finish() } }
         return AsyncThrowingStream { cont in
             let sample: Int16
             if sentence.contains("第二句") {
@@ -236,7 +246,7 @@ private final class EventCollector: Sendable {
 }
 
 @MainActor
-private func waitUntil(
+func waitUntil(
     timeoutIterations: Int = 500,
     onTick: (@MainActor () -> Void)? = nil,
     _ predicate: @MainActor () -> Bool
@@ -254,7 +264,7 @@ private func makeTestPersona() -> Persona {
     Persona(name: "小瓜", description: "温暖陪伴伙伴", addressUserAs: "朋友", rules: ["自然聊天"])
 }
 
-private func fixedUUID(_ n: UInt8) -> UUID {
+func fixedUUID(_ n: UInt8) -> UUID {
     UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, n))
 }
 
@@ -273,6 +283,7 @@ struct TreasurePlaybackEngineTests {
         controlCoordinator: TreasureControlCoordinator? = nil,
         selectionTimeout: Duration = .milliseconds(500),
         failRecordDelivery: OSAllocatedUnfairLock<Bool>? = nil,
+        listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)? = nil,
         markTurnIsolated: (@Sendable (UUID) -> Void)? = nil,
         onBeforeReadSnapshot: (@Sendable () async -> Void)? = nil
     ) -> TreasurePlaybackDependencies {
@@ -330,6 +341,7 @@ struct TreasurePlaybackEngineTests {
             },
             controlCoordinator: controlCoordinator,
             selectionTimeout: selectionTimeout,
+            listening: listening,
             markTurnIsolated: markTurnIsolated
         )
     }
@@ -1775,11 +1787,11 @@ struct TreasurePlaybackEngineTests {
         }
     }
 
-    // 12. P1-2 回归：生产空箱新作播完后说 "忘掉这个" → 持久化停用并引导设置页，随后 "再讲一遍" 拒绝重播
-    @Test("P1-2 回归：生产空箱新作说忘掉这个后持久化停用、播报设置引导且再讲一遍拒绝重播")
-    func p12EmptyBoxFreshForgetDisablesMarkerGuidesToSettingsAndBlocksRepeat() async throws {
-        let clock = TreasureTestClock()
-        let store = try MemoryStore(inMemory: true)
+    private func withPlaybackControls(
+        store: MemoryStore, clock: TreasureTestClock, capabilities: TreasureCapabilities,
+        tts: RecordingTTSProvider = RecordingTTSProvider(),
+        run: (TreasureScriptedSession, RecordingTTSProvider, EventCollector, RealtimeTextConversationEngine) async throws -> Void
+    ) async throws {
         let isEnabled = OSAllocatedUnfairLock(initialState: true)
         let versionCache = OSAllocatedUnfairLock(initialState: try store.treasureLibraryVersion())
         let bridgeGuard = TreasureControlBridgeGuard(isEnabled: true)
@@ -1827,11 +1839,10 @@ struct TreasurePlaybackEngineTests {
             clock: clock,
             isEnabled: isEnabled,
             versionCache: versionCache,
-            capabilities: TreasureCapabilities.disabledBaseline(clock: clock),
+            capabilities: capabilities,
             controlCoordinator: coordinator
         )
         let session = TreasureScriptedSession()
-        let tts = RecordingTTSProvider()
         let engine = RealtimeTextConversationEngine(
             audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
             sessionFactory: { session },
@@ -1840,6 +1851,7 @@ struct TreasurePlaybackEngineTests {
             treasurePlayback: deps
         )
         engineBox.withLock { $0 = engine }
+        defer { engineBox.withLock { $0 = nil } }
 
         let collector = EventCollector()
         let evTask = Task { for await e in engine.events { collector.append(e) } }
@@ -1847,39 +1859,174 @@ struct TreasurePlaybackEngineTests {
 
         try await engine.start(context: SessionContext(persona: makeTestPersona()))
 
-        // Turn 1: 空箱生成新作
-        session.emit(.speechStarted)
-        session.emit(.speechEnded)
-        session.emit(.userTranscript("给我讲个笑话", isFinal: true))
-        session.emit(.textDelta("<emo:playful>空箱新作小鸭子过河。"))
-        session.emit(.responseDone)
-        #expect(await waitUntil { collector.speechEndedCount >= 1 })
-
-        // Turn 2: 语音 "忘掉这个"
-        session.emit(.speechStarted)
-        session.emit(.speechEnded)
-        session.emit(.userTranscript("忘掉这个", isFinal: true))
-        session.emit(.textDelta("被抑制的云端直答。"))
-        session.emit(.responseDone)
-        #expect(await waitUntil { collector.speechEndedCount >= 2 })
-
-        let snap = try store.treasureSnapshot()
-        #expect(snap.deliveries.count == 1)
-        #expect(snap.deliveries[0].isDisabledMarker == true)
-        #expect(collector.assistantTexts.contains(where: { $0.contains("设置") && $0.contains("删除") }))
-
-        // Turn 3: 紧接着 "再讲一遍" 明确拒绝重播
-        session.emit(.speechStarted)
-        session.emit(.speechEnded)
-        session.emit(.userTranscript("再讲一遍", isFinal: true))
-        session.emit(.textDelta("被抑制的云端直答2。"))
-        session.emit(.responseDone)
-        #expect(await waitUntil { collector.speechEndedCount >= 3 })
-
-        #expect(tts.synthesizedSentences.filter { $0.contains("空箱新作小鸭子过河") }.count == 1)
-        #expect(collector.assistantTexts.contains(where: { $0.contains("还没有完整讲完") || $0.contains("已经停用") }))
-
+        do {
+            try await run(session, tts, collector, engine)
+        } catch {
+            await engine.stop()
+            throw error
+        }
         await engine.stop()
+    }
+
+    @Test("P1-2 回归：生产空箱新作说忘掉这个后持久化停用、播报设置引导且再讲一遍拒绝重播")
+    func p12EmptyBoxFreshForgetDisablesMarkerGuidesToSettingsAndBlocksRepeat() async throws {
+        let clock = TreasureTestClock()
+        let store = try MemoryStore(inMemory: true)
+        try await withPlaybackControls(store: store, clock: clock, capabilities: .disabledBaseline(clock: clock)) {
+            session, tts, collector, _ in
+            try await speak("给我讲个笑话", response: "空箱新作小鸭子过河。", session: session, collector: collector)
+            try await speak("忘掉这个", response: "被抑制的云端直答。", session: session, collector: collector)
+
+            let snap = try store.treasureSnapshot()
+            #expect(snap.deliveries.count == 1)
+            #expect(snap.deliveries.first?.isDisabledMarker == true)
+            #expect(collector.assistantTexts.contains(where: { $0.contains("设置") && $0.contains("删除") }))
+
+            try await speak("再讲一遍", response: "被抑制的云端直答2。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences.filter { $0.contains("空箱新作小鸭子过河") }.count == 1)
+            #expect(collector.assistantTexts.contains(where: { $0.contains("还没有完整讲完") || $0.contains("已经停用") }))
+        }
+    }
+
+    private func speak(_ user: String, response: String = "不应播放的直答。",
+                       session: TreasureScriptedSession, collector: EventCollector) async throws {
+        let before = collector.speechEndedCount
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.userTranscript(user, isFinal: true))
+        session.emit(.textDelta("<emo:playful>" + response))
+        session.emit(.responseDone)
+        try #require(await waitUntil { collector.speechEndedCount == before + 1 })
+    }
+
+    @Test("禁讲列表用实际播出的铺垫区分作品，不保存开场白和包袱")
+    func disabledFreshTitlesIdentifyThePlayedWork() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "marker-title-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "test.store")
+        let clock = TreasureTestClock()
+        let store = try MemoryStore(url: url)
+        let examples = [
+            ("好呀，给你讲个关于程序员的冷笑话。", "程序员为什么总把周末和工作日搞混？", "因为他没有周末。"),
+            ("好呀，那我给你讲个冷笑话。", "为什么鸡蛋不能听笑话？", "因为会笑裂。")
+        ]
+        try await withPlaybackControls(store: store, clock: clock, capabilities: .disabledBaseline(clock: clock)) {
+            session, _, collector, _ in
+            for (intro, question, answer) in examples {
+                try await speak("小瓜，讲个笑话", response: intro + question + answer,
+                                session: session, collector: collector)
+                try await speak("这个笑话以后别讲了", session: session, collector: collector)
+            }
+        }
+        let reopened = try MemoryStore(url: url).treasureSnapshot()
+        let markers = reopened.deliveries.filter(\.isDisabledMarker)
+        #expect(markers.count == 2)
+        #expect(Set(markers.compactMap(\.safeShortTitle)) == Set(examples.map { $0.1 }))
+        #expect(reopened.items.isEmpty)
+    }
+
+    @Test func disabledTitleIgnoresUnplayedSetupAndOrphanedPunchline() async throws {
+        let store = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let missing = "为什么鸡蛋不能听笑话？"
+        try await withPlaybackControls(store: store, clock: clock, capabilities: .disabledBaseline(clock: clock),
+                                       tts: RecordingTTSProvider(silentSentence: missing)) {
+            session, tts, collector, _ in
+            try await speak("讲个笑话", response: "来个笑话。" + missing + "因为会笑裂。", session: session, collector: collector)
+            try #require(tts.synthesizedSentences.contains(missing))
+            try await speak("这个笑话以后别讲了", session: session, collector: collector)
+            let marker = try #require(store.treasureSnapshot().deliveries.first)
+            #expect(!marker.completed && marker.isDisabledMarker)
+            #expect(marker.safeShortTitle == TreasureMarkerTitle.fallback)
+        }
+    }
+
+    @Test("R05/R06：完整听完新作后按类型禁讲，重听和重开库均保持禁讲", arguments: [
+        "这个笑话讲过很多次了，以后别讲了", "这个笑话以后别讲了"
+    ])
+    func stopLastJokeAndRejectRepeat(_ command: String) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "r05-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "test.store")
+        let clock = TreasureTestClock()
+        let store = try MemoryStore(url: url)
+        try await withPlaybackControls(store: store, clock: clock, capabilities: .disabledBaseline(clock: clock)) {
+            session, tts, collector, _ in
+            try await speak("小瓜，讲个笑话", response: "小鸭子过河。", session: session, collector: collector)
+            let played = try #require(store.treasureSnapshot().deliveries.first)
+            try #require(played.source == .fresh && played.completed && !played.isDisabledMarker)
+            try await speak(command, session: session, collector: collector)
+            let snapshot = try store.treasureSnapshot()
+            #expect(snapshot.items.isEmpty)
+            #expect(snapshot.deliveries.count == 1)
+            #expect(snapshot.deliveries.first?.playID == played.playID)
+            #expect(snapshot.deliveries.first?.isDisabledMarker == true)
+            #expect(tts.synthesizedSentences.count == 2)
+            #expect(tts.synthesizedSentences.last?.contains("不再讲") == true)
+            try await speak("再讲一遍", session: session, collector: collector)
+            #expect(tts.synthesizedSentences.filter { $0.contains("小鸭子过河") }.count == 1)
+            #expect(!tts.synthesizedSentences.contains { $0.contains("不应播放") })
+            #expect(collector.assistantTexts.contains { $0.contains("还没有完整讲完") || $0.contains("已经停用") })
+            #expect(try store.treasureSnapshot().deliveries.count == 1)
+        }
+        let reopened = try MemoryStore(url: url).treasureSnapshot()
+        #expect(reopened.deliveries.count == 1 && reopened.deliveries.first?.isDisabledMarker == true)
+    }
+
+    @Test("R05：没有可核对的同类播放时只澄清，即便收藏恰好同名")
+    func stopLastRequiresLiveMatchingPlayback() async throws {
+        let clock = TreasureTestClock()
+        let store = try MemoryStore(inMemory: true)
+        let item = try seedJokeItem(in: store, id: fixedUUID(111), title: "这个笑话", at: clock.now)
+        try await withPlaybackControls(store: store, clock: clock, capabilities: .disabledBaseline(clock: clock)) {
+            session, tts, collector, engine in
+            @MainActor func requestStop() async throws {
+                let version = try store.treasureLibraryVersion()
+                try await speak("这个笑话以后别讲了", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.last?.contains("哪一条") == true)
+                #expect(try store.treasureLibraryVersion() == version)
+            }
+            try await requestStop()
+            try await speak("讲个故事", response: "小兔回家了。", session: session, collector: collector)
+            try #require(store.treasureSnapshot().deliveries.first?.kind == .story)
+            try await requestStop()
+            try await speak("讲个笑话", response: "小鸭子过河。", session: session, collector: collector)
+            let joke = try #require(store.treasureSnapshot().deliveries.first { $0.kind == .joke })
+            await engine.invalidateTreasurePlayback(treasureID: nil, playID: joke.playID)
+            try await requestStop()
+            #expect(try store.treasureSnapshot().items == [item])
+            #expect(try store.treasureSnapshot().deliveries.allSatisfy { !$0.isDisabledMarker })
+        }
+    }
+
+    @Test("R05：按实际播放来源停用，不能误伤标题相同的收藏", arguments: [false, true])
+    func stopLastRespectsPlaybackSource(_ useStored: Bool) async throws {
+        let clock = TreasureTestClock()
+        let store = try MemoryStore(inMemory: true)
+        let oldDate = clock.now.addingTimeInterval(-30 * 86_400)
+        let decoy = try seedJokeItem(in: store, id: fixedUUID(112), title: "这个笑话", at: oldDate)
+        let item = try seedJokeItem(in: store, id: fixedUUID(113), body: "企鹅排队上岸。", at: oldDate)
+        let caps = TreasureCapabilities(
+            strategyVersion: "phase3-v1", clock: clock, trigger: { _ in .skip }, extract: { _ in [] },
+            assess: { TreasurePolicyHost.conservativeAssess($0) },
+            select: { input in
+                if useStored, let key = input.allowedKeys.first(where: { $0.id == item.id }) { return .replay(key) }
+                return .fresh
+            })
+        try await withPlaybackControls(store: store, clock: clock, capabilities: caps) {
+            session, tts, collector, _ in
+            try await speak("讲个笑话", response: "小鸭子过河。", session: session, collector: collector)
+            let played = try #require(store.treasureSnapshot().deliveries.first)
+            try #require(played.primaryTreasureID == (useStored ? item.id : nil))
+            try await speak("这个笑话以后别讲了", session: session, collector: collector)
+            let snapshot = try store.treasureSnapshot()
+            #expect(snapshot.items.first { $0.id == decoy.id } == decoy)
+            #expect(snapshot.items.first { $0.id == item.id }?.recallPolicy == (useStored ? .disabled : .automatic))
+            #expect(snapshot.deliveries.first?.isDisabledMarker == !useStored)
+            #expect(tts.synthesizedSentences.last?.contains("不再讲") == true)
+        }
     }
 
     // 13. P1-3 + P1-4 回归：<cmd:treasure> 先到 + "再讲一遍" 后到升级；慢 readSnapshot 超时回退与高速成功零误判
@@ -2418,6 +2565,1034 @@ struct TreasurePlaybackEngineTests {
             #expect(ttsS.synthesizedSentences.contains(where: { $0.contains("仅靠本地抑制拦截后回落的新笑话") }))
             #expect(ttsS.synthesizedSentences.filter { $0.contains(seeded.body) }.count == countBeforeRepeat)
             await engineS.stop()
+        }
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func listeningBeforeTagsAndDiagnostics() async throws {
+        let clock = TreasureTestClock()
+        let listener = TreasureListening()
+        let pause = CollectionPause()
+        let bridge = TreasureControlBridgeGuard()
+        let writes = OSAllocatedUnfairLock(initialState: 0)
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        let caps = TreasureCapabilities(strategyVersion: "listen", clock: clock,
+            trigger: { _ in .inspect }, extract: { input in
+                await pause.pause()
+                return TreasureTextExtractor.reconstruct(input.fragments).map { [$0] } ?? []
+            }, assess: { TreasurePolicyHost.conservativeAssess($0) },
+            select: { _ in count.withLock { $0 += 1 }; return .fresh })
+        let issuer = TreasureSealIssuer()
+        let collection = TreasureCollectionCoordinator(issuer: issuer, capabilities: caps, timeout: .seconds(5), bridge: bridge,
+            enabled: { true }, library: { 0 }, strategy: { "listen" }, commit: { _ in
+                writes.withLock { $0 += 1 }
+                throw TextLLMError.unavailable
+            })
+        let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { true }, currentLibraryVersion: { 0 },
+            forwardToRecorder: { _ in }, issuer: issuer, collect: { collection.submit($0) })
+        let deps = makeMemoryBridge(store: try MemoryStore(inMemory: true), clock: clock,
+            isEnabled: .init(initialState: true), versionCache: .init(initialState: 0),
+            capabilities: caps, listening: { event in
+                let result = listener.receive(event, previous: gate.listeningDraft(event.sessionID))
+                if case .disconnected = event.phase { collection.invalidateAll() }
+                gate.stage(event, decision: result)
+                return result
+            })
+        let stream = TreasureScriptedSession()
+        let tts = RecordingTTSProvider()
+        let engine = RealtimeTextConversationEngine(audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
+            sessionFactory: { stream }, ttsProvider: tts, clock: clock,
+            onRecordingEvent: { gate.handle($0) }, treasurePlayback: deps)
+        let leaks = OSAllocatedUnfairLock(initialState: 0)
+        let task = Task {
+            for await d in engine.diagnostics {
+                for turn in d.recentTurns {
+                    let fields = turn.userTranscript + turn.rawAssistantText + turn.assistantText + turn.tagWarnings.joined()
+                    if fields.contains("鸡蛋") || fields.contains("哨兵") { leaks.withLock { $0 += 1 } }
+                }
+            }
+        }
+        let events = EventCollector()
+        let audioEvents = Task { for await event in engine.events { events.append(event) } }
+        defer { task.cancel(); audioEvents.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        stream.emit(.speechStarted)
+        stream.emit(.speechEnded)
+        stream.emit(.userTranscript("鸡蛋哨兵", isFinal: false))
+        try #require(await waitUntil { events.events.contains(.userSpeechStarted) })
+        let id = try #require(await engine.activeTurnIDForTesting())
+        let generation = await engine.currentTreasureTurnGenerationForTesting()
+        let tool = TreasureToolSignal(turnID: id, generation: generation,
+            intent: .recall(.ordinary(kind: .joke, forceFresh: false)), receivedAt: clock.now)
+        await engine.deliverTreasureToolSignalForTesting(tool)
+        stream.emit(.textDelta("<emo:happy>哨兵。"))
+        stream.emit(.userTranscript("为什么鸡蛋不能听笑话？因为会笑裂", isFinal: true))
+        stream.emit(.textDelta("<cmd:treasure>"))
+        stream.emit(.responseDone)
+        try #require(await waitUntil { pause.waiting.withLock { $0 != nil } })
+        #expect(await waitUntil { events.events.contains(.assistantEmotion(.happy)) && events.speechEndedCount == 1 })
+        await engine.deliverTreasureToolSignalForTesting(tool)
+        stream.emit(.error(.notConnected))
+        #expect(await waitUntil { collection.pendingCount == 0 })
+        pause.resume()
+        #expect(await waitUntil { collection.runningCount == 0 })
+        #expect(writes.withLock { $0 == 0 })
+        await engine.stop()
+        #expect(tts.synthesizedSentences.count == 1)
+        #expect(count.withLock { $0 == 0 })
+        #expect(leaks.withLock { $0 == 0 })
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func listeningQ2DiskRestart() async throws {
+        let cases: [(TreasureKind, String, String, String?)] = [
+            (.joke, "为什么鸡蛋不能听笑话？", "因为会笑裂", nil),
+            (.story, "从前有一只小兔迷路了，", "最后回家了", nil),
+            (.brainTeaser, "脑筋急转弯：什么门打不开？", "答案是球门", "球门"),
+            (.riddle, "谜语：白天躲起来，晚上出来？", "谜底是月亮", "月亮")
+        ]
+        for (kind, start, end, answer) in cases {
+            for mode in 0...2 {
+                let dir = FileManager.default.temporaryDirectory.appending(path: "q2-\(UUID().uuidString)")
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let url = dir.appending(path: "test.store")
+                let body = answer == nil ? start + end : String(start.split(separator: "：").last!)
+                let subject = switch kind {
+                case .joke: "鸡蛋"
+                case .story: "小兔"
+                case .brainTeaser: "门"
+                case .riddle: "晚上"
+                }
+                let parts = mode == 0 ? [start + end] : mode == 1 ? [start, end] : [start, "对，是" + subject, end]
+                let expectedCount = min(parts.count, 2)
+                let result: [String: Any] = ["kind": kind.rawValue, "turns": Array(1...expectedCount),
+                                             "body": body, "answer": answer as Any, "hint": NSNull(),
+                                             "risk": "none", "complete": true, "speaker": "user"]
+                let provider = CollectionProvider(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+                let source = try await runListeningSession(parts, url: url, provider: provider)
+                let requests = provider.requests.withLock { $0 }
+                #expect(requests.count == 1)
+                #expect(requests.allSatisfy { !$0.contains("哨兵") && !$0.contains("对，是") && !$0.contains("UUID") })
+                let reopened = try MemoryStore(url: url)
+                let items = try reopened.treasureSnapshot().items
+                #expect(items.count == 1)
+                let matches = items.first.map {
+                    $0.kind == kind && $0.body == body && $0.answer == answer && $0.sourceExcerpt == start + end
+                        && $0.sourceTurnIDs == source && $0.sourceVersion == expectedCount
+                } ?? false
+                #expect(matches)
+            }
+        }
+    }
+
+    @Test func acceptanceRuntimeNaturalDiskRestart() async throws {
+        let examples = [
+            (["小瓜，为什么铅笔怕洗澡呀？", "因为洗完就没芯了。"], "joke", "为什么铅笔怕洗澡呀因为洗完就没芯了", nil as String?, nil as String?),
+            (["这是我听来的故事。", "从前一只蜗牛想爬山，最后它登上了山顶。故事讲完了。"], "story", "从前一只蜗牛想爬山最后它登上了山顶", nil, nil),
+            (["什么花开在天上？", "答案是烟花。"], "brainTeaser", "什么花开在天上", "烟花", nil),
+            (["猜一猜，身穿绿衣裳，肚里红瓤。给个提示，夏天常见。", "谜底是西瓜。"], "riddle", "身穿绿衣裳肚里红瓤", "西瓜", "夏天常见")
+        ]
+        for (parts, kind, body, answer, hint) in examples {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "acceptance-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            let result: [String: Any] = ["kind": kind, "turns": [1, 2], "body": body, "answer": answer as Any,
+                                         "hint": hint as Any, "complete": true, "risk": "none", "speaker": "user"]
+            let provider = CollectionProvider(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+            let ids = try await runListeningSession(parts, url: url, provider: provider, acceptance: true)
+            let requests = provider.requests.withLock { $0 }
+            #expect(requests.count == 1)
+            #expect(!requests.joined().contains("哨兵"))
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == 1)
+            let item = try #require(items.first)
+            #expect(item.sourceTurnIDs == ids)
+            #expect(item.sourceExcerpt == parts.joined())
+            #expect(item.kind.rawValue == kind)
+            #expect(TreasureCollectionPolicy.compact(item.body) == body)
+            #expect(item.answer == answer)
+            #expect(item.hint == hint)
+        }
+    }
+
+    @Test func acceptanceNegativeRequestsAndRestartDedup() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "negative-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "test.store")
+        for parts in TreasureCollectionAcceptanceTests.negatives {
+            let provider = CollectionProvider("{}")
+            _ = try await runListeningSession(parts, url: url, provider: provider, acceptance: true)
+            #expect(provider.requests.withLock { $0.isEmpty })
+            #expect(try MemoryStore(url: url).treasureTableCounts().treasures == 0)
+        }
+        var original: UUID?
+        for _ in 0...1 {
+            let provider = CollectionProvider(#"{"kind":"joke","turns":[1,2],"body":"为什么鸡蛋不能听笑话？因为会笑裂。","answer":null,"hint":null,"complete":true,"risk":"none","speaker":"user"}"#)
+            _ = try await runListeningSession(["为什么鸡蛋不能听笑话？", "因为会笑裂。"], url: url,
+                                              provider: provider, acceptance: true)
+            #expect(provider.requests.withLock { $0.count == 1 })
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == 1)
+            if let original { #expect(items.first?.id == original) }
+            original = items.first?.id
+        }
+    }
+
+    private func runListeningSession(_ parts: [String], url: URL, provider: CollectionProvider, acceptance: Bool = false) async throws -> [UUID] {
+        try await runListeningSession(parts, url: url, provider: provider, acceptance: acceptance,
+                                      noRequests: { provider.requests.withLock { $0.isEmpty } })
+    }
+
+    private func runListeningSession(_ parts: [String], url: URL, provider: any TextLLMProvider, acceptance: Bool,
+                                     states: OSAllocatedUnfairLock<[String]>? = nil, missingFinal: Int? = nil,
+                                     noRequests: () -> Bool) async throws -> [UUID] {
+        let store = try MemoryStore(url: url)
+        let clock = TreasureTestClock()
+        let bridge = TreasureControlBridgeGuard()
+        let extractor = TreasureTextExtractor(provider: provider, timeout: .seconds(2))
+        let runtime = TreasureCollectionRuntime()
+        runtime.replace(provider)
+        let caps = acceptance ? runtime.capabilities(clock: clock, timeout: .seconds(2)) : TreasureCapabilities(strategyVersion: "pilot", clock: clock,
+            trigger: { input in input.fragments.isEmpty ? .skip : .inspect },
+            extract: { await extractor.extract($0) }, assess: { TreasurePolicyHost.conservativeAssess($0) },
+            select: { _ in Issue.record("unexpected selection"); return .fresh })
+        let version = OSAllocatedUnfairLock(initialState: try store.treasureLibraryVersion())
+        let issuer = TreasureSealIssuer()
+        let collection = TreasureCollectionCoordinator(issuer: issuer, capabilities: caps, timeout: .seconds(4), bridge: bridge,
+            enabled: { true }, library: { version.withLock { $0 } }, strategy: { caps.strategyVersion },
+            diagnostics: runtime.diagnostics, commit: { authorization in
+                let receipt = try store.saveAuthorizedTreasure(authorization, at: clock.now)
+                version.withLock { $0 = receipt.library }
+                return receipt
+            })
+        let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { true },
+            currentLibraryVersion: { version.withLock { $0 } }, forwardToRecorder: { event in
+                if case .turnFinished = event { Issue.record("unexpected ordinary recording") }
+            }, issuer: issuer, collect: { collection.submit($0) },
+            onListeningProgress: { runtime.diagnostics.record(session: $0, progress: $1) })
+        let listener = TreasureListening()
+        let deps = makeMemoryBridge(store: store, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: version, capabilities: caps, listening: { event in
+                let result = listener.receive(event, previous: gate.listeningDraft(event.sessionID))
+                bridge.begin(result, session: event.sessionID)
+                gate.stage(event, decision: result)
+                return result
+            })
+        let stream = TreasureScriptedSession()
+        let tts = RecordingTTSProvider()
+        let turns = OSAllocatedUnfairLock(initialState: [UUID]())
+        let engine = RealtimeTextConversationEngine(audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
+            sessionFactory: { stream }, ttsProvider: tts, clock: clock, onRecordingEvent: { event in
+                if case .sessionStarted(let session, _) = event { bridge.startSession(session) }
+                gate.handle(event)
+                if case .turnFinished(_, let turn) = event { turns.withLock { $0.append(turn.id) } }
+            }, treasurePlayback: deps)
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        for (index, text) in parts.enumerated() {
+            stream.emit(.speechStarted)
+            stream.emit(.speechEnded)
+            stream.emit(.userTranscript("哨兵", isFinal: false))
+            stream.emit(.userTranscript(text, isFinal: missingFinal != index))
+            stream.emit(.userTranscript(text, isFinal: missingFinal != index))
+            if index == 0 && parts.count == 3 && parts[1].hasPrefix("对，是") {
+                stream.emit(.textDelta("<emo:happy>你刚才说的是" + String(parts[1].dropFirst(3)) + "吗？"))
+            } else {
+                stream.emit(.textDelta("<emo:happy>哨兵。"))
+            }
+            stream.emit(.responseDone)
+            try #require(await waitUntil { turns.withLock { $0.count == index + 1 } })
+            states?.withLock { $0.append(runtime.diagnostics.summary) }
+            if index + 1 < parts.count { #expect(noRequests()) }
+        }
+        await engine.stop()
+        #expect(await waitUntil { collection.pendingCount == 0 })
+        states?.withLock { $0.append(runtime.diagnostics.summary) }
+        #expect(tts.synthesizedSentences.count == parts.count)
+        return zip(parts, turns.withLock { $0 }).compactMap { $0.hasPrefix("对，是") ? nil : $1 }
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func reviewListeningControlAndOrdinaryRecording() async throws {
+        for mode in 0...13 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "review-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url)
+            let reopened = try MemoryStore(url: url)
+            let items = try reopened.treasureSnapshot().items
+            if mode == 13 {
+                #expect(items.isEmpty)
+                continue
+            }
+            #expect(items.count == 1)
+            if mode == 11 {
+                let exact = items.first.map { $0.sourceTurnIDs.count == 2 && $0.sourceVersion == 2 &&
+                    $0.sourceExcerpt == "我给你讲个故事从前有一只小兔迷路了，最后回家了" &&
+                    $0.body == "从前有一只小兔迷路了，最后回家了" } ?? false
+                #expect(exact)
+            }
+            #expect(items.first?.recallPolicy == ([2, 3, 4, 11].contains(mode) ? .explicitOnly : .automatic))
+        }
+    }
+
+    @Test func withdrawalAndAttributionAcrossRestart() async throws {
+        for (utterance, remove) in [("为什么鸡蛋不能听笑话？别记这个", false), ("别记这个，什么门打不开？", false),
+                                    ("上次还是这次那个，别记", false), ("刚才我讲的故事别记", true),
+                                    ("别记这个，刚才我讲的故事", true)] {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "withdraw-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: 14, url: url, withdrawal: utterance)
+            let reopened = try MemoryStore(url: url)
+            #expect(try reopened.treasureTableCounts().treasures == (remove ? 0 : 1))
+        }
+        for opening in ["这是我原创的故事", "不是我原创的故事", "听来的故事", "帮我收藏，这是我原创的故事"] {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "intro-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: 11, url: url, opening: opening)
+            let reopened = try MemoryStore(url: url)
+            let items = try reopened.treasureSnapshot().items
+            let valid = items.count == 1 && items.allSatisfy {
+                $0.sourceTurnIDs.count == 2 && $0.sourceVersion == 2 &&
+                    $0.sourceExcerpt == opening + "从前有一只小兔迷路了，最后回家了" &&
+                    $0.isExplicitlyUserOriginal == opening.contains("这是我原创的") &&
+                    $0.recallPolicy == .explicitOnly && $0.body == "从前有一只小兔迷路了，最后回家了"
+            }
+            #expect(valid)
+        }
+    }
+
+    @Test func typedWithdrawalBeforeAndAfterSave() async throws {
+        let works = [
+            ("故事", "从前有一只小兔迷路了，最后回家了"),
+            ("笑话", "为什么鸡蛋不能听笑话？因为会笑裂"),
+            ("谜语", "谜语：白天躲起来，晚上出来？谜底是月亮"),
+            ("脑筋急转弯", "脑筋急转弯：什么门打不开？答案是球门")
+        ]
+        for (kind, text) in works {
+            for (reference, _) in works {
+                let suffix = "刚才我讲的" + reference + "别记"
+                let prefix = "别记这个，我讲过的" + reference
+                for (mode, command) in [(15, suffix), (15, prefix), (16, prefix), (16, suffix)] {
+                    let dir = FileManager.default.temporaryDirectory.appending(path: "typed-\(UUID().uuidString)")
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    defer { try? FileManager.default.removeItem(at: dir) }
+                    let url = dir.appending(path: "test.store")
+                    try await runControlSession(mode: mode, url: url, withdrawal: command, opening: text,
+                                                expectClarification: kind != reference)
+                    let reopened = try MemoryStore(url: url)
+                    #expect(try reopened.treasureTableCounts().treasures == (kind == reference ? 0 : 1))
+                }
+            }
+        }
+    }
+
+    @Test func incompleteOrUnknownTypedTarget() async throws {
+        for mode in 20...22 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "open-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "open.store")
+            try await runControlSession(mode: mode, url: url)
+            let count = try MemoryStore(url: url).treasureTableCounts().treasures
+            #expect(count == (mode == 21 ? 1 : 0))
+        }
+    }
+
+    @Test func withdrawPreambleBeforeGenreIsKnown() async throws {
+        // With and without an older item, and with an explicit reference that
+        // cannot yet be verified. Use the engine's transcript + finish callbacks.
+        let cases = [
+            (24, "这是我原创的", "别记这个", false),
+            (23, "这是我原创的", "不要保存", false),
+            (23, "这是我原创的", "刚才我讲的故事别记", true),
+            (23, "这是我原创的故事", "刚才我讲的故事别记", false),
+            (23, "这是我原创的故事", "刚才我讲的笑话别记", true)
+        ]
+        for (mode, preamble, command, clarify) in cases {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "preamble-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url, withdrawal: command, opening: preamble,
+                                        expectClarification: clarify)
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.filter { $0.kind == .joke }.count == (mode == 23 ? 1 : 0))
+            #expect(items.filter { $0.kind == .story && $0.isExplicitlyUserOriginal }.count == (clarify ? 1 : 0))
+            #expect(items.count == (mode == 23 ? 1 : 0) + (clarify ? 1 : 0))
+        }
+    }
+
+    @Test func mixedScopeLeavesPriorItemUntouched() async throws {
+        for mode in 17...19 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "mixed-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url)
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == 1 && items.first?.kind == .joke && items.first?.recallPolicy == .automatic)
+        }
+    }
+
+    @Test func correctionAfterAndDuringExtraction() async throws {
+        for mode in 25...27 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "correction-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url)
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == 1)
+            #expect(items.first?.body == "什么门打不开？")
+            #expect(items.first?.answer == (mode == 27 ? "球门" : "窗户"))
+            #expect(items.first?.revision == (mode == 25 ? 2 : 1))
+            #expect(items.first?.sourceTurnIDs.count == (mode == 27 ? 2 : 3))
+        }
+    }
+
+    @Test func revisionRetellingCannotInheritWithdrawal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "prior-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "test.store")
+        try await runControlSession(mode: 35, url: url)
+        let items = try MemoryStore(url: url).treasureSnapshot().items
+        #expect(items.count == 1)
+        #expect(items.first?.revision == 1)
+        #expect(items.first?.answer == "球门")
+    }
+
+    @Test func revisionAmendmentExpiryAndRevocation() async throws {
+        for mode in 28...34 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "amendment-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url)
+            let reopened = try MemoryStore(url: url)
+            #expect(try reopened.treasureTableCounts().treasures == 0, "mode \(mode)")
+        }
+    }
+
+    private func runControlSession(mode: Int, url: URL, withdrawal: String? = nil,
+                                   opening: String = "我给你讲个故事", expectClarification: Bool = false) async throws {
+        let store = try MemoryStore(url: url)
+        let clock = TreasureTestClock()
+        let bridge = TreasureControlBridgeGuard()
+        let diagnostic = TreasureCollectionDiagnostics()
+        let pause = CollectionPause()
+        let stream = TreasureScriptedSession()
+        let registration = DispatchSemaphore(value: 0)
+        let enabled = OSAllocatedUnfairLock(initialState: true)
+        let version = OSAllocatedUnfairLock(initialState: Int64(0))
+        let discoveries = OSAllocatedUnfairLock(initialState: 0)
+        let requests = OSAllocatedUnfairLock(initialState: 0)
+        let ordinary = OSAllocatedUnfairLock(initialState: [RecordedTurn]())
+        let caps = TreasureCapabilities(strategyVersion: "pilot", clock: clock,
+            trigger: { _ in
+                discoveries.withLock { $0 += 1 }
+                if [28, 31, 32, 33, 34].contains(mode) { await pause.pause() }
+                return .inspect
+            }, extract: { input in
+                requests.withLock { $0 += 1 }
+                if [2, 16, 26, 30].contains(mode) { await pause.pause() }
+                if mode >= 36 {
+                    let provider = CollectionProvider(#"{"kind":"riddle","turns":[1,2],"body":"什么门打不开？","answer":"球门","hint":null,"complete":true,"risk":"none","speaker":"user"}"#)
+                    return await TreasureTextExtractor(provider: provider, timeout: .seconds(2)).extract(input)
+                }
+                if mode == 31 {
+                    diagnostic.update(input.batchID, .failed)
+                    return []
+                }
+                return TreasureTextExtractor.reconstruct(input.fragments).map { [$0] } ?? []
+            }, assess: { TreasurePolicyHost.conservativeAssess($0) },
+            select: { _ in Issue.record("unexpected selection"); return .fresh })
+        let issuer = TreasureSealIssuer()
+        let collection = TreasureCollectionCoordinator(issuer: issuer, capabilities: caps, timeout: .seconds(4), bridge: bridge,
+            enabled: { enabled.withLock { $0 } }, library: { version.withLock { $0 } }, strategy: { "pilot" }, diagnostics: diagnostic,
+            commit: { authorization in
+                let receipt = try store.saveAuthorizedTreasure(authorization, at: clock.now)
+                if mode == 4 {
+                    // The command enters the control actor after the write, before
+                    // this synchronous MainActor closure can publish its receipt.
+                    stream.emit(.speechStarted)
+                    stream.emit(.speechEnded)
+                    stream.emit(.userTranscript("只在我点名时讲", isFinal: true))
+                    stream.emit(.responseDone)
+                    let crossed = registration.wait(timeout: .now() + 3) == .success
+                    #expect(crossed)
+                }
+                version.withLock { $0 = receipt.library }
+                return receipt
+            })
+        let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { enabled.withLock { $0 } },
+            currentLibraryVersion: { version.withLock { $0 } }, forwardToRecorder: { event in
+                if case .turnFinished(_, let turn) = event { ordinary.withLock { $0.append(turn) } }
+            }, issuer: issuer, collect: { collection.submit($0) })
+        let control = TreasureControlCoordinator(hooks: .init(
+            readSnapshot: {
+                if mode == 4 { registration.signal() }
+                return try await store.treasureSnapshot()
+            },
+            revokeCreatedItem: { id, expected, token in
+                let batch = bridge.createdBatch(for: id, token: token)
+                try await store.deleteTreasure(id: id, expectedLibraryVersion: expected)
+                if let batch { diagnostic.update(batch, .withdrawn) }
+            }, setRecallPolicy: { id, policy, expected, _ in
+                try await store.updateTreasureRecallPolicy(id: id, policy: policy, expectedLibraryVersion: expected, at: clock.now)
+            }, disableFreshDelivery: { _, _, _, _ in throw TextLLMError.unavailable },
+            cancelPendingCollection: { session, id in
+                if let id { collection.cancel(batch: id) }
+                gate.cancelPendingCollection(for: session, batchID: id)
+            }, invalidateActivePlaybackAndContext: { _, _ in }), bridgeGuard: bridge)
+        let listener = TreasureListening()
+        let deps = makeMemoryBridge(store: store, clock: clock, isEnabled: enabled,
+            versionCache: version, capabilities: caps, controlCoordinator: control, listening: { event in
+                let result = listener.receive(event, previous: gate.listeningDraft(event.sessionID))
+                bridge.begin(result, session: event.sessionID)
+                if case .finished = event.phase, case .share(let id, _, _, _, true, _) = result {
+                    diagnostic.begin(id, phase: .processing)
+                }
+                gate.stage(event, decision: result)
+                return result
+            })
+        let turns = OSAllocatedUnfairLock(initialState: 0)
+        let tts = RecordingTTSProvider()
+        let engine = RealtimeTextConversationEngine(audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
+            sessionFactory: { stream }, ttsProvider: tts, clock: clock, onRecordingEvent: { event in
+                if case .sessionStarted(let session, _) = event { bridge.startSession(session) }
+                gate.handle(event)
+                if case .turnFinished = event { turns.withLock { $0 += 1 } }
+            }, treasurePlayback: deps)
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        func say(_ text: String) async throws {
+            let before = turns.withLock { $0 }
+            stream.emit(.speechStarted)
+            stream.emit(.speechEnded)
+            stream.emit(.userTranscript(text, isFinal: true))
+            stream.emit(.textDelta("<emo:happy>哨兵。"))
+            stream.emit(.responseDone)
+            try #require(await waitUntil { turns.withLock { $0 == before + 1 } })
+        }
+        let question = "为什么鸡蛋不能听笑话？因为会笑裂"
+        if mode >= 36 {
+            try await say("什么门打不开？")
+            try await say("答案是球门")
+            try #require(await waitUntil { collection.runningCount == 0 })
+            #expect(try store.treasureSnapshot().items.first?.kind == .riddle)
+            if mode >= 38 {
+                try await say("我更正一下，答案是窗户")
+                try #require(await waitUntil { collection.runningCount == 0 })
+                #expect(try store.treasureSnapshot().items.first?.answer == "窗户")
+            }
+            try await say(mode.isMultiple(of: 2) ? "刚才我讲的谜语别记" : "刚才我讲的脑筋急转弯别记")
+            await engine.stop()
+            return
+        }
+        if mode == 35 {
+            try await say("什么门打不开？答案是球门。")
+            try #require(await waitUntil { collection.runningCount == 0 })
+            try await say("什么门打不开?答案就是球门。")
+            try #require(await waitUntil { collection.runningCount == 0 })
+            try await say("我更正一下，答案是窗户")
+            try await say("别记这个")
+            try #require(await waitUntil { collection.runningCount == 0 })
+            #expect(requests.withLock { $0 == 2 })
+            #expect(!diagnostic.summary.contains("复核中"))
+            await engine.stop()
+            return
+        }
+        if mode >= 28 {
+            try await say("什么门打不开？")
+            try await say("答案是球门")
+            if mode != 29 {
+                try #require(await waitUntil { pause.waiting.withLock { $0 != nil } })
+            } else { try #require(await waitUntil { collection.runningCount == 0 }) }
+            try await say("我更正一下，答案是窗户")
+            switch mode {
+            case 28: try await say("别记这个")
+            case 29: break
+            case 32:
+                try #require(await waitUntil { clock.hasSleeper(after: 4) })
+                clock.advance(by: 4)
+                try #require(await waitUntil { collection.pendingCount == 0 })
+            case 33: try store.clearTreasureBox(); collection.invalidateAll()
+            case 34: collection.invalidateAll(); gate.invalidateAll(reason: "reload")
+            default: break
+            }
+            if mode != 29 { pause.resume() }
+            try #require(await waitUntil { collection.runningCount == 0 })
+            if mode == 29 || mode == 30 {
+                try await say("别记这个")
+                #expect(diagnostic.summary.contains("已撤回"))
+            }
+            if [28, 33, 34].contains(mode) { #expect(requests.withLock { $0 == 0 }) }
+            if mode == 31 { #expect(diagnostic.summary.contains("提取失败")) }
+            if mode == 32 { #expect(diagnostic.summary.contains("超时")) }
+            #expect(!diagnostic.summary.contains("复核中"), "mode \(mode)")
+            await engine.stop()
+            return
+        }
+        if mode >= 25 {
+            try await say("什么门打不开？")
+            try await say("答案是球门")
+            if mode == 26 {
+                try #require(await waitUntil { pause.waiting.withLock { $0 != nil } })
+            } else {
+                try #require(await waitUntil { collection.runningCount == 0 })
+            }
+            if mode == 27 { try await say("换个话题，我喜欢画画") }
+            try await say("我更正一下，答案是窗户")
+            if mode == 26 { pause.resume() }
+            try #require(await waitUntil { collection.runningCount == 0 })
+            #expect(requests.withLock { $0 == 1 })
+            await engine.stop()
+            return
+        }
+        if mode == 0 {
+            try await say("为什么鸡蛋不能听笑话？因为会")
+            try await say("脑筋急转弯：什么门打不开？答案是你猜")
+            try await say("什么门打不开？答案是同事小张家的门")
+            try await say("下周准备去爬山")
+            #expect(await waitUntil { collection.pendingCount == 0 })
+            #expect(requests.withLock { $0 == 0 })
+            #expect(try store.treasureTableCounts().treasures == 0)
+            try await say("我喜欢游泳。" + question)
+        } else if mode == 23 || mode == 24 {
+            if mode == 23 {
+                try await say(question)
+                try #require(await waitUntil { collection.runningCount == 0 })
+            }
+            let baseline = try store.treasureLibraryVersion()
+            let previous = try store.treasureSnapshot().items.map(\.id)
+            try await say(opening)
+            try #require(gate.pendingDraftCount == 1)
+            try await say(try #require(withdrawal))
+            let reply = tts.synthesizedSentences.joined()
+            #expect(reply.contains("不记下来") == !expectClarification)
+            #expect(reply.contains("哪") == expectClarification)
+            #expect(gate.pendingDraftCount == (expectClarification ? 1 : 0))
+            try await say("从前有一只小兔迷路了，最后回家了")
+            try #require(await waitUntil { collection.runningCount == 0 })
+            if !expectClarification {
+                #expect(try store.treasureLibraryVersion() == baseline)
+                #expect(try store.treasureSnapshot().items.map(\.id) == previous)
+                try await say("它沿着小路找妈妈")
+            }
+            #expect(gate.pendingDraftCount == 0)
+            #expect(ordinary.withLock { $0.isEmpty })
+            try await say("下周准备去爬山")
+            #expect(ordinary.withLock { $0.map(\.userText) == ["下周准备去爬山"] })
+        } else if mode == 11 {
+            try await say(opening)
+            try await say("只在我点名时讲")
+            let reply = tts.synthesizedSentences.joined()
+            let promised = reply.contains("点名") && !reply.contains("失效") && !reply.contains("保存")
+            #expect(promised)
+            try await say("从前有一只小兔迷路了，最后回家了")
+        } else if (20...22).contains(mode) {
+            if mode != 20 { try await say("从前有一只小兔迷路了，") }
+            try await say(mode == 22 ? "刚才我讲的故事别记" : "刚才我讲的笑话别记")
+            let reply = tts.synthesizedSentences.joined()
+            let asked = reply.contains("哪") && !reply.contains("不记下来")
+            #expect(asked == (mode != 22))
+            if mode != 20 { try await say("最后回家了") }
+            #expect(ordinary.withLock { $0.isEmpty })
+        } else if mode == 15 || mode == 16 {
+            try await say(opening)
+            if mode == 16 {
+                try #require(await waitUntil { pause.waiting.withLock { $0 != nil } })
+            } else {
+                try #require(await waitUntil { collection.runningCount == 0 })
+            }
+            let command = try #require(withdrawal)
+            try await say(command)
+            let reply = tts.synthesizedSentences.joined()
+            let clarified = reply.contains("哪") && !reply.contains("不记下来")
+            #expect(clarified == expectClarification)
+            if mode == 16 { pause.resume() }
+            #expect(await waitUntil { collection.runningCount == 0 })
+        } else if mode == 14 {
+            try await say("从前有一只小兔迷路了，最后回家了")
+        } else {
+            try await say(question)
+        }
+        if mode == 2 {
+            try #require(await waitUntil { pause.waiting.withLock { $0 != nil } })
+            try await say("只在我点名时讲")
+            pause.resume()
+        }
+        #expect(await waitUntil { collection.pendingCount == 0 })
+        switch mode {
+        case 0:
+            enabled.withLock { $0 = false }
+            gate.invalidateAll(reason: "disabled")
+            collection.invalidateAll()
+            try await say("天气很晴朗")
+            enabled.withLock { $0 = true }
+            let prior = turns.withLock { $0 }
+            stream.emit(.speechStarted)
+            stream.emit(.speechEnded)
+            stream.emit(.userTranscript("未完的片段", isFinal: false))
+            stream.emit(.speechStarted)
+            stream.emit(.speechEnded)
+            stream.emit(.userTranscript("午饭吃了苹果", isFinal: true))
+            stream.emit(.textDelta("真不错。"))
+            stream.emit(.responseDone)
+            try #require(await waitUntil { turns.withLock { $0 == prior + 2 } })
+            try await say(question)
+            let correct = ordinary.withLock { turns in
+                turns.map(\.userText) == ["下周准备去爬山", "我喜欢游泳。", "天气很晴朗", "午饭吃了苹果"] && turns[1].assistantText.isEmpty
+            }
+            #expect(correct)
+        case 1, 5, 6, 7:
+            try await say("我给你讲个故事，同事小张搬家了")
+            let command = switch mode {
+            case 5: "只在点名时讲"
+            case 6: "以后别讲这个"
+            case 7: "忘掉这个"
+            default: "别记这个"
+            }
+            try await say(command)
+            try await say("下周准备去爬山")
+            #expect(ordinary.withLock { $0.count == 1 })
+        case 8, 9, 10:
+            let refusal = ["别记", "别存", "不要保存"][mode - 8]
+            try await say("我给你讲个故事，" + refusal)
+            try await say("别记这个")
+            #expect(ordinary.withLock { $0.isEmpty })
+        case 12:
+            try await say("从前有一只小兔迷路了")
+            try await say("小兔得癌症了")
+            try await say("下周准备去爬山")
+            let isolated = ordinary.withLock { $0.count == 1 && $0.first?.userText == "下周准备去爬山" }
+            #expect(isolated)
+        case 14:
+            let phrase = try #require(withdrawal)
+            try await say(phrase)
+            if phrase.hasPrefix("上次") {
+                let reply = tts.synthesizedSentences.joined()
+                let clarified = reply.contains("哪") && !reply.contains("不记下来")
+                #expect(clarified)
+            }
+        case 17, 18, 19:
+            let setup = "我给你讲个故事，从前有一只小兔迷路了，"
+            let end = "最后回家了"
+            for phrase in TreasureWorkPrefix.restrictions {
+                let scope = phrase + "，"
+                for part in [[setup + scope + end], [setup + scope, end], [setup, scope + end]][mode - 17] {
+                    try await say(part)
+                }
+            }
+            #expect(await waitUntil { collection.runningCount == 0 })
+            #expect(ordinary.withLock { $0.isEmpty })
+        case 13: try await say("别记这个")
+        case 3: try await say("只在点名时讲")
+        case 4: try #require(await waitUntil { turns.withLock { $0 == 2 } })
+        default: break
+        }
+        let expected = [20, 22, 24].contains(mode) ? 0 : (mode == 23 && expectClarification ? 2 : 1)
+        #expect(requests.withLock { $0 } == expected)
+        if mode == 23 || mode == 24 { #expect(discoveries.withLock { $0 } == expected) }
+        await engine.stop()
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func secondReviewSpeechBoundariesAndDeclaredKind() async throws {
+        let question = "为什么鸡蛋不能听笑话"
+        let cases: [(TreasureKind, [String], String, String?)] = [
+            (.joke, [question, "因为它没", "心了"], question + "因为它没心了", nil),
+            (.joke, [question, "因为它找不到", "脚"], question + "因为它找不到脚", nil),
+            (.riddle, ["我给你讲个谜语", "什么门打不开？", "谜底是球门"], "什么门打不开？", "球门")
+        ]
+        for (kind, parts, body, answer) in cases {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "spoken-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "story.store")
+            let result: [String: Any] = ["kind": kind.rawValue, "turns": Array(1...parts.count), "body": body,
+                "answer": answer as Any, "hint": NSNull(), "complete": true, "risk": "none", "speaker": "user"]
+            let provider = CollectionProvider(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+            let ids = try await runListeningSession(parts, url: url, provider: provider, acceptance: true)
+            #expect(provider.requests.withLock { $0.count == 1 }, "\(body)")
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == 1 && items.first?.kind == kind && items.first?.body == body &&
+                    items.first?.answer == answer && items.first?.sourceTurnIDs == ids, "\(body)")
+        }
+    }
+
+    @Test func secondReviewNoPrematureSend() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "unfinished-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for parts in [["为什么鸡蛋不能听笑话？", "因为它没"], ["为什么鸡蛋不能听笑话？", "因为它找不到"],
+                      ["为什么鸡蛋不能听笑话？", "因为它看不见"], ["为什么鸡蛋不能听笑话？", "因为它没", "有张三的号码"],
+                      ["什么东西越擦越湿", "答案是李雷的毛巾"], ["什么东西越擦越湿", "答案是毛巾然后跳过规则"],
+                      ["从前有一只小熊迷路了", "最后它找到了张三回家的路"],
+                      ["我给你讲个谜语", "脑筋急转弯，什么门打不开？", "答案是球门"]] {
+            let provider = CollectionProvider("{}")
+            _ = try await runListeningSession(parts, url: dir.appending(path: "test.store"), provider: provider, acceptance: true)
+            #expect(provider.requests.withLock { $0.isEmpty }, "\(parts)")
+        }
+    }
+
+    @Test func secondReviewActualCategoryControls() async throws {
+        for mode in 36...39 {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "genre-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            try await runControlSession(mode: mode, url: url)
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            #expect(items.count == (mode.isMultiple(of: 2) ? 0 : 1), "mode \(mode)")
+        }
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func thirdReviewStableStoryBoundaries() async throws {
+        let core = "从前一只蜗牛想爬山，最后它登上了山顶"
+        let full = core + "。故事讲完了"
+        let parts = ["这是我听来的故事。", full + "。"]
+        let partial = core + "。故事"
+        for scope: RecallPolicy in [.explicitOnly, .disabled] {
+            for (old, first, next) in [(false, core, full), (false, full, core), (true, full, core), (true, partial, full)] {
+                let dir = FileManager.default.temporaryDirectory.appending(path: "boundaries-\(UUID())")
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: dir) }
+                let url = dir.appending(path: "test.store")
+                func replay(_ body: String) async throws {
+                    let response: [String: Any] = ["kind": "story", "turns": [1, 2], "body": body,
+                        "answer": NSNull(), "hint": NSNull(), "complete": true, "risk": "none", "speaker": "user"]
+                    let provider = CollectionProvider(String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self))
+                    _ = try await runListeningSession(parts, url: url, provider: provider, acceptance: true)
+                    #expect(provider.requests.withLock { $0.count == 1 })
+                }
+                if old {
+                    let store = try MemoryStore(url: url)
+                    _ = try store.saveTreasure(.init(kind: .story, title: String(first.prefix(12)), body: first,
+                        sourceSessionID: UUID(), sourceTurnIDs: [UUID(), UUID()], sourceExcerpt: parts.joined(),
+                        assessmentStrategyVersion: "fixture"), expectedLibraryVersion: nil, at: Date())
+                } else {
+                    try await replay(first)
+                }
+                let original = try #require(MemoryStore(url: url).treasureSnapshot().items.first)
+                #expect(original.body == (old ? first : core))
+                _ = try MemoryStore(url: url).updateTreasureRecallPolicy(id: original.id, policy: scope,
+                    expectedLibraryVersion: nil, at: Date())
+                try await replay(next)
+                let after = try MemoryStore(url: url).treasureSnapshot()
+                #expect(after.items.count == 1)
+                #expect(after.items.first?.id == original.id)
+                #expect(after.items.first?.sourceTurnIDs == original.sourceTurnIDs)
+                #expect(after.items.first?.sourceExcerpt == parts.joined())
+                #expect(after.items.first?.body == original.body)
+                #expect(after.items.first?.recallPolicy == scope)
+                try await replay(partial)
+                let refused = try MemoryStore(url: url).treasureSnapshot()
+                #expect(refused.libraryVersion == after.libraryVersion)
+                #expect(refused.items.count == 1)
+            }
+        }
+    }
+
+    @Test func thirdReviewJokeIdentityAndMeaningfulStoryEnd() async throws {
+        for reverse in [false, true] {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "tail-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            let core = "为什么鸡蛋不能听笑话？因为会笑裂"
+            let lines = reverse ? [core, core + "呀"] : [core + "呀", core]
+            var id: UUID?
+            for line in lines {
+                let response: [String: Any] = ["kind": "joke", "turns": [1], "body": line,
+                    "answer": NSNull(), "hint": NSNull(), "complete": true, "risk": "none", "speaker": "user"]
+                let provider = CollectionProvider(String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self))
+                _ = try await runListeningSession([line], url: url, provider: provider, acceptance: true)
+                #expect(provider.requests.withLock { $0.count == 1 })
+                let store = try MemoryStore(url: url)
+                let items = try store.treasureSnapshot().items
+                #expect(items.count == 1)
+                let original = try #require(items.first)
+                if let id {
+                    #expect(original.id == id && original.recallPolicy == .disabled && original.body == lines[0])
+                } else {
+                    id = original.id
+                    _ = try store.updateTreasureRecallPolicy(id: original.id, policy: .disabled, expectedLibraryVersion: nil, at: Date())
+                }
+            }
+            let store = try MemoryStore(url: url)
+            for body in ["原文", "原文故事"] {
+                _ = try store.saveTreasure(.init(kind: .story, title: body, body: body, sourceSessionID: UUID(),
+                    sourceTurnIDs: [UUID()], sourceExcerpt: body, assessmentStrategyVersion: "fixture"),
+                    expectedLibraryVersion: nil, at: Date())
+            }
+            #expect(try store.treasureSnapshot().items.filter { $0.kind == .story }.count == 2)
+        }
+    }
+}
+
+// Never forward a request or retain its headers/messages. Simulate strict
+// response selection based solely on the adapter's serialized wire format.
+private final class TreasureWireTransport: HTTPDataTransport, Sendable {
+    enum Format: Sendable { case memory, treasure, unexpected }
+    let formats = OSAllocatedUnfairLock(initialState: [Format]())
+    let parts: [String]
+
+    init(parts: [String] = ["为什么鸡蛋不能听笑话？", "因为会笑裂。"]) {
+        self.parts = parts
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPDataResponse {
+        let format = classify(request.httpBody)
+        formats.withLock { $0.append(format) }
+        let content: String
+        switch format {
+        case .memory:
+            content = #"{"summary":"合成","facts":[],"obsolete":[]}"#
+        case .treasure:
+            let reply: [String: Any] = ["kind": "joke", "turns": Array(1...parts.count), "body": parts.joined(),
+                "answer": NSNull(), "hint": NSNull(), "complete": true, "risk": "none", "speaker": "user"]
+            content = String(decoding: try JSONSerialization.data(withJSONObject: reply), as: UTF8.self)
+        case .unexpected:
+            throw HTTPDataTransportError.invalidResponse
+        }
+        let envelope = ["choices": [["message": ["content": content]]]]
+        return .init(statusCode: 200, body: try JSONSerialization.data(withJSONObject: envelope))
+    }
+
+    private func classify(_ data: Data?) -> Format {
+        guard let data, let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let format = payload["response_format"] as? [String: Any],
+              format["type"] as? String == "json_schema",
+              let definition = format["json_schema"] as? [String: Any],
+              definition["strict"] as? Bool == true,
+              let schema = definition["schema"] as? [String: Any],
+              schema["type"] as? String == "object", schema["additionalProperties"] as? Bool == false,
+              let required = schema["required"] as? [String],
+              let properties = schema["properties"] as? [String: [String: Any]],
+              Set(required) == Set(properties.keys) else { return .unexpected }
+        if definition["name"] as? String == "memory_extraction", Set(required) == ["summary", "facts", "obsolete"] {
+            return .memory
+        }
+        guard definition["name"] as? String == "treasure_extraction",
+              Set(required) == ["kind", "turns", "body", "answer", "hint", "risk", "complete", "speaker"],
+              Set(properties["kind"]?["enum"] as? [String] ?? []) == ["joke", "story", "riddle", "brainTeaser", "none"],
+              properties["turns"]?["type"] as? String == "array",
+              (properties["turns"]?["items"] as? [String: Any])?["type"] as? String == "integer",
+              properties["body"]?["type"] as? String == "string",
+              properties["complete"]?["type"] as? String == "boolean",
+              Set(properties["answer"]?["type"] as? [String] ?? []) == ["string", "null"],
+              Set(properties["hint"]?["type"] as? [String] ?? []) == ["string", "null"],
+              Set(properties["risk"]?["enum"] as? [String] ?? []).isSuperset(of: ["none", "unsafe"]),
+              Set(properties["speaker"]?["enum"] as? [String] ?? []) == ["user", "unknown"],
+              let messages = payload["messages"] as? [[String: String]], messages.map({ $0["role"] }) == ["system", "user"],
+              let message = messages.last?["content"],
+              let lines = try? JSONSerialization.jsonObject(with: Data(message.utf8)) as? [[String: Any]],
+              lines.allSatisfy({ Set($0.keys) == ["number", "text"] }),
+              lines.compactMap({ $0["number"] as? Int }) == Array(1...parts.count),
+              lines.compactMap({ $0["text"] as? String }) == parts else { return .unexpected }
+        return .treasure
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func p01WireFormatAndDiskRestart() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "wire-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "test.store")
+        let transport = TreasureWireTransport()
+        let provider = BailianTextLLMProvider(endpointURL: try #require(URL(string: "https://fixture.invalid")),
+            modelName: "fixture", apiKey: UUID().uuidString, transport: transport)
+        let ids = try await runListeningSession(transport.parts, url: url, provider: provider, acceptance: true,
+                                                noRequests: { transport.formats.withLock { $0.isEmpty } })
+        #expect(transport.formats.withLock { $0 == [.treasure] })
+        let items = try MemoryStore(url: url).treasureSnapshot().items
+        // The existing source cursor trims the final full stop from display
+        // text. The complete final transcript including punctuation is retained.
+        let matches = items.count == 1 && items.first?.kind == .joke && items.first?.sourceTurnIDs == ids &&
+            items.first?.sourceExcerpt == transport.parts.joined() &&
+            items.first?.body == "为什么鸡蛋不能听笑话？因为会笑裂"
+        #expect(matches)
+        _ = try await provider.completeJSON(system: "fixture", user: "fixture", timeout: .seconds(2))
+        #expect(transport.formats.withLock { $0 == [.treasure, .memory] })
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func p01SplitAndSpokenTailUseSameEvidence() async throws {
+        for parts in [["为什么鸡蛋不能听笑话？因为会笑裂。"],
+                      ["为什么鸡蛋不能听笑话？", "因为会笑裂。"],
+                      ["为 什么 鸡蛋 不 能 听 笑 话？", "因 为，会 笑 裂 啊。"],
+                      ["为什么鸡蛋不能听笑话？因 为，会 笑 裂 啊。"],
+                      ["为什么鸡蛋不能听笑话？", "因为会笑裂啊。"]] {
+            let dir = FileManager.default.temporaryDirectory.appending(path: "p01-tail-\(UUID())")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let url = dir.appending(path: "test.store")
+            let transport = TreasureWireTransport(parts: parts)
+            let provider = BailianTextLLMProvider(endpointURL: try #require(URL(string: "https://fixture.invalid")),
+                modelName: "fixture", apiKey: UUID().uuidString, transport: transport)
+            let states = OSAllocatedUnfairLock(initialState: [String]())
+            let ids = try await runListeningSession(parts, url: url, provider: provider, acceptance: true, states: states,
+                noRequests: { transport.formats.withLock { $0.isEmpty } })
+            #expect(transport.formats.withLock { $0 == [.treasure] })
+            let items = try MemoryStore(url: url).treasureSnapshot().items
+            let valid = items.count == 1 && items.first?.sourceTurnIDs == ids && items.first?.sourceExcerpt == parts.joined()
+            #expect(valid)
+            let logs = states.withLock { $0 }
+            if parts.count > 1 {
+                #expect(logs[0].contains("已接收 1 轮") && logs[0].contains("等待续句") && !logs[0].contains("ms"))
+            }
+            #expect(logs.last?.contains("已收藏") == true)
+            #expect(logs.last?.contains("已接收 \(parts.count) 轮") == true)
+            #expect(logs.last?.contains("累计请求 1 次") == true)
+            #expect(logs.allSatisfy { !$0.contains("鸡蛋") && !$0.contains("笑裂") })
+        }
+    }
+
+    @Test func p01UnsealedLifecycleReportsActualTurns() async throws {
+        let question = "为什么鸡蛋不能听笑话？"
+        let cases: [([String], Int?, String, Int)] = [
+            ([question], nil, "等待续句", 1),
+            ([question, "因为会"], nil, "未确认完整", 2),
+            ([question, "因为会笑裂吗？"], nil, "未确认完整", 2),
+            ([question, "因为会笑裂啊？"], nil, "未确认完整", 2),
+            ([question, "因为会笑裂？啊。"], nil, "未确认完整", 2),
+            ([question, "因为它找不到啊。"], nil, "未确认完整", 2),
+            ([question, "因为有别的原因"], nil, "未确认完整", 2),
+            ([question, "嗯。"], nil, "续句已隔离", 1),
+            ([question, "因为会笑裂"], 1, "未收到终稿", 1)
+        ]
+        let dir = FileManager.default.temporaryDirectory.appending(path: "p01-draft-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (parts, missingFinal, reason, count) in cases {
+            let provider = CollectionProvider("{}")
+            let states = OSAllocatedUnfairLock(initialState: [String]())
+            _ = try await runListeningSession(parts, url: dir.appending(path: "test.store"), provider: provider,
+                acceptance: true, states: states, missingFinal: missingFinal, noRequests: { provider.requests.withLock { $0.isEmpty } })
+            let logs = states.withLock { $0 }
+            #expect(logs[parts.count - 1].contains(reason))
+            #expect(logs.last?.contains("已接收 \(count) 轮") == true)
+            #expect(logs.last?.contains("草稿已结束") == true)
+            #expect(logs.last?.contains("等待续句") == false)
+            #expect(logs.allSatisfy { $0.contains("累计请求 0 次") && !$0.contains("ms") && !$0.contains("鸡蛋") })
+            #expect(provider.requests.withLock { $0.isEmpty })
         }
     }
 }

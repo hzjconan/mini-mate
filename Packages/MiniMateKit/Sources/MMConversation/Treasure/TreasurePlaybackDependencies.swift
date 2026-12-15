@@ -51,6 +51,7 @@ public struct TreasurePlaybackDependencies: Sendable {
     public let controlCoordinator: TreasureControlCoordinator?
     public let selectionTimeout: Duration
     public let toolTranscriptTimeout: TimeInterval
+    public let listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)?
     public let markTurnIsolated: (@Sendable (UUID) -> Void)?
 
     public init(
@@ -64,6 +65,7 @@ public struct TreasurePlaybackDependencies: Sendable {
         controlCoordinator: TreasureControlCoordinator? = nil,
         selectionTimeout: Duration = .milliseconds(500),
         toolTranscriptTimeout: TimeInterval = 1.0,
+        listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)? = nil,
         markTurnIsolated: (@Sendable (UUID) -> Void)? = nil
     ) {
         self.isFeatureEnabled = isFeatureEnabled
@@ -76,6 +78,7 @@ public struct TreasurePlaybackDependencies: Sendable {
         self.controlCoordinator = controlCoordinator
         self.selectionTimeout = selectionTimeout
         self.toolTranscriptTimeout = toolTranscriptTimeout
+        self.listening = listening
         self.markTurnIsolated = markTurnIsolated
     }
 }

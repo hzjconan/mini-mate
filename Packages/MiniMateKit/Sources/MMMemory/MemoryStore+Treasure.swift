@@ -272,6 +272,53 @@ extension MemoryStore {
         expectedLibraryVersion: Int64?,
         at now: Date
     ) throws -> TreasureSaveOutcome {
+        try saveTreasure(request, expectedLibraryVersion: expectedLibraryVersion, at: now, authorization: nil)
+    }
+
+    public func saveAuthorizedTreasure(_ authorization: TreasureAuthorizedSave, at now: Date) throws -> TreasureSaveReceipt {
+        let evidence = authorization.evidence
+        let draft = authorization.draft
+        let candidate = draft.candidate
+        guard evidence.library == draft.expectedLibraryVersion,
+              evidence.version == evidence.fragments.count,
+              candidate.sourceTurnIDs == evidence.fragments.map(\.turnID),
+              TreasurePolicyHost.validateCandidate(candidate, against: evidence.fragments, expectedSessionID: evidence.session)
+        else { throw TreasureStoreError.missingSourceAssociation }
+        let edit = authorization.amendment
+        let newLine = edit?.seal.fragments.first
+        if let edit {
+            guard edit.seal.isCurrent, edit.seal.session == evidence.session,
+                  edit.seal.generation == evidence.generation, edit.seal.fragments.count == 1,
+                  let newLine, !candidate.sourceTurnIDs.contains(newLine.turnID),
+                  candidate.kind.requiresAnswer, edit.answer != candidate.answer, !edit.answer.isEmpty,
+                  newLine.userFinalText.contains(edit.answer) else { throw TreasureStoreError.missingSourceAssociation }
+        }
+        let appendOnly = edit?.receipt != nil
+        let ids = (appendOnly ? [] : candidate.sourceTurnIDs) + (newLine.map { [$0.turnID] } ?? [])
+        let excerpt = (appendOnly ? "" : candidate.sourceExcerpt) +
+            (newLine.map { (appendOnly ? "" : "\n") + $0.userFinalText } ?? "")
+        let request = TreasureSaveRequest(kind: candidate.kind,
+            isExplicitlyUserOriginal: candidate.isExplicitlyUserOriginal, title: candidate.title, body: candidate.body,
+            answer: edit?.answer ?? candidate.answer, hint: candidate.hint, recallPolicy: draft.effectivePolicy,
+            sourceSessionID: evidence.session, sourceTurnIDs: ids,
+            sourceExcerpt: excerpt, sourceVersion: ids.count,
+            assessmentStrategyVersion: draft.assessmentStrategyVersion)
+        let result = try saveTreasure(request, expectedLibraryVersion: edit?.seal.library ?? evidence.library, at: now, authorization: authorization)
+        switch result {
+        case .created(let item, let library):
+            return .init(id: item.id, revision: item.revision, library: library, created: true, corrected: false, storedKind: item.kind)
+        case .corrected(let item, let library):
+            // Only a verified amendment of this session's unique creation
+            // inherits withdrawal authority. A retelling never does.
+            return .init(id: item.id, revision: item.revision, library: library,
+                         created: edit?.receipt?.created == true, corrected: true, storedKind: item.kind)
+        case .deduplicated(let item, let library):
+            return .init(id: item.id, revision: item.revision, library: library, created: false, corrected: false, storedKind: item.kind)
+        }
+    }
+
+    private func saveTreasure(_ request: TreasureSaveRequest, expectedLibraryVersion: Int64?, at now: Date,
+                              authorization: TreasureAuthorizedSave?) throws -> TreasureSaveOutcome {
         let trimmedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = request.body.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAnswer = request.answer?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -306,7 +353,66 @@ extension MemoryStore {
             _ = try checkExpectedVersion(expectedLibraryVersion)
             let state = try ensureLibraryStateInTransaction()
 
-            if let targetID = request.correctionTargetID {
+            var effectivePolicy = request.recallPolicy
+            var correction = request.correctionTargetID
+            let records = try context.fetch(FetchDescriptor<TreasureRecord>())
+            func compact(_ text: String) -> String {
+                TreasureStructureKey.normalize(text).filter { !$0.isWhitespace && !"，。？！、：；,.?!:;“”‘’".contains($0) }
+            }
+            func content(_ text: String) -> String {
+                TreasureWorkPrefix.withoutSpeechTail(compact(text), control: false)
+            }
+            func bodyKey(_ text: String, excerpt: String) -> String {
+                guard request.kind == .story else { return content(text) }
+                return TreasureWorkPrefix.storyIdentity(body: compact(text), source: compact(excerpt))
+            }
+            let incomingBody = bodyKey(trimmedBody, excerpt: trimmedExcerpt)
+            let sameQuestion = records.filter { item in
+                guard let kind = TreasureKind(rawValue: item.kindRaw),
+                      kind == request.kind || (kind.requiresAnswer && request.kind.requiresAnswer) else { return false }
+                return bodyKey(item.body, excerpt: item.sourceExcerpt) == incomingBody
+            }
+            if let authorization {
+                guard authorization.evidence.isCurrent, let limit = authorization.currentLimit(), limit != .disabled else {
+                    throw TreasureStoreError.missingSourceAssociation
+                }
+                effectivePolicy = .strictest(effectivePolicy, .strictest(authorization.evidence.limit, limit))
+                if let existing = records.first(where: {
+                    $0.sourceSessionID == request.sourceSessionID && $0.sourceVersion == request.sourceVersion &&
+                    $0.sourceTurnIDs == request.sourceTurnIDs
+                }) {
+                    outcome = .deduplicated(existing.snapshot, libraryVersion: state.libraryVersion)
+                    return
+                }
+                if let edit = authorization.amendment {
+                    guard edit.seal.isCurrent, edit.seal.limit != .disabled else {
+                        throw TreasureStoreError.missingSourceAssociation
+                    }
+                    effectivePolicy = .strictest(effectivePolicy, edit.seal.limit)
+                    if let target = edit.receipt {
+                        let original = authorization.draft.candidate
+                        guard target.created, target.library == state.libraryVersion, sameQuestion.count == 1,
+                              let item = sameQuestion.first, item.id == target.id, item.revision == target.revision,
+                              item.kindRaw == original.kind.rawValue,
+                              item.sourceSessionID == request.sourceSessionID, item.sourceTurnIDs == original.sourceTurnIDs,
+                              item.sourceExcerpt == original.sourceExcerpt, item.answer == original.answer,
+                              item.body == original.body, item.recallPolicyRaw != RecallPolicy.disabled.rawValue else {
+                            throw TreasureStoreError.missingSourceAssociation
+                        }
+                        correction = item.id
+                    } else if !sameQuestion.isEmpty || edit.seal.library != authorization.evidence.library {
+                        throw TreasureStoreError.missingSourceAssociation
+                    }
+                } else if trimmedExcerpt.hasPrefix("更正") {
+                    guard request.kind.requiresAnswer, sameQuestion.count == 1, let item = sameQuestion.first,
+                          item.sourceSessionID == request.sourceSessionID, item.answer != trimmedAnswer,
+                          Set(item.sourceTurnIDs).isDisjoint(with: request.sourceTurnIDs)
+                    else { throw TreasureStoreError.missingSourceAssociation }
+                    correction = item.id
+                }
+            }
+
+            if let targetID = correction {
                 guard let existing = try findTreasure(targetID) else {
                     throw TreasureStoreError.itemNotFound(targetID)
                 }
@@ -319,15 +425,25 @@ extension MemoryStore {
                 existing.structureKey = structureKey
                 existing.revision += 1
                 existing.updatedAt = now
-                existing.sourceTurnIDs = request.sourceTurnIDs
-                existing.sourceExcerpt = trimmedExcerpt
-                existing.sourceVersion = request.sourceVersion
+                if authorization != nil {
+                    existing.sourceTurnIDs += request.sourceTurnIDs
+                    existing.sourceExcerpt += "\n" + trimmedExcerpt
+                    existing.sourceVersion += request.sourceVersion
+                } else {
+                    existing.sourceSessionID = request.sourceSessionID
+                    existing.sourceTurnIDs = request.sourceTurnIDs
+                    existing.sourceExcerpt = trimmedExcerpt
+                    existing.sourceVersion = request.sourceVersion
+                }
                 existing.assessmentStrategyVersion = trimmedStrategy
 
                 // 绝不因纠正放宽已有策略
                 let currentPolicy = RecallPolicy(rawValue: existing.recallPolicyRaw) ?? .explicitOnly
-                let nextPolicy = RecallPolicy.strictest(currentPolicy, request.recallPolicy)
-                if nextPolicy == .disabled && currentPolicy != .disabled {
+                let nextPolicy = RecallPolicy.strictest(currentPolicy, effectivePolicy)
+                if currentPolicy == .disabled && effectivePolicy != .disabled {
+                    let prior = existing.policyBeforeDisableRaw.flatMap(RecallPolicy.init(rawValue:)) ?? .explicitOnly
+                    existing.policyBeforeDisableRaw = RecallPolicy.strictest(prior, effectivePolicy).rawValue
+                } else if nextPolicy == .disabled && currentPolicy != .disabled {
                     existing.policyBeforeDisableRaw = currentPolicy.rawValue
                 }
                 existing.recallPolicyRaw = nextPolicy.rawValue
@@ -350,13 +466,20 @@ extension MemoryStore {
                 return
             }
 
-            guard request.recallPolicy != .disabled else {
+            guard effectivePolicy != .disabled else {
                 throw TreasureStoreError.invalidContent("Cannot create a new treasure with disabled recall policy.")
             }
 
-            if let duplicate = try context.fetch(
-                FetchDescriptor<TreasureRecord>(predicate: #Predicate { $0.structureKey == structureKey })
-            ).first {
+            let duplicates = sameQuestion.filter { content($0.answer ?? "") == content(trimmedAnswer ?? "") }
+            guard duplicates.count <= 1 else { throw TreasureStoreError.missingSourceAssociation }
+            if let duplicate = duplicates.first {
+                let prior = RecallPolicy(rawValue: duplicate.recallPolicyRaw) ?? .disabled
+                if prior == .disabled {
+                    let scope = duplicate.policyBeforeDisableRaw.flatMap(RecallPolicy.init(rawValue:)) ?? .explicitOnly
+                    duplicate.policyBeforeDisableRaw = RecallPolicy.strictest(scope, effectivePolicy).rawValue
+                } else {
+                    duplicate.recallPolicyRaw = RecallPolicy.strictest(prior, effectivePolicy).rawValue
+                }
                 duplicate.updatedAt = now
                 state.libraryVersion += 1
                 outcome = .deduplicated(duplicate.snapshot, libraryVersion: state.libraryVersion)
@@ -381,7 +504,7 @@ extension MemoryStore {
                 createdAt: now,
                 updatedAt: now,
                 lastUsedAt: nil,
-                recallPolicyRaw: request.recallPolicy.rawValue,
+                recallPolicyRaw: effectivePolicy.rawValue,
                 policyBeforeDisableRaw: nil,
                 sourceSessionID: request.sourceSessionID,
                 sourceTurnIDs: request.sourceTurnIDs,

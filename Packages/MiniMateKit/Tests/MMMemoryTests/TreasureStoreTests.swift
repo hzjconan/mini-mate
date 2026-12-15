@@ -1,6 +1,7 @@
 import Foundation
 import MMCore
 import SwiftData
+import os
 import Testing
 @testable import MMMemory
 
@@ -1051,5 +1052,96 @@ struct TreasureStoreTests {
             )
         }
         #expect(try store.treasureSnapshot().deliveries.first(where: { $0.playID == disabledPlayID })?.completed == false)
+    }
+}
+
+extension TreasureStoreTests {
+    @Test func retellingWithNewTitlePreservesOriginal() throws {
+        let store = try MemoryStore(inMemory: true)
+        _ = try store.saveTreasure(makeRiddleRequest(), expectedLibraryVersion: 0, at: baseDate)
+        let retelling = makeRiddleRequest(id: fixedUUID(202), title: "另一标题", recallPolicy: .explicitOnly,
+                                          sessionID: fixedUUID(203))
+        _ = try store.saveTreasure(retelling, expectedLibraryVersion: 1, at: baseDate)
+        let items = try store.treasureSnapshot().items
+        #expect(items.count == 1)
+        #expect(items.first?.sourceSessionID == fixedUUID(1))
+        #expect(items.first?.recallPolicy == .explicitOnly)
+    }
+}
+
+extension TreasureStoreTests {
+    private func authorization(session: Int, turn: Int, answer: String, version: Int64,
+                               correcting: Bool = false, permit: Bool = true) throws -> TreasureAuthorizedSave {
+        let question = "白天躲起来，晚上出来？"
+        let raw = (correcting ? "更正" : "这是我原创的") + "谜语：" + question + "谜底是" + answer
+        let fragment = TreasureTurnFragment(sessionID: fixedUUID(session), turnID: fixedUUID(turn),
+            turnNumber: 1, userFinalText: raw, recordedAt: baseDate)
+        let output = OSAllocatedUnfairLock<TreasureSealedEvidence?>(initialState: nil)
+        let gate = TreasureRecordingGate(clock: SystemClock(), isFeatureEnabled: { true },
+            currentLibraryVersion: { version }, forwardToRecorder: { _ in },
+            collect: { seal in output.withLock { $0 = seal } })
+        gate.handle(.sessionStarted(fragment.sessionID, baseDate))
+        gate.stage(.init(sessionID: fragment.sessionID, connection: 1, turnID: fragment.turnID, generation: 1,
+                         time: baseDate, phase: .finished(raw, final: true), interrupted: false, exclusive: false),
+                   decision: .share(batch: fixedUUID(turn + 50), precedingVersion: 0, excerpt: raw,
+                                    ordinaryPrefix: nil, complete: true, limit: .automatic))
+        gate.handle(.turnFinished(fragment.sessionID, .init(id: fragment.turnID, startedAt: baseDate, endedAt: baseDate,
+            userText: raw, userEmotion: nil, assistantText: "", assistantEmotions: [],
+            wasInterrupted: false, answerLatencyMs: nil)))
+        let evidence = try #require(output.withLock { $0 })
+        let candidate = TreasureCandidate(kind: .riddle, title: question, body: question, answer: answer, hint: nil,
+            sourceTurnIDs: [fragment.turnID], sourceExcerpt: raw, isExplicitlyUserOriginal: !correcting)
+        let draft = TreasureCommitDraft(candidate: candidate, effectivePolicy: .automatic,
+            assessmentStrategyVersion: "pilot", expectedLibraryVersion: version)
+        return .init(evidence: evidence, draft: draft, currentLimit: { permit ? .explicitOnly : nil })
+    }
+
+    @Test func authorizedReplayCorrectionAndFailure() throws {
+        let store = try MemoryStore(inMemory: true)
+        let first = try store.saveAuthorizedTreasure(authorization(session: 1, turn: 2, answer: "月亮", version: 0), at: baseDate)
+        let replay = try store.saveAuthorizedTreasure(authorization(session: 1, turn: 2, answer: "月亮", version: 1), at: baseDate)
+        #expect(first.id == replay.id && first.created && !replay.created && replay.library == 1)
+        for (session, permit) in [(1, false), (2, true)] {
+            #expect(throws: TreasureStoreError.missingSourceAssociation) {
+                _ = try store.saveAuthorizedTreasure(authorization(session: session, turn: 3, answer: "太阳",
+                    version: 1, correcting: true, permit: permit), at: baseDate)
+            }
+        }
+        try store.recordTreasureChallengeResult(id: first.id,
+            result: .init(challenger: .assistant, guessedCorrectly: true, recordedAt: baseDate),
+            expectedLibraryVersion: 1)
+        let correction = try authorization(session: 1, turn: 3, answer: "太阳", version: 2, correcting: true)
+        store.beforeSave = { throw InjectedFailure.saveFailed }
+        #expect(throws: InjectedFailure.self) { _ = try store.saveAuthorizedTreasure(correction, at: baseDate) }
+        store.beforeSave = nil
+        #expect(try store.treasureLibraryVersion() == 2)
+        let updated = try store.saveAuthorizedTreasure(correction, at: baseDate)
+        #expect(updated.corrected && updated.id == first.id && updated.revision == 2)
+        let item = try #require(try store.treasureSnapshot().items.first)
+        #expect(item.sourceTurnIDs == [fixedUUID(2), fixedUUID(3)])
+        #expect(item.isExplicitlyUserOriginal && item.lastChallengeResult == nil)
+        #expect(item.recallPolicy == .explicitOnly)
+        let correct = item.answer == "太阳"
+        #expect(correct)
+    }
+}
+
+extension TreasureStoreTests {
+    @Test func reviewDisabledCorrectionRetainsScopeOnRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "disabled-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "store")
+        let id = fixedUUID(21)
+        do {
+            let store = try MemoryStore(url: url)
+            _ = try store.saveTreasure(makeRiddleRequest(id: id), expectedLibraryVersion: 0, at: baseDate)
+            _ = try store.updateTreasureRecallPolicy(id: id, policy: .disabled, expectedLibraryVersion: 1, at: baseDate)
+            _ = try store.saveTreasure(makeRiddleRequest(answer: "清水", recallPolicy: .explicitOnly,
+                correctionTargetID: id), expectedLibraryVersion: 2, at: baseDate)
+        }
+        let store = try MemoryStore(url: url)
+        let restored = try store.restoreTreasure(id: id, expectedLibraryVersion: 3, at: baseDate)
+        #expect(restored.recallPolicy == .explicitOnly)
     }
 }

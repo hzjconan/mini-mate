@@ -38,11 +38,31 @@ public final class TreasureControlBridgeGuard: Sendable {
         }
     }
 
+    final class Scope: Sendable {
+        private let policy = OSAllocatedUnfairLock(initialState: RecallPolicy.automatic)
+
+        func tighten(_ next: RecallPolicy) {
+            policy.withLock { $0 = .strictest($0, next) }
+        }
+
+        func limit(_ fallback: RecallPolicy) -> RecallPolicy? {
+            let value = policy.withLock { RecallPolicy.strictest($0, fallback) }
+            return value == .disabled ? nil : value
+        }
+    }
+
     private struct State {
         var isEnabled: Bool
         var activeSessionID: UUID?
         var sessionSequence: UInt64 = 0
         var epoch: UInt64 = 0
+        var batch: UUID?
+        var kind: TreasureKind?
+        var receipt: TreasureSaveReceipt?
+        var scope = Scope()
+        var adjacentQuestion: UUID?
+        var correctionOf: UUID?
+        var ambiguousQuestions = false
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -75,6 +95,11 @@ public final class TreasureControlBridgeGuard: Sendable {
         state.withLock { s in
             s.isEnabled = enabled
             if !enabled {
+                s.adjacentQuestion = nil
+                s.correctionOf = nil
+                s.ambiguousQuestions = false
+                s.batch = nil
+                s.receipt = nil
                 s.epoch &+= 1
             }
             return s.epoch
@@ -84,6 +109,11 @@ public final class TreasureControlBridgeGuard: Sendable {
     @discardableResult
     public func startSession(_ sessionID: UUID) -> UInt64 {
         state.withLock { s in
+            s.adjacentQuestion = nil
+            s.correctionOf = nil
+            s.ambiguousQuestions = false
+            s.batch = nil
+            s.receipt = nil
             s.activeSessionID = sessionID
             s.sessionSequence &+= 1
             s.epoch &+= 1
@@ -94,8 +124,133 @@ public final class TreasureControlBridgeGuard: Sendable {
     @discardableResult
     public func invalidateAll() -> UInt64 {
         state.withLock { s in
+            s.adjacentQuestion = nil
+            s.correctionOf = nil
+            s.ambiguousQuestions = false
+            s.batch = nil
+            s.receipt = nil
             s.epoch &+= 1
             return s.epoch
+        }
+    }
+
+    public func begin(_ batch: UUID, session: UUID) {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, s.batch != batch else { return }
+            s.batch = batch
+            s.kind = nil
+            s.scope = Scope()
+            s.receipt = nil
+        }
+    }
+
+    public func begin(_ decision: TreasureListeningDecision, session: UUID) {
+        guard let batch = decision.targetBatch else {
+            if decision == .ordinary || decision == .discard {
+                state.withLock { s in
+                    if s.activeSessionID == session {
+                        s.adjacentQuestion = nil
+                        s.correctionOf = nil
+                        s.ambiguousQuestions = false
+                    }
+                }
+            }
+            return
+        }
+        let kind: TreasureKind?
+        let continuation: Bool
+        if case .share(_, let preceding, let excerpt, _, _, _) = decision {
+            kind = ShareDraft.kind(excerpt)
+            continuation = preceding > 0
+        } else {
+            kind = nil
+            continuation = false
+        }
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session else { return }
+            if s.batch != batch {
+                let correction: Bool
+                if case .share(_, _, let line, _, _, _) = decision {
+                    correction = TreasureCollectionPolicy.newAnswer(line) != nil
+                } else { correction = false }
+                s.correctionOf = correction && !s.ambiguousQuestions ? s.adjacentQuestion : nil
+                s.ambiguousQuestions = !correction && s.adjacentQuestion != nil
+                s.adjacentQuestion = nil
+                s.batch = batch
+                // A local amendment continues the original permission. A
+                // withdrawal must close both permits even before async hooks.
+                if s.correctionOf == nil {
+                    s.scope = Scope()
+                    s.kind = nil
+                    s.receipt = nil
+                }
+            }
+            if s.correctionOf == nil && (!continuation || s.kind == nil) { s.kind = kind }
+        }
+    }
+
+    func confirmKind(_ kind: TreasureKind, batch: UUID, session: UUID) {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, s.batch == batch else { return }
+            s.kind = kind
+            s.adjacentQuestion = kind.requiresAnswer ? batch : nil
+        }
+    }
+
+    func correctionTarget(for batch: UUID, session: UUID) -> UUID? {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, s.batch == batch else { return nil }
+            return s.correctionOf
+        }
+    }
+
+    /// The current batch identifies a draft even before its genre is known.
+    /// A genre named by the user adds a constraint and must be verified.
+    func withdrawIfMatching(batch: UUID, session: UUID?, requestedKind: TreasureKind?) -> Bool {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, s.batch == batch,
+                  requestedKind == nil || requestedKind == s.kind,
+                  s.receipt?.created != false else { return false }
+            s.scope.tighten(.disabled)
+            return true
+        }
+    }
+
+    func record(_ receipt: TreasureSaveReceipt, batch: UUID, session: UUID) {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, s.batch == batch else { return }
+            // A bare puzzle has only a provisional category until commit.
+            // Publish the validated category and its receipt atomically.
+            if let kind = receipt.storedKind { s.kind = kind }
+            s.receipt = receipt
+        }
+    }
+
+    // Only the current target and still-running jobs retain their scope.
+    func scope(for batch: UUID) -> Scope {
+        state.withLock { $0.batch == batch ? $0.scope : Scope() }
+    }
+
+    func limit(for batch: UUID, fallback: RecallPolicy) -> RecallPolicy? {
+        guard snapshot().isEnabled else { return nil }
+        return scope(for: batch).limit(fallback)
+    }
+
+    /// The management hook only needs an opaque batch key to report the
+    /// result of deleting a verified creation. Do not expose the receipt.
+    public func createdBatch(for id: UUID, token: Token) -> UUID? {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == token.sessionID, s.epoch == token.epoch,
+                  s.receipt?.id == id, s.receipt?.created == true else { return nil }
+            return s.batch
+        }
+    }
+
+    func target(session: UUID?, tightening: RecallPolicy = .automatic) -> (UUID, TreasureSaveReceipt?)? {
+        state.withLock { s in
+            guard s.isEnabled, s.activeSessionID == session, let batch = s.batch else { return nil }
+            s.scope.tighten(tightening)
+            return (batch, s.receipt)
         }
     }
 
@@ -115,6 +270,7 @@ public final class TreasureControlBridgeGuard: Sendable {
 
 public enum TreasureControlCommand: Sendable, Equatable {
     case doNotRemember(batchID: UUID? = nil)
+    case withdrawPrevious(batchID: UUID?, kind: TreasureKind?)
     case explicitOnly(cue: String?, explicitTargetID: UUID?)
     case stopTelling(cue: String?, explicitTargetID: UUID?, freshPlayID: UUID?, safeShortTitle: String?)
     case forget(cue: String?, explicitTargetID: UUID?, freshPlayID: UUID? = nil, safeShortTitle: String? = nil)
@@ -134,6 +290,7 @@ public struct TreasureClarificationOption: Identifiable, Sendable, Equatable {
 
 public enum TreasureControlOutcome: Sendable, Equatable {
     case cancelledPendingCollection(revokedCreatedID: UUID?)
+    case pendingExplicitOnly
     case updatedRecallPolicy(targetID: UUID, policy: RecallPolicy)
     case disabledItem(targetID: UUID)
     case disabledFreshDelivery(playID: UUID)
@@ -250,6 +407,7 @@ public actor TreasureControlCoordinator {
     ) {
         syncSessionFromBridgeGuardIfNeeded()
         guard sessionID == currentSessionID else { return }
+        if let activeShareBatchID, let batchID, batchID != activeShareBatchID { return }
         recentSave = RecentSaveRecord(
             treasureID: treasureID,
             wasNewlyCreated: wasNewlyCreated,
@@ -299,7 +457,16 @@ public actor TreasureControlCoordinator {
         currentGeneration &+= 1
         let opGeneration = currentGeneration
 
+        if let target = bridgeGuard.target(session: sessionID) {
+            activeShareBatchID = target.0
+            if recentSave?.batchID != target.0 { recentSave = nil }
+        }
         switch command {
+        case .withdrawPrevious(let batchID, let kind):
+            guard let batchID, bridgeGuard.withdrawIfMatching(batch: batchID, session: sessionID, requestedKind: kind)
+            else { return .clarify([]) }
+            return await handleDoNotRemember(batchID: batchID, sessionID: sessionID, opGeneration: opGeneration,
+                                             bridgeToken: bridgeToken, requestedKind: kind)
         case .doNotRemember(let batchID):
             return await handleDoNotRemember(
                 batchID: batchID,
@@ -309,6 +476,18 @@ public actor TreasureControlCoordinator {
             )
 
         case .explicitOnly(let cue, let explicitTargetID):
+            var explicitTargetID = explicitTargetID
+            if cue == nil, explicitTargetID == nil,
+               let batch = bridgeGuard.target(session: sessionID, tightening: .explicitOnly)?.0 {
+                // Cross the MainActor commit barrier before consulting the receipt.
+                do { _ = try await hooks.readSnapshot() }
+                catch { return .failed(message: "暂时无法确认范围。", localSuppressionActive: true) }
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken),
+                      let target = bridgeGuard.target(session: sessionID), target.0 == batch
+                else { return .staleDiscarded }
+                guard let receipt = target.1 else { return .pendingExplicitOnly }
+                explicitTargetID = receipt.id
+            }
             return await handleExplicitOnly(
                 cue: cue,
                 explicitTargetID: explicitTargetID,
@@ -318,6 +497,15 @@ public actor TreasureControlCoordinator {
             )
 
         case .stopTelling(let cue, let explicitTargetID, let freshPlayID, let safeShortTitle):
+            var explicitTargetID = explicitTargetID
+            if cue == nil, explicitTargetID == nil, freshPlayID == nil,
+               let target = bridgeGuard.target(session: sessionID, tightening: .disabled), let sessionID {
+                await hooks.cancelPendingCollection(sessionID, target.0)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken),
+                      let current = bridgeGuard.target(session: sessionID), current.0 == target.0,
+                      let receipt = current.1 else { return .staleDiscarded }
+                explicitTargetID = receipt.id
+            }
             return await handleStopTelling(
                 cue: cue,
                 explicitTargetID: explicitTargetID,
@@ -329,6 +517,15 @@ public actor TreasureControlCoordinator {
             )
 
         case .forget(let cue, let explicitTargetID, let freshPlayID, let safeShortTitle):
+            var explicitTargetID = explicitTargetID
+            if cue == nil, explicitTargetID == nil, freshPlayID == nil,
+               let target = bridgeGuard.target(session: sessionID, tightening: .disabled), let sessionID {
+                await hooks.cancelPendingCollection(sessionID, target.0)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken),
+                      let current = bridgeGuard.target(session: sessionID), current.0 == target.0,
+                      let receipt = current.1 else { return .staleDiscarded }
+                explicitTargetID = receipt.id
+            }
             return await handleForget(
                 cue: cue,
                 explicitTargetID: explicitTargetID,
@@ -356,9 +553,13 @@ public actor TreasureControlCoordinator {
         batchID: UUID?,
         sessionID: UUID?,
         opGeneration: UInt64,
-        bridgeToken: TreasureControlBridgeGuard.Token
+        bridgeToken: TreasureControlBridgeGuard.Token,
+        requestedKind: TreasureKind? = nil
     ) async -> TreasureControlOutcome {
         let targetBatchID = batchID ?? activeShareBatchID
+        if bridgeGuard.target(session: sessionID)?.0 == targetBatchID {
+            _ = bridgeGuard.target(session: sessionID, tightening: .disabled)
+        }
         if let sessionID {
             await hooks.cancelPendingCollection(sessionID, targetBatchID)
         }
@@ -366,6 +567,13 @@ public actor TreasureControlCoordinator {
             return .staleDiscarded
         }
 
+        let target = bridgeGuard.target(session: sessionID)
+        let receipt = target?.0 == targetBatchID ? target?.1 : nil
+        if requestedKind != nil, receipt?.created == false { return .clarify([]) }
+        if let receipt, let sessionID {
+            recentSave = .init(treasureID: receipt.id, wasNewlyCreated: receipt.created,
+                               sessionID: sessionID, batchID: targetBatchID)
+        }
         let matchesRecentBatch: Bool
         if let recent = recentSave {
             if let targetBatchID {
@@ -394,6 +602,14 @@ public actor TreasureControlCoordinator {
         do {
             let snapshot = try await hooks.readSnapshot()
             guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                return .staleDiscarded
+            }
+            if let requestedKind,
+               snapshot.items.first(where: { $0.id == recent.treasureID })?.kind != requestedKind {
+                return .clarify([])
+            }
+            if let receipt, snapshot.libraryVersion != receipt.library ||
+                snapshot.items.first(where: { $0.id == receipt.id })?.revision != receipt.revision {
                 return .staleDiscarded
             }
             try await hooks.revokeCreatedItem(recent.treasureID, snapshot.libraryVersion, bridgeToken)

@@ -696,3 +696,72 @@ struct TreasureIsolationTests {
         #expect(gate.currentGeneration == genBeforeBatchCancel + 1)
     }
 }
+
+extension TreasureIsolationTests {
+    @Test func stagedMixedTurnForwardsOnlyVerifiedPrefix() {
+        let clock = MutableTestClock(baseDate)
+        let ordinary = OSAllocatedUnfairLock(initialState: [RecordedTurn]())
+        let batches = OSAllocatedUnfairLock(initialState: 0)
+        let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { true }, currentLibraryVersion: { 0 },
+            forwardToRecorder: { event in
+                if case .turnFinished(_, let turn) = event { ordinary.withLock { $0.append(turn) } }
+            }, collect: { _ in batches.withLock { $0 += 1 } })
+        let session = fixedUUID(95)
+        gate.handle(.sessionStarted(session, baseDate))
+        let prefix = "我喜欢喝茶。"
+        let content = "为什么鸡蛋不能听笑话？因为会笑裂"
+        let turn = makeTurn(96, userText: prefix + content, assistantText: "猜测")
+        let event = TreasureListeningEvent(sessionID: session, connection: 1, turnID: turn.id,
+            generation: 1, time: clock.now, phase: .finished(turn.userText, final: true),
+            interrupted: false, exclusive: false)
+        gate.stage(event, decision: .share(batch: fixedUUID(97), precedingVersion: 0, excerpt: content,
+                                           ordinaryPrefix: prefix, complete: true, limit: .automatic))
+        gate.handle(.turnFinished(session, turn))
+        gate.handle(.turnFinished(session, turn))
+        #expect(ordinary.withLock { $0.count == 1 && $0[0].userText == prefix && $0[0].assistantText.isEmpty })
+        #expect(batches.withLock { $0 == 1 })
+        #expect(gate.pendingDraftCount == 0)
+        #expect(!gate.resolvePendingAsOrdinary(sessionID: session))
+    }
+}
+
+extension TreasureIsolationTests {
+    @Test func acceptanceFilesAndSwitchesStayIndependent() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "two-libraries-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = directory.appending(path: "first.store")
+        let second = directory.appending(path: "second.store")
+        let a = UUID().uuidString
+        let b = UUID().uuidString
+        defer {
+            UserDefaults(suiteName: a)?.removePersistentDomain(forName: a)
+            UserDefaults(suiteName: b)?.removePersistentDomain(forName: b)
+        }
+        let firstSettings = UserDefaultsTreasureSettingsStore(suiteName: a)
+        let secondSettings = UserDefaultsTreasureSettingsStore(suiteName: b)
+        #expect(!secondSettings.load().isEnabled)
+        secondSettings.setEnabled(true)
+        #expect(!firstSettings.load().isEnabled)
+        #expect(UserDefaultsTreasureSettingsStore(suiteName: b).load().isEnabled)
+        for (i, url) in [first, second].enumerated() {
+            let store = try MemoryStore(url: url)
+            let id = fixedUUID(900 + i)
+            try store.start(id, at: baseDate, vendor: "fixture", mode: "online")
+            try store.append(makeTurn(800 + i, userText: "合成事实\(i)"), to: id)
+            _ = try store.saveTreasure(.init(kind: .story, title: "合成", body: "合成故事\(i)",
+                sourceSessionID: id, sourceTurnIDs: [fixedUUID(700 + i)], sourceExcerpt: "合成故事\(i)",
+                assessmentStrategyVersion: "fixture"), expectedLibraryVersion: 0, at: baseDate)
+        }
+        let isolated = try MemoryStore(url: second)
+        #expect(try isolated.recoverOpenSessions() == 1)
+        try isolated.clearTreasureBox()
+        #expect(try isolated.preview().first?.userText == "合成事实1")
+        try isolated.clear()
+        #expect(try isolated.preview().count == 0)
+        let original = try MemoryStore(url: first)
+        #expect(try original.recoverOpenSessions() == 1)
+        #expect(try original.preview().first?.userText == "合成事实0")
+        #expect(try original.treasureSnapshot().items.map(\.body) == ["合成故事0"])
+    }
+}

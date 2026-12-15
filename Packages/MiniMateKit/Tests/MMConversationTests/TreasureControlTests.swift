@@ -2048,3 +2048,63 @@ struct TreasureControlTests {
         #expect(invalidatedPlayIDs.withLock { $0.contains(freshPlayFail) })
     }
 }
+
+extension TreasureControlTests {
+    @Test func withdrawalBeforeGenreRequiresCurrentSessionAndBatch() {
+        let session = fixedUUID(1), batch = fixedUUID(2), other = fixedUUID(3)
+        let bridge = TreasureControlBridgeGuard()
+        bridge.startSession(session)
+        bridge.begin(batch, session: session)
+        let scope = bridge.scope(for: batch)
+        #expect(!bridge.withdrawIfMatching(batch: other, session: session, requestedKind: nil))
+        #expect(!bridge.withdrawIfMatching(batch: batch, session: other, requestedKind: nil))
+        #expect(!bridge.withdrawIfMatching(batch: batch, session: session, requestedKind: .story))
+        #expect(scope.limit(.automatic) == .automatic)
+        #expect(bridge.withdrawIfMatching(batch: batch, session: session, requestedKind: nil))
+        bridge.confirmKind(.story, batch: batch, session: session)
+        #expect(scope.limit(.automatic) == nil)
+        bridge.begin(other, session: session)
+        #expect(!bridge.withdrawIfMatching(batch: batch, session: session, requestedKind: nil))
+        #expect(bridge.limit(for: other, fallback: .automatic) == .automatic)
+    }
+
+    @Test func lateOldSaveCannotDisplaceNewBatch() async {
+        let old = fixedUUID(9), current = fixedUUID(10), session = fixedUUID(1)
+        let snapshot = TreasureSnapshot(libraryVersion: 3, items: [makeItem(id: current, title: "当前")],
+            deliveries: [], preferences: [], invitationState: .init())
+        let control = TreasureControlCoordinator(hooks: .init(readSnapshot: { snapshot },
+            revokeCreatedItem: { _, _, _ in }, setRecallPolicy: { _, _, _, _ in throw FakeStoreError.diskWriteFailed },
+            disableFreshDelivery: { _, _, _, _ in throw FakeStoreError.diskWriteFailed },
+            cancelPendingCollection: { _, _ in }, invalidateActivePlaybackAndContext: { _, _ in }))
+        await control.startSession(session)
+        await control.beginShareBatch(current, in: session)
+        await control.recordRecentSave(treasureID: current, wasNewlyCreated: true, sessionID: session, batchID: current)
+        await control.recordRecentSave(treasureID: old, wasNewlyCreated: true, sessionID: session, batchID: old)
+        #expect(await control.handle(.doNotRemember()) == .cancelledPendingCollection(revokedCreatedID: current))
+    }
+}
+
+extension TreasureControlTests {
+    @Test func commitReceiptDuringCancellationBarrier() async {
+        for (created, version) in [(true, 1), (false, 1), (true, 2)] {
+            let session = fixedUUID(1), batch = fixedUUID(2), item = fixedUUID(3)
+            let bridge = TreasureControlBridgeGuard()
+            let snapshot = TreasureSnapshot(libraryVersion: Int64(version), items: [makeItem(id: item, title: "当前")],
+                deliveries: [], preferences: [], invitationState: .init())
+            let revoked = OSAllocatedUnfairLock(initialState: 0)
+            let control = TreasureControlCoordinator(hooks: .init(readSnapshot: { snapshot },
+                revokeCreatedItem: { _, _, _ in revoked.withLock { $0 += 1 } },
+                setRecallPolicy: { _, _, _, _ in throw FakeStoreError.diskWriteFailed },
+                disableFreshDelivery: { _, _, _, _ in throw FakeStoreError.diskWriteFailed },
+                cancelPendingCollection: { _, _ in
+                    bridge.record(.init(id: item, revision: 1, library: 1, created: created, corrected: false),
+                                  batch: batch, session: session)
+                }, invalidateActivePlaybackAndContext: { _, _ in }), bridgeGuard: bridge)
+            await control.startSession(session)
+            bridge.begin(batch, session: session)
+            _ = await control.handle(.doNotRemember())
+            #expect(revoked.withLock { $0 == (created && version == 1 ? 1 : 0) })
+            #expect(bridge.limit(for: batch, fallback: .automatic) == nil)
+        }
+    }
+}

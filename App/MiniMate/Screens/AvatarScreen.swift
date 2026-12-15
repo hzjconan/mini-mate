@@ -2855,6 +2855,27 @@ final class AvatarScene {
     }
 }
 
+/// Poll only this small Debug status label. The RealityView and scene
+/// do not observe the diagnostic clock or any transcript content.
+private struct TreasureAcceptanceProgress: View {
+    let diagnostics: TreasureCollectionDiagnostics
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+            VStack(alignment: .leading, spacing: 3) {
+                Text("验收库").font(.caption.bold())
+                Text(diagnostics.summary)
+                    .font(.caption2.monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(8)
+            .background(.thinMaterial, in: .rect(cornerRadius: 10))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .allowsHitTesting(false)
+    }
+}
+
 struct AvatarScreen: View {
     @Environment(AppComposition.self) private var composition: AppComposition?
     @Environment(\.colorScheme) private var colorScheme
@@ -2878,6 +2899,13 @@ struct AvatarScreen: View {
         // 浅色背景贴近 review 图的观感；深色模式保持深底，避免导航栏/状态栏对比度问题。
         .background(backgroundColor)
         .ignoresSafeArea()
+        .overlay(alignment: .topLeading) {
+            if composition?.isAcceptanceLibrary == true && composition?.acceptanceEnabled != true {
+                Text("验收库").font(.caption.bold()).padding(8)
+                    .background(.thinMaterial, in: Capsule()).padding()
+                    .allowsHitTesting(false)
+            }
+        }
         .simultaneousGesture(
             DragGesture(minimumDistance: 0)
                 .updating($isScreenTouchActive) { _, state, _ in
@@ -2942,6 +2970,9 @@ struct AvatarScreen: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 6) {
+                if let composition, composition.acceptanceEnabled, let runtime = composition.acceptanceRuntime {
+                    TreasureAcceptanceProgress(diagnostics: runtime.diagnostics)
+                }
                 if let composition,
                    case .stale = composition.presetCacheStatus,
                    dismissedStaleRevision != composition.presetCacheRevision

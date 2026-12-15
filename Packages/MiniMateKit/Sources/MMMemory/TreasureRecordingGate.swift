@@ -1,5 +1,5 @@
 import Foundation
-import MMCore
+@_spi(RecordingGate) import MMCore
 import os
 
 public enum RecordingTurnDisposition: Sendable, Equatable {
@@ -123,11 +123,15 @@ public final class TreasureRecordingGate: Sendable {
     private struct State {
         var generation: UInt64 = 0
         var activeSessions: Set<UUID> = []
+        var reportedTurns: [UUID: UInt64] = [:]
         var drafts: [UUID: DraftState] = [:]
         var heldTurns: [UUID: [RecordedTurn]] = [:]
         var permanentlyIsolatedTurnIDs: Set<UUID> = []
         var withdrawnBatchIDs: Set<UUID> = []
-        var sealedBatches: [SealedShareBatch] = []
+        var sealedBatches: [UUID: UUID] = [:]
+        var observedGeneration: [UUID: UInt64] = [:]
+        var staged: [UUID: (TreasureListeningEvent, TreasureListeningDecision, UInt64)] = [:]
+        var timers: [UUID: Task<Void, Never>] = [:]
     }
 
     private let clock: any MMCore.Clock
@@ -135,6 +139,10 @@ public final class TreasureRecordingGate: Sendable {
     private let currentLibraryVersion: @Sendable () -> Int64
     private let classifyTurn: @Sendable (UUID, RecordedTurn) -> RecordingTurnDisposition
     private let forwardToRecorder: @Sendable (ConversationRecordingEvent) -> Void
+    private let issuer: TreasureSealIssuer
+    private let collect: (@Sendable (TreasureSealedEvidence) -> Void)?
+    private let onListeningProgress: @Sendable (UUID, TreasureListeningProgress) -> Void
+    private let onListeningDiscarded: @Sendable (UUID) -> Void
     private let onBatchSealed: @Sendable (SealedShareBatch) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -144,6 +152,10 @@ public final class TreasureRecordingGate: Sendable {
         currentLibraryVersion: @escaping @Sendable () -> Int64,
         classifyTurn: @escaping @Sendable (UUID, RecordedTurn) -> RecordingTurnDisposition = { _, _ in .ordinary },
         forwardToRecorder: @escaping @Sendable (ConversationRecordingEvent) -> Void,
+        issuer: TreasureSealIssuer = .init(),
+        collect: (@Sendable (TreasureSealedEvidence) -> Void)? = nil,
+        onListeningProgress: @escaping @Sendable (UUID, TreasureListeningProgress) -> Void = { _, _ in },
+        onListeningDiscarded: @escaping @Sendable (UUID) -> Void = { _ in },
         onBatchSealed: @escaping @Sendable (SealedShareBatch) -> Void = { _ in }
     ) {
         self.clock = clock
@@ -151,6 +163,10 @@ public final class TreasureRecordingGate: Sendable {
         self.currentLibraryVersion = currentLibraryVersion
         self.classifyTurn = classifyTurn
         self.forwardToRecorder = forwardToRecorder
+        self.issuer = issuer
+        self.collect = collect
+        self.onListeningProgress = onListeningProgress
+        self.onListeningDiscarded = onListeningDiscarded
         self.onBatchSealed = onBatchSealed
     }
 
@@ -166,7 +182,7 @@ public final class TreasureRecordingGate: Sendable {
         let now = clock.now
         return state.withLock { s in
             guard let draft = s.drafts[sessionID] else { return nil }
-            if now.timeIntervalSince(draft.updatedAt) > Self.draftIdleTimeout {
+            if now.timeIntervalSince(draft.updatedAt) >= Self.draftIdleTimeout {
                 return nil
             }
             return draft.snapshot(sessionID: sessionID)
@@ -188,42 +204,49 @@ public final class TreasureRecordingGate: Sendable {
             state.withLock { s in
                 _ = s.activeSessions.insert(sessionID)
             }
+            onListeningProgress(sessionID, .sessionStarted)
             forwardToRecorder(.sessionStarted(sessionID, date))
 
         case .turnFinished(let sessionID, let turn):
-            handleTurnFinished(sessionID: sessionID, turn: turn)
+            if let staged = state.withLock({ $0.staged.removeValue(forKey: turn.id) }) {
+                apply(staged, session: sessionID, turn: turn)
+            } else {
+                handleTurnFinished(sessionID: sessionID, turn: turn)
+            }
 
         case .sessionEnded(let sessionID, let date):
-            let sealed = sealCurrentDraftIfComplete(sessionID: sessionID)
-            _ = sealed
+            _ = sealCurrentDraftIfComplete(sessionID: sessionID)
             state.withLock { s in
-                if let held = s.heldTurns.removeValue(forKey: sessionID) {
-                    for turn in held {
-                        s.permanentlyIsolatedTurnIDs.insert(turn.id)
-                    }
-                }
-                s.drafts.removeValue(forKey: sessionID)
+                discardDraftLocked(&s, sessionID: sessionID)
+                s.staged = s.staged.filter { $0.value.0.sessionID != sessionID }
                 s.activeSessions.remove(sessionID)
+                s.reportedTurns.removeValue(forKey: sessionID)
             }
+            onListeningProgress(sessionID, .sessionEnded)
             forwardToRecorder(.sessionEnded(sessionID, date))
         }
     }
 
     public func markDraftSensitiveBlocked(for sessionID: UUID) {
-        state.withLock { s in
+        let ended = state.withLock { s in
+            let batch = s.drafts[sessionID]?.batchID
             if var draft = s.drafts[sessionID] {
                 draft.isSensitiveBlocked = true
                 s.withdrawnBatchIDs.insert(draft.batchID)
                 s.drafts[sessionID] = draft
             }
             discardDraftLocked(&s, sessionID: sessionID)
+            return batch
         }
+        if let ended { onListeningProgress(sessionID, .ended(batch: ended)) }
     }
 
     public func cancelPendingCollection(for sessionID: UUID, batchID: UUID? = nil) {
-        state.withLock { s in
+        let ended = state.withLock { s in
+            var removed: UUID?
             if let draft = s.drafts[sessionID] {
                 if batchID == nil || draft.batchID == batchID {
+                    removed = draft.batchID
                     s.withdrawnBatchIDs.insert(draft.batchID)
                     discardDraftLocked(&s, sessionID: sessionID)
                 }
@@ -232,14 +255,16 @@ public final class TreasureRecordingGate: Sendable {
             }
             if let batchID {
                 s.withdrawnBatchIDs.insert(batchID)
-                s.sealedBatches.removeAll { $0.sessionID == sessionID && $0.batchID == batchID }
+                s.sealedBatches.removeValue(forKey: batchID)
             } else {
-                for sealed in s.sealedBatches where sealed.sessionID == sessionID {
-                    s.withdrawnBatchIDs.insert(sealed.batchID)
+                for (id, session) in s.sealedBatches where session == sessionID {
+                    s.withdrawnBatchIDs.insert(id)
                 }
-                s.sealedBatches.removeAll { $0.sessionID == sessionID }
+                s.sealedBatches = s.sealedBatches.filter { $0.value != sessionID }
             }
+            return removed
         }
+        if let ended { onListeningProgress(sessionID, .ended(batch: ended)) }
     }
 
     @discardableResult
@@ -253,7 +278,7 @@ public final class TreasureRecordingGate: Sendable {
             }
             if let draft = s.drafts[sessionID],
                s.withdrawnBatchIDs.contains(draft.batchID)
-                || now.timeIntervalSince(draft.updatedAt) > Self.draftIdleTimeout
+                || now.timeIntervalSince(draft.updatedAt) >= Self.draftIdleTimeout
                 || draft.isSensitiveBlocked
                 || draft.recallLimit == .disabled
             {
@@ -284,7 +309,7 @@ public final class TreasureRecordingGate: Sendable {
 
         let sealed: SealedShareBatch? = state.withLock { s in
             guard let draft = s.drafts[sessionID] else { return nil }
-            let isExpired = now.timeIntervalSince(draft.updatedAt) > Self.draftIdleTimeout
+            let isExpired = now.timeIntervalSince(draft.updatedAt) >= Self.draftIdleTimeout
             if isExpired || !enabled || s.withdrawnBatchIDs.contains(draft.batchID) || draft.isSensitiveBlocked || draft.recallLimit == .disabled {
                 discardDraftLocked(&s, sessionID: sessionID)
                 return nil
@@ -304,7 +329,7 @@ public final class TreasureRecordingGate: Sendable {
                 sealedAt: now
             )
             discardDraftLocked(&s, sessionID: sessionID)
-            s.sealedBatches.append(batch)
+            s.sealedBatches[batch.batchID] = sessionID
             return batch
         }
 
@@ -316,8 +341,12 @@ public final class TreasureRecordingGate: Sendable {
 
     public func invalidateAll(reason: String) {
         _ = reason
-        state.withLock { s in
+        let (discarded, drafts) = state.withLock { s in
+            let drafts = s.drafts.mapValues(\.batchID)
+            let ids = s.staged.values.compactMap { $0.1.targetBatch } + drafts.values
             s.generation &+= 1
+            s.permanentlyIsolatedTurnIDs.formUnion(s.staged.keys)
+            s.staged.removeAll()
             for (_, held) in s.heldTurns {
                 for turn in held {
                     s.permanentlyIsolatedTurnIDs.insert(turn.id)
@@ -328,10 +357,15 @@ public final class TreasureRecordingGate: Sendable {
                     s.permanentlyIsolatedTurnIDs.insert(id)
                 }
             }
+            for task in s.timers.values { task.cancel() }
+            s.timers.removeAll()
             s.drafts.removeAll(keepingCapacity: false)
             s.heldTurns.removeAll(keepingCapacity: false)
             s.sealedBatches.removeAll(keepingCapacity: false)
+            return (ids, drafts)
         }
+        for (session, batch) in drafts { onListeningProgress(session, .ended(batch: batch)) }
+        for batch in discarded { onListeningDiscarded(batch) }
     }
 
     private func handleTurnFinished(sessionID: UUID, turn: RecordedTurn) {
@@ -346,7 +380,7 @@ public final class TreasureRecordingGate: Sendable {
 
             // 1. 先检查现有草稿 5 分钟空闲超时
             if let existing = s.drafts[sessionID],
-               now.timeIntervalSince(existing.updatedAt) > Self.draftIdleTimeout {
+               now.timeIntervalSince(existing.updatedAt) >= Self.draftIdleTimeout {
                 discardDraftLocked(&s, sessionID: sessionID)
             }
 
@@ -388,7 +422,7 @@ public final class TreasureRecordingGate: Sendable {
                             recallLimit: existing.recallLimit,
                             sealedAt: now
                         )
-                        s.sealedBatches.append(batch)
+                        s.sealedBatches[batch.batchID] = sessionID
                         sealed = batch
                     }
                     discardDraftLocked(&s, sessionID: sessionID)
@@ -425,7 +459,7 @@ public final class TreasureRecordingGate: Sendable {
                                 recallLimit: existing.recallLimit,
                                 sealedAt: now
                             )
-                            s.sealedBatches.append(batch)
+                            s.sealedBatches[batch.batchID] = sessionID
                             sealed = batch
                         }
                         discardDraftLocked(&s, sessionID: sessionID)
@@ -505,9 +539,166 @@ public final class TreasureRecordingGate: Sendable {
                 s.permanentlyIsolatedTurnIDs.insert(turn.id)
             }
         }
+        s.timers.removeValue(forKey: sessionID)?.cancel()
         if let draft = s.drafts.removeValue(forKey: sessionID) {
             for id in draft.userTurnIDs {
                 s.permanentlyIsolatedTurnIDs.insert(id)
+            }
+        }
+    }
+
+    public var pendingDraftCount: Int { state.withLock { $0.drafts.count } }
+
+    public func listeningDraft(_ session: UUID) -> TreasureDraftEvidence? {
+        guard let draft = currentDraft(for: session) else { return nil }
+        return .init(batchID: draft.batchID, version: draft.sourceVersion, fragments: draft.userFragments)
+    }
+
+    public func stage(_ event: TreasureListeningEvent, decision: TreasureListeningDecision) {
+        switch event.phase {
+        case .finished:
+            state.withLock { s in
+                let generation = s.observedGeneration.removeValue(forKey: event.turnID) ?? s.generation
+                s.staged[event.turnID] = (event, decision, generation)
+            }
+        case .disconnected:
+            invalidateAll(reason: "offline")
+        case .transcript:
+            state.withLock { s in
+                if s.observedGeneration[event.turnID] == nil { s.observedGeneration[event.turnID] = s.generation }
+            }
+        }
+    }
+
+    private func apply(_ staged: (TreasureListeningEvent, TreasureListeningDecision, UInt64),
+                       session: UUID, turn: RecordedTurn) {
+        let (event, decision, generation) = staged
+        // Count only the Gate's accepted fragments. Never infer a turn
+        // from partial/final callback counts, or report a stale generation.
+        let report = isFeatureEnabled() && state.withLock { s in
+            guard event.sessionID == session, generation == s.generation, s.activeSessions.contains(session),
+                  s.reportedTurns[session].map({ event.generation > $0 }) ?? true else { return false }
+            s.reportedTurns[session] = event.generation
+            return true
+        }
+        var accepted = false
+        defer {
+            if !accepted, case .share(let batch, _, _, _, _, _) = decision {
+                if report { onListeningProgress(session, .blocked) }
+                onListeningDiscarded(batch)
+            }
+        }
+        guard case .finished(let text, let final) = event.phase, event.sessionID == session,
+              text == turn.userText else { return }
+        switch decision {
+        case .ordinary:
+            handleTurnFinished(sessionID: session, turn: turn)
+            if report { onListeningProgress(session, .ordinary) }
+        case .isolate, .discard, .rejected:
+            let prior = state.withLock { s in
+                let prior = s.drafts[session]?.batchID
+                s.permanentlyIsolatedTurnIDs.insert(turn.id)
+                if decision != .isolate { discardDraftLocked(&s, sessionID: session) }
+                return prior
+            }
+            guard report else { return }
+            if event.interrupted || turn.wasInterrupted { onListeningProgress(session, .interrupted) }
+            else if !final || text.isEmpty { onListeningProgress(session, .missingFinal) }
+            else if decision == .isolate {
+                if let prior { onListeningProgress(session, .isolated(batch: prior)) }
+            } else if case .rejected = decision {
+                onListeningProgress(session, .blocked)
+            } else if let prior {
+                onListeningProgress(session, .ended(batch: prior))
+            }
+        case let .share(batch, preceding, excerpt, prefix, complete, limit):
+            let now = clock.now
+            let enabled = isFeatureEnabled()
+            let version = currentLibraryVersion()
+            let disposition = classifyTurn(session, turn)
+            let (sealed, ordinary, count) = state.withLock { s -> (SealedShareBatch?, RecordedTurn?, Int) in
+                var sealed: SealedShareBatch?
+                var ordinary: RecordedTurn?
+                guard s.permanentlyIsolatedTurnIDs.insert(turn.id).inserted else { return (nil, nil, 0) }
+                if preceding == 0, s.drafts[session]?.batchID != batch {
+                    discardDraftLocked(&s, sessionID: session)
+                }
+                let old = s.drafts[session]
+                guard enabled, event.canCollect, final, !event.exclusive, !event.interrupted, !turn.wasInterrupted,
+                      s.activeSessions.contains(session), generation == s.generation,
+                      !s.withdrawnBatchIDs.contains(batch), s.sealedBatches[batch] == nil,
+                      (old?.sourceVersion ?? 0) == preceding, old == nil || old?.batchID == batch,
+                      now.timeIntervalSince(old?.updatedAt ?? now) < Self.draftIdleTimeout,
+                      !excerpt.isEmpty, (prefix ?? "") + excerpt == text,
+                      limit != .disabled, disposition != .refusedOrWithdrawn else {
+                    discardDraftLocked(&s, sessionID: session)
+                    return (nil, nil, 0)
+                }
+                appendDraftFragmentLocked(&s, sessionID: session, turnID: turn.id, excerpt: excerpt, now: now)
+                guard var draft = s.drafts[session] else { return (nil, nil, 0) }
+                draft.batchID = batch
+                draft.recallLimit = .strictest(draft.recallLimit, limit)
+                draft.isComplete = complete
+                s.drafts[session] = draft
+                if let prefix, preceding == 0 {
+                    ordinary = RecordedTurn(id: turn.id, startedAt: turn.startedAt, endedAt: turn.endedAt,
+                        userText: prefix, userEmotion: nil, assistantText: "", assistantEmotions: [],
+                        wasInterrupted: false, answerLatencyMs: turn.answerLatencyMs)
+                }
+                if complete {
+                    sealed = SealedShareBatch(batchID: batch, sessionID: session, generation: generation,
+                        sourceVersion: draft.sourceVersion, libraryVersion: version, userTurnIDs: draft.userTurnIDs,
+                        userFragments: draft.userFragments, recallLimit: draft.recallLimit, sealedAt: now)
+                    if collect != nil { s.sealedBatches[batch] = session }
+                    discardDraftLocked(&s, sessionID: session)
+                } else {
+                    s.timers.removeValue(forKey: session)?.cancel()
+                    let source = draft.sourceVersion
+                    let deadline = now.addingTimeInterval(Self.draftIdleTimeout)
+                    s.timers[session] = Task { [weak self, clock] in
+                        while !Task.isCancelled {
+                            let remaining = deadline.timeIntervalSince(clock.now)
+                            if remaining <= 0 { break }
+                            do { try await clock.sleep(for: .seconds(remaining)) } catch { return }
+                        }
+                        guard !Task.isCancelled, let self else { return }
+                        let expired = self.state.withLock { state in
+                            guard state.drafts[session]?.batchID == batch,
+                                  state.drafts[session]?.sourceVersion == source else { return false }
+                            self.discardDraftLocked(&state, sessionID: session)
+                            return true
+                        }
+                        if expired {
+                            self.onListeningProgress(session, .ended(batch: batch))
+                            self.onListeningDiscarded(batch)
+                        }
+                    }
+                }
+                return (sealed, ordinary, draft.userTurnIDs.count)
+            }
+            accepted = count > 0
+            if accepted && report {
+                onListeningProgress(session, .accepted(batch: batch, turns: count, sealed: sealed != nil))
+            }
+            if let ordinary { forwardToRecorder(.turnFinished(session, ordinary)) }
+            if let sealed {
+                let fragments = zip(sealed.userTurnIDs, sealed.userFragments).enumerated().map { index, pair in
+                    TreasureTurnFragment(sessionID: session, turnID: pair.0, turnNumber: index + 1,
+                                         userFinalText: pair.1, recordedAt: now)
+                }
+                let evidence = TreasureSealedEvidence(session: session, batch: batch, generation: generation,
+                    version: sealed.sourceVersion, library: version, fragments: fragments, limit: sealed.recallLimit)
+                collect?(evidence.registered(by: issuer, isCurrent: { [state] in
+                    state.withLock {
+                        $0.generation == generation && $0.sealedBatches[batch] == session &&
+                            !$0.withdrawnBatchIDs.contains(batch)
+                    }
+                }, release: { [state] in
+                    state.withLock { s in
+                        if s.generation == generation { s.sealedBatches.removeValue(forKey: batch) }
+                    }
+                }))
+                onBatchSealed(sealed)
             }
         }
     }
