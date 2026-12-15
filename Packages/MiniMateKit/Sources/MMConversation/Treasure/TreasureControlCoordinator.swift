@@ -117,7 +117,7 @@ public enum TreasureControlCommand: Sendable, Equatable {
     case doNotRemember(batchID: UUID? = nil)
     case explicitOnly(cue: String?, explicitTargetID: UUID?)
     case stopTelling(cue: String?, explicitTargetID: UUID?, freshPlayID: UUID?, safeShortTitle: String?)
-    case forget(cue: String?, explicitTargetID: UUID?)
+    case forget(cue: String?, explicitTargetID: UUID?, freshPlayID: UUID? = nil, safeShortTitle: String? = nil)
 }
 
 public struct TreasureClarificationOption: Identifiable, Sendable, Equatable {
@@ -328,10 +328,12 @@ public actor TreasureControlCoordinator {
                 bridgeToken: bridgeToken
             )
 
-        case .forget(let cue, let explicitTargetID):
+        case .forget(let cue, let explicitTargetID, let freshPlayID, let safeShortTitle):
             return await handleForget(
                 cue: cue,
                 explicitTargetID: explicitTargetID,
+                freshPlayID: freshPlayID,
+                safeShortTitle: safeShortTitle,
                 sessionID: sessionID,
                 opGeneration: opGeneration,
                 bridgeToken: bridgeToken
@@ -605,10 +607,54 @@ public actor TreasureControlCoordinator {
     private func handleForget(
         cue: String?,
         explicitTargetID: UUID?,
+        freshPlayID: UUID?,
+        safeShortTitle: String?,
         sessionID: UUID?,
         opGeneration: UInt64,
         bridgeToken: TreasureControlBridgeGuard.Token
     ) async -> TreasureControlOutcome {
+        if let freshPlayID {
+            do {
+                let snapshot = try await hooks.readSnapshot()
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                suppressedPlayIDs.insert(freshPlayID)
+                let shortTitle = (safeShortTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+                    $0.isEmpty ? nil : $0
+                } ?? "这条内容"
+                // FR-10：「忘掉」对新作同样持久化停用标记并引导用户到设置页手动删除。
+                _ = try await hooks.disableFreshDelivery(freshPlayID, shortTitle, snapshot.libraryVersion, bridgeToken)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                await hooks.invalidateActivePlaybackAndContext(nil, freshPlayID)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                return .disabledAndGuideToSettings(
+                    targetID: freshPlayID,
+                    guidance: Self.forgetGuidanceText
+                )
+            } catch {
+                if error is TreasureControlBridgeError {
+                    return .staleDiscarded
+                }
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                suppressedPlayIDs.insert(freshPlayID)
+                await hooks.invalidateActivePlaybackAndContext(nil, freshPlayID)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                return .failed(
+                    message: "没能保存停用状态，不过这次对话里我不会再讲这条了。你也可以稍后到「设置 > 记忆 > 小瓜的百宝箱」里手动删除。",
+                    localSuppressionActive: true
+                )
+            }
+        }
+
         let snapshot: TreasureSnapshot
         do {
             snapshot = try await hooks.readSnapshot()

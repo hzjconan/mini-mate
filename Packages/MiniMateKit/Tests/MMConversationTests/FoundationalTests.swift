@@ -182,6 +182,20 @@ struct FoundationalTests {
         #expect(withoutCmd.contains("以声音语气为准"))
     }
 
+    @Test("014 Persona.makeInstructions 默认不含 <cmd:treasure>，开启后注入受限作用域第 8 条")
+    func personaTreasureInstructionsScope() throws {
+        let persona = try Persona.loadBundled()
+
+        let defaultInstructions = persona.makeInstructions()
+        #expect(!defaultInstructions.contains("<cmd:treasure>"))
+
+        let withTreasure = persona.makeInstructions(includeTreasureInstructions: true)
+        #expect(withTreasure.contains("<cmd:treasure>"))
+        #expect(withTreasure.contains("不缩短") || withTreasure.contains("完整讲完"))
+        #expect(withTreasure.contains("普通闲聊") || withTreasure.contains("日常闲聊"))
+        #expect(withTreasure.contains("绝对不要插入") || withTreasure.contains("绝不输出"))
+    }
+
     // MARK: - TTSEmotionMapping
 
     @Test("TTSEmotionMapping JSON 对象解编码（含 string/number/bool）与缺失情绪回退 neutral（TTS-2）")

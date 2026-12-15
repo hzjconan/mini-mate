@@ -55,6 +55,9 @@ public protocol ConversationEngine: Sendable {
     /// 011：播放固定唱歌说明脚本（写歌失败 / 能力不可用 / 歌单为空）。
     func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult
 
+    /// 014：外部停用/删除/全清/关闭开关时立即中止匹配的百宝箱在播内容并清除重听缓存。
+    func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async
+
     func stop() async
 }
 
@@ -80,6 +83,8 @@ public extension ConversationEngine {
     func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
         .rejected(.unsupported)
     }
+
+    func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {}
 }
 
 /// 011：一次完整歌曲演出的引擎输入请求。

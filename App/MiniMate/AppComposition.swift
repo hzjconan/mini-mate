@@ -157,6 +157,7 @@ final class AppComposition {
     @ObservationIgnored private let memoryStore: MemoryStore?
     @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
     @ObservationIgnored private var activeTreasureGates: [WeakTreasureGate] = []
+    @ObservationIgnored private var activeTreasureEngines: [WeakConversationEngine] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
     @ObservationIgnored private var memoryClearGeneration: UInt64 = 0
     @ObservationIgnored private let cachedTreasureLibraryVersion = OSAllocatedUnfairLock(initialState: Int64(0))
@@ -202,6 +203,9 @@ final class AppComposition {
     }
     private struct WeakTreasureGate {
         weak var value: TreasureRecordingGate?
+    }
+    private struct WeakConversationEngine {
+        weak var value: (any ConversationEngine & AnyObject)?
     }
     @MainActor
     private final class WeakCompositionRef {
@@ -288,6 +292,7 @@ final class AppComposition {
         let epoch = treasureControlGuard.setEnabled(enabled)
         if !enabled {
             invalidateActiveTreasureGates(reason: "treasure_disabled")
+            invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
             let coordinator = treasureControlCoordinator
             Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
         }
@@ -319,6 +324,9 @@ final class AppComposition {
             at: clock.now
         )
         syncTreasureLibraryVersionCache()
+        if policy != .automatic {
+            invalidateActiveTreasurePlayback(treasureID: id, playID: nil)
+        }
         treasureRevision &+= 1
         return updated
     }
@@ -338,6 +346,7 @@ final class AppComposition {
             at: clock.now
         )
         syncTreasureLibraryVersionCache()
+        invalidateActiveTreasurePlayback(treasureID: nil, playID: playID)
         treasureRevision &+= 1
         memoryRevision &+= 1
         return disabled
@@ -360,6 +369,7 @@ final class AppComposition {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
         syncTreasureLibraryVersionCache()
+        invalidateActiveTreasurePlayback(treasureID: id, playID: nil)
         treasureRevision &+= 1
         memoryRevision &+= 1
     }
@@ -369,6 +379,7 @@ final class AppComposition {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.deleteTreasureDelivery(playID: playID, expectedLibraryVersion: expectedLibraryVersion)
         syncTreasureLibraryVersionCache()
+        invalidateActiveTreasurePlayback(treasureID: nil, playID: playID)
         treasureRevision &+= 1
         memoryRevision &+= 1
     }
@@ -390,6 +401,7 @@ final class AppComposition {
         Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
         try memoryStore.clearTreasureBox()
         syncTreasureLibraryVersionCache()
+        invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
         treasureRevision &+= 1
         memoryRevision &+= 1
     }
@@ -400,6 +412,15 @@ final class AppComposition {
             entry.value?.invalidateAll(reason: reason)
         }
         activeTreasureGates.removeAll { $0.value == nil }
+    }
+
+    @MainActor
+    private func invalidateActiveTreasurePlayback(treasureID: UUID?, playID: UUID?) {
+        activeTreasureEngines.removeAll { $0.value == nil }
+        let liveEngines = activeTreasureEngines.compactMap(\.value)
+        for engine in liveEngines {
+            Task { await engine.invalidateTreasurePlayback(treasureID: treasureID, playID: playID) }
+        }
     }
 
     @MainActor
@@ -467,8 +488,9 @@ final class AppComposition {
                     ref.value?.cancelPendingTreasureCollection(for: sessionID, batchID: batchID)
                 }
             },
-            invalidateActivePlaybackAndContext: { _, _ in
+            invalidateActivePlaybackAndContext: { treasureID, playID in
                 await MainActor.run {
+                    ref.value?.invalidateActiveTreasurePlayback(treasureID: treasureID, playID: playID)
                     ref.value?.bumpTreasureRevisionForInvalidation()
                 }
             }
@@ -521,6 +543,7 @@ final class AppComposition {
 
         try memoryStore.clear()
         syncTreasureLibraryVersionCache()
+        invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
 
         if memoryMaintenance != nil {
             memoryMaintenanceStatus = "已清空记忆"
@@ -1145,6 +1168,16 @@ final class AppComposition {
         return "\(trimmed)\n\n\(SongInstructions.text)"
     }
 
+    @MainActor
+    private func appendTreasureInstructionsIfEnabled(_ base: String?) -> String? {
+        guard isTreasureBoxEnabled else { return base }
+        let trimmed = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            return TreasureInstructions.text
+        }
+        return "\(trimmed)\n\n\(TreasureInstructions.text)"
+    }
+
     /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
     @MainActor
     func beginBackgroundSongGraceIfNeeded() {
@@ -1277,6 +1310,7 @@ final class AppComposition {
             memoryPersonaDiagnostic = "记忆上下文降级（不影响对话）"
         }
         extra = appendSongInstructionsIfAvailable(extra)
+        extra = appendTreasureInstructionsIfEnabled(extra)
         let refresh: (@Sendable (MemoryContextRefresh) async throws -> String?)?
         if let memoryStore {
             refresh = { [weak self] request in
@@ -1302,7 +1336,8 @@ final class AppComposition {
                     guard let self else { throw CancellationError() }
                     _ = memoryStore // Keep this scene's selected store alive across the refresh.
                     let memoryExtra = try self.buildMemoryContext(persona: persona, currentSessionID: request.sessionID)
-                    return self.appendSongInstructionsIfAvailable(memoryExtra)
+                    let withSong = self.appendSongInstructionsIfAvailable(memoryExtra)
+                    return self.appendTreasureInstructionsIfEnabled(withSong)
                 }
             }
         } else { refresh = nil }
@@ -1317,6 +1352,7 @@ final class AppComposition {
             identityProvider: identityProvider,
             clock: clock
         )
+        let isolatedTreasureTurns = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
         let treasureGate = recorder.map { recorder -> TreasureRecordingGate in
             let settingsStore = treasureSettingsStore
             let versionCache = cachedTreasureLibraryVersion
@@ -1324,7 +1360,11 @@ final class AppComposition {
                 clock: clock,
                 isFeatureEnabled: { settingsStore.load().isEnabled },
                 currentLibraryVersion: { versionCache.withLock { $0 } },
-                classifyTurn: { _, _ in .ordinary },
+                classifyTurn: { _, turn in
+                    isolatedTreasureTurns.withLock { $0.contains(turn.id) }
+                        ? .entertainmentIsolated
+                        : .ordinary
+                },
                 forwardToRecorder: { event in recorder.enqueue(event) },
                 onBatchSealed: { _ in }
             )
@@ -1334,6 +1374,62 @@ final class AppComposition {
         }
         let controlGuard = treasureControlGuard
         let controlCoordinator = treasureControlCoordinator
+        let treasurePlayback: TreasurePlaybackDependencies? = memoryStore.map { store in
+            let settingsStore = treasureSettingsStore
+            let versionCache = cachedTreasureLibraryVersion
+            let clock = self.clock
+            return TreasurePlaybackDependencies(
+                isFeatureEnabled: { settingsStore.load().isEnabled },
+                currentLibraryVersion: { versionCache.withLock { $0 } },
+                capabilities: treasureCapabilities,
+                intentRecognizer: DefaultTreasureIntentRecognizer.recognize,
+                readSnapshot: {
+                    let snapshot = try await MainActor.run { try store.treasureSnapshot() }
+                    versionCache.withLock { $0 = snapshot.libraryVersion }
+                    return snapshot
+                },
+                recordDelivery: { input in
+                    let result = try await MainActor.run { () -> TreasureDeliveryWriteResult in
+                        let delivery = try store.recordTreasureDelivery(
+                            TreasureDeliveryRequest(
+                                playID: input.playID,
+                                kind: input.kind,
+                                source: input.source,
+                                primaryTreasureID: input.primaryTreasureID,
+                                sourceRefs: input.sourceRefs,
+                                structureKey: input.structureKey,
+                                contentHash: input.contentHash,
+                                startedAt: input.startedAt,
+                                completed: input.completed
+                            ),
+                            expectedLibraryVersion: input.expectedLibraryVersion,
+                            at: clock.now
+                        )
+                        let version = try store.treasureLibraryVersion()
+                        return TreasureDeliveryWriteResult(delivery: delivery, libraryVersion: version)
+                    }
+                    versionCache.withLock { $0 = result.libraryVersion }
+                    return result
+                },
+                completeDelivery: { completion in
+                    let result = try await MainActor.run { () -> TreasureDeliveryWriteResult in
+                        let (delivery, version) = try store.markTreasureDeliveryCompleted(
+                            playID: completion.playID,
+                            structureKey: completion.structureKey,
+                            contentHash: completion.contentHash,
+                            expectedLibraryVersion: completion.expectedLibraryVersion
+                        )
+                        return TreasureDeliveryWriteResult(delivery: delivery, libraryVersion: version)
+                    }
+                    versionCache.withLock { $0 = result.libraryVersion }
+                    return result
+                },
+                controlCoordinator: controlCoordinator,
+                markTurnIsolated: { turnID in
+                    isolatedTreasureTurns.withLock { _ = $0.insert(turnID) }
+                }
+            )
+        }
         let engine = OfflineConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
@@ -1352,10 +1448,14 @@ final class AppComposition {
             ),
             onRecordingEvent: { @Sendable event in
                 if case .sessionStarted(let sessionID, _) = event {
+                    isolatedTreasureTurns.withLock { $0.removeAll() }
                     let epoch = controlGuard.startSession(sessionID)
                     Task { await controlCoordinator.startSession(sessionID, expectedEpoch: epoch) }
                 }
                 treasureGate?.handle(event)
+                if case .sessionEnded = event {
+                    isolatedTreasureTurns.withLock { $0.removeAll() }
+                }
             },
             refreshMemoryContext: refresh,
             refreshRecoveryContext: { [weak self] in
@@ -1363,14 +1463,18 @@ final class AppComposition {
                 return try await MainActor.run {
                     guard let self else { throw CancellationError() }
                     let memoryExtra = try self.buildMemoryContext(persona: persona, currentSessionID: nil)
-                    return self.appendSongInstructionsIfAvailable(memoryExtra)
+                    let withSong = self.appendSongInstructionsIfAvailable(memoryExtra)
+                    return self.appendTreasureInstructionsIfEnabled(withSong)
                 }
             },
             greetingStateStore: greetingStateStore,
             presetCacheStore: presetCacheStore,
             presetIdentityProvider: identityProvider,
-            presetPlayer: sharedPresetPlayer
+            presetPlayer: sharedPresetPlayer,
+            treasurePlayback: treasurePlayback
         )
+        activeTreasureEngines.removeAll { $0.value == nil }
+        activeTreasureEngines.append(WeakConversationEngine(value: engine))
         return BuiltConversation(
             engine: engine,
             context: SessionContext(persona: persona, extraInstructions: extra),

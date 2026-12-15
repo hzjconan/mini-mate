@@ -1,12 +1,12 @@
 # Tasks · 014 小瓜的百宝箱
 
-In Progress · Phase 0、Phase 1、Phase 2 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
+In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
 背景结论见[首版收口评估](experiment-closeout.md)。实施与复审以当前任务、定稿执行单和对应契约为准。
 
 ## 当前入口 · 个人版
 
-[T005d 离线探针](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)已按 1B 验收，[精简 Phase 1](../../docs/handoffs/014-phase1-treasure-handoff.md) 已验收，[Phase 2 用户控制与数据基础](../../docs/handoffs/014-phase2-treasure-foundation-handoff.md) 已按 1A 2A 3A 验收（T014–T019）。生产装配保持默认关闭与 `disabledBaseline` 门禁（未开放自动收藏写入与随机重温）。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。下一步按本清单推进 Phase 3（T020–T024）。
+[T005d 离线探针](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)已按 1B 验收，[精简 Phase 1](../../docs/handoffs/014-phase1-treasure-handoff.md) 已验收，[Phase 2 用户控制与数据基础](../../docs/handoffs/014-phase2-treasure-foundation-handoff.md) 已按 1A 2A 3A 验收（T014–T019），[Phase 3 受控播放与空箱去重](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已按 1A 2A 3A 验收（T020–T024）。生产装配保持默认关闭与 `disabledBaseline` 门禁（未开放自动收藏写入与生产随机重温旧作）。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。下一步按本清单推进 Phase 4（T025–T029）。
 
 **所有后续执行单共同要求。** 逐项标出 [K1–K5](contracts/capabilities.md) 的受影响注入点、宿主不可绕过的限制、当前实现和至少一个替身、允许的输入和副作用、取消与迁移行为。验收包含相同输入换实现、越权返回、旧结果迟到和禁用降级。没有能力变化时说明沿用哪些契约。不可将模型 ID、评分阈值、两次调用或厂商协议固化在功能代码和存储中。
 
@@ -73,11 +73,11 @@ In Progress · Phase 0、Phase 1、Phase 2 已验收。目标是空箱也能少�
 
 ## Phase 3 · US1 受控播放与空箱去重（FR-01–03）
 
-- [ ] T020 [依赖 T013、T007，实际启用前核 R1] MMConversationTests 先测 C1 分片指令、转写先后、超时、重复事件、迟到指令与普通正文抢占。加入 005、009、011 互斥回归。
-- [ ] T021 [依赖 T020] 在 MMCore/AssistantCommand 所在声明、MMConversation 的 Persona、TagParser、RealtimeTextConversationEngine 接入可替换的意图信号，验证没有工具事件时仍可进入点播选择。同步 EngineSwitcher、离线实现和 fake。每轮最多一个回答，普通聊天仍流式。
-- [ ] T022 [依赖 T013，交付验收核 R3] 测试跨会话最近两次来源排除、空箱、强制换新、点名例外、首音前取消与打断。实现轻量历史，验证现场生成不为避重追加调用。
-- [ ] T023 [依赖 T017–022] 接入 AppComposition 与引擎。首句前保留候选，首个可听音频才登记，首音前取消释放，首音后打断避重。连接控制语与在播撤销，复核数据版本，防止预取旧句泄漏。
-- [ ] T024 执行 Q1、Q4 在播与语音控制子集。对照 R0 列出完整交付、重复和耗时，另测“再来一个”与“再讲一遍”。空箱不依赖 US2 的收藏。
+- [x] T020 [依赖 T013、T007，实际启用前核 R1] MMConversationTests 先测 C1 分片指令、转写先后、超时、重复事件、迟到指令与普通正文抢占。加入 005、009、011 互斥回归。
+- [x] T021 [依赖 T020] 在 MMCore/AssistantCommand 所在声明、MMConversation 的 Persona、TagParser、RealtimeTextConversationEngine 接入可替换的意图信号，验证没有工具事件时仍可进入点播选择。同步 EngineSwitcher、离线实现和 fake。每轮最多一个回答，普通聊天仍流式。
+- [x] T022 [依赖 T013，交付验收核 R3] 测试跨会话最近两次来源排除、空箱、强制换新、点名例外、首音前取消与打断。实现轻量历史，验证现场生成不为避重追加调用。
+- [x] T023 [依赖 T017–022] 接入 AppComposition 与引擎。首句前保留候选，首个可听音频才登记，首音前取消释放，首音后打断避重。连接控制语与在播撤销，复核数据版本，防止预取旧句泄漏。
+- [x] T024 执行 Q1、Q4 在播与语音控制子集。对照 R0 列出完整交付、重复和耗时，另测“再来一个”与“再讲一遍”。空箱不依赖 US2 的收藏。
 
 ## Phase 4 · US2 倾听与收藏（FR-04–06，依赖 T019、T021、T008 的隔离方案，启用前核 R2、R6）
 

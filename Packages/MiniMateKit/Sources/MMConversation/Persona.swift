@@ -136,10 +136,11 @@ public struct Persona: Sendable, Equatable {
         return lines.joined(separator: "\n")
     }
 
-    /// 拼装完整会话 instructions：人格设定 + 标签协议说明（默认含 1–6 条）+ 可选 `extraInstructions`（004 记忆扩展；纯空白时省略）。
+    /// 拼装完整会话 instructions：人格设定 + 标签协议说明（默认含 1–6 条）+ 可选第 8 条百宝箱指令 + 可选 `extraInstructions`（004 记忆扩展；纯空白时省略）。
     public func makeInstructions(
         extraInstructions: String? = nil,
-        includeCommandInstructions: Bool = true
+        includeCommandInstructions: Bool = true,
+        includeTreasureInstructions: Bool = false
     ) -> String {
         var sections: [String] = []
 
@@ -153,6 +154,10 @@ public struct Persona: Sendable, Equatable {
         }
         sections.append(personaLines.joined(separator: "\n"))
         sections.append(Self.tagProtocolInstructions(includeCommandInstructions: includeCommandInstructions))
+
+        if includeTreasureInstructions {
+            sections.append(TreasureInstructions.text)
+        }
 
         if let extra = extraInstructions?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
             sections.append(extra)

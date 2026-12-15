@@ -956,4 +956,100 @@ struct TreasureStoreTests {
         }
         #expect(try store.treasureSnapshot().deliveries.count == 1)
     }
+
+    // 12. Phase 3: markTreasureDeliveryCompleted 正例、版本冲突拒绝与已删不复活
+    @Test func markDeliveryCompletedAndRejectDeletedOrStale() throws {
+        let store = try MemoryStore(inMemory: true)
+        let playID = fixedUUID(1201)
+        let recorded = try store.recordTreasureDelivery(
+            TreasureDeliveryRequest(
+                playID: playID,
+                kind: .joke,
+                source: .fresh,
+                primaryTreasureID: nil,
+                sourceRefs: [],
+                structureKey: "",
+                contentHash: "",
+                startedAt: baseDate,
+                completed: false
+            ),
+            expectedLibraryVersion: 0,
+            at: baseDate
+        )
+        #expect(recorded.completed == false)
+        let versionAfterRecord = try store.treasureLibraryVersion()
+        #expect(versionAfterRecord == 1)
+
+        // 旧版本号拒绝
+        #expect(throws: TreasureStoreError.versionConflict(expected: 0, actual: 1)) {
+            _ = try store.markTreasureDeliveryCompleted(
+                playID: playID,
+                structureKey: "stale-key",
+                contentHash: "stale-hash",
+                expectedLibraryVersion: 0
+            )
+        }
+        #expect(try store.treasureSnapshot().deliveries.first?.completed == false)
+
+        // 正例：completed == true，更新 structureKey/contentHash，版本 +1
+        let updated = try store.markTreasureDeliveryCompleted(
+            playID: playID,
+            structureKey: "joke-key-final",
+            contentHash: "joke-hash-final",
+            expectedLibraryVersion: versionAfterRecord
+        )
+        #expect(updated.delivery.completed == true)
+        #expect(updated.delivery.structureKey == "joke-key-final")
+        #expect(updated.delivery.contentHash == "joke-hash-final")
+        #expect(updated.libraryVersion == versionAfterRecord + 1)
+        #expect(try store.treasureLibraryVersion() == versionAfterRecord + 1)
+
+        // 删除后再标记完成：抛 deliveryNotFound 且库内记录数仍为 0（零复活）
+        try store.deleteTreasureDelivery(playID: playID, expectedLibraryVersion: updated.libraryVersion)
+        let versionAfterDelete = try store.treasureLibraryVersion()
+        #expect(try store.treasureSnapshot().deliveries.isEmpty)
+        #expect(throws: TreasureStoreError.deliveryNotFound(playID)) {
+            _ = try store.markTreasureDeliveryCompleted(
+                playID: playID,
+                structureKey: "resurrect-key",
+                contentHash: "resurrect-hash",
+                expectedLibraryVersion: versionAfterDelete
+            )
+        }
+        #expect(try store.treasureSnapshot().deliveries.isEmpty)
+        #expect(try store.treasureLibraryVersion() == versionAfterDelete)
+
+        // 已停用新作标记不允许被 markTreasureDeliveryCompleted 标为完成
+        let disabledPlayID = fixedUUID(1202)
+        _ = try store.recordTreasureDelivery(
+            TreasureDeliveryRequest(
+                playID: disabledPlayID,
+                kind: .joke,
+                source: .fresh,
+                primaryTreasureID: nil,
+                sourceRefs: [],
+                structureKey: "",
+                contentHash: "",
+                startedAt: baseDate,
+                completed: false
+            ),
+            expectedLibraryVersion: nil,
+            at: baseDate
+        )
+        _ = try store.promoteFreshDeliveryToDisabledMarker(
+            playID: disabledPlayID,
+            safeShortTitle: "停用笑话",
+            expectedLibraryVersion: nil,
+            at: baseDate
+        )
+        #expect(throws: TreasureStoreError.self) {
+            _ = try store.markTreasureDeliveryCompleted(
+                playID: disabledPlayID,
+                structureKey: "should-fail",
+                contentHash: "should-fail",
+                expectedLibraryVersion: nil
+            )
+        }
+        #expect(try store.treasureSnapshot().deliveries.first(where: { $0.playID == disabledPlayID })?.completed == false)
+    }
 }

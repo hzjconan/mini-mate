@@ -255,6 +255,47 @@ struct TagParserTests {
         #expect(streamed.warnings == expectedWarnings)
     }
 
+    @Test("014 <cmd:treasure> 整段、指定跨分片与 25 种随机切分均精确产出且 TTS 正文零残留")
+    func treasureCommandAcrossChunks() {
+        // 指定跨分片："<cm", "d:trea", "sure>"
+        var manual = TagParser()
+        var manualOut: [TaggedSegment] = []
+        for piece in ["好呀", "<cm", "d:trea", "sure>", "来个笑话！"] {
+            manualOut.append(contentsOf: manual.feed(piece))
+        }
+        manualOut.append(contentsOf: manual.finish())
+        #expect(coalescingText(manualOut) == [
+            .text("好呀"),
+            .command(.treasure),
+            .text("来个笑话！"),
+        ])
+        #expect(manual.warnings.isEmpty)
+
+        // 25 种随机切分策略一致性与零标签残余
+        let sample = "<user:happy><emo:playful>好呀！<cmd:treasure>从前有一只小企鹅。<cmd:treasure>讲完啦！"
+        var ref = TagParser()
+        let expected = coalescingText(ref.feed(sample) + ref.finish())
+        #expect(ref.warnings.isEmpty)
+        #expect(expected.contains(.command(.treasure)))
+        let refText = expected.compactMap { seg -> String? in
+            if case .text(let t) = seg { return t }
+            return nil
+        }.joined()
+        #expect(!refText.contains("<cmd:"))
+        #expect(!refText.contains("treasure>"))
+
+        for strategy in randomChunkStrategies {
+            var streamed = TagParser()
+            var actual: [TaggedSegment] = []
+            for piece in strategy.split(sample) {
+                actual.append(contentsOf: streamed.feed(piece))
+            }
+            actual.append(contentsOf: streamed.finish())
+            #expect(coalescingText(actual) == expected)
+            #expect(streamed.warnings.isEmpty)
+        }
+    }
+
     @Test("容错 1：冒号两侧 ASCII 空白正常解析或按 T-3 记录 warning（含流式逐字切分）")
     func colonWhitespaceTolerance() {
         let input = "<user : calm><emo: happy>太好了<act : nod><emo : excited>！"

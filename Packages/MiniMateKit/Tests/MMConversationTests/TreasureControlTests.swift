@@ -1967,4 +1967,84 @@ struct TreasureControlTests {
         let outcomeOnB = await coordinator.handle(.explicitOnly(cue: nil, explicitTargetID: targetID))
         #expect(outcomeOnB == .updatedRecallPolicy(targetID: targetID, policy: .explicitOnly))
     }
+
+    // 12. P1-2 回归：空箱新作执行 .forget(freshPlayID:) 持久化停用并引导设置页删除；写库失败仍保持本地抑制
+    @Test func p12ForgetFreshDeliveryPersistsDisableAndLocallySuppressesOnWriteFailure() async {
+        let sessionID = fixedUUID(970)
+        let freshPlayOK = fixedUUID(971)
+        let freshPlayFail = fixedUUID(972)
+        let disabledPlayIDs = OSAllocatedUnfairLock(initialState: [UUID]())
+        let invalidatedPlayIDs = OSAllocatedUnfairLock(initialState: [UUID]())
+        let shouldFailWrite = OSAllocatedUnfairLock(initialState: false)
+        let bridgeGuard = TreasureControlBridgeGuard(isEnabled: true)
+
+        let coordinator = TreasureControlCoordinator(
+            hooks: TreasureControlHooks(
+                readSnapshot: {
+                    TreasureSnapshot(
+                        libraryVersion: 3,
+                        items: [],
+                        deliveries: [],
+                        preferences: [],
+                        invitationState: TreasureInvitationStateSnapshot()
+                    )
+                },
+                revokeCreatedItem: { _, _, _ in },
+                setRecallPolicy: { id, policy, _, _ in
+                    self.makeItem(id: id, title: "unused", recallPolicy: policy)
+                },
+                disableFreshDelivery: { playID, shortTitle, _, token in
+                    guard bridgeGuard.isValid(token) else { throw TreasureControlBridgeError.staleOrDisabled }
+                    if shouldFailWrite.withLock({ $0 }) {
+                        throw FakeStoreError.diskWriteFailed
+                    }
+                    disabledPlayIDs.withLock { $0.append(playID) }
+                    return TreasureDeliverySnapshot(
+                        id: playID,
+                        playID: playID,
+                        kind: .joke,
+                        source: .fresh,
+                        primaryTreasureID: nil,
+                        sourceRefs: [],
+                        structureKey: "fresh-sk",
+                        contentHash: "fresh-ch",
+                        startedAt: self.baseDate,
+                        completed: true,
+                        isDisabledMarker: true,
+                        safeShortTitle: shortTitle
+                    )
+                },
+                cancelPendingCollection: { _, _ in },
+                invalidateActivePlaybackAndContext: { _, playID in
+                    if let playID {
+                        invalidatedPlayIDs.withLock { $0.append(playID) }
+                    }
+                }
+            ),
+            bridgeGuard: bridgeGuard
+        )
+        let epoch = bridgeGuard.startSession(sessionID)
+        await coordinator.startSession(sessionID, expectedEpoch: epoch)
+
+        let okOutcome = await coordinator.handle(
+            .forget(cue: nil, explicitTargetID: nil, freshPlayID: freshPlayOK, safeShortTitle: "空箱新笑话")
+        )
+        #expect(okOutcome == .disabledAndGuideToSettings(targetID: freshPlayOK, guidance: TreasureControlCoordinator.forgetGuidanceText))
+        #expect(disabledPlayIDs.withLock { $0 } == [freshPlayOK])
+        #expect(invalidatedPlayIDs.withLock { $0 } == [freshPlayOK])
+        #expect(await coordinator.isSuppressed(playID: freshPlayOK) == true)
+
+        shouldFailWrite.withLock { $0 = true }
+        let failOutcome = await coordinator.handle(
+            .forget(cue: nil, explicitTargetID: nil, freshPlayID: freshPlayFail, safeShortTitle: "写失败新作")
+        )
+        if case .failed(let message, let localSuppressionActive) = failOutcome {
+            #expect(localSuppressionActive == true)
+            #expect(message.contains("设置"))
+        } else {
+            Issue.record("Expected .failed with localSuppressionActive, got \(failOutcome)")
+        }
+        #expect(await coordinator.isSuppressed(playID: freshPlayFail) == true)
+        #expect(invalidatedPlayIDs.withLock { $0.contains(freshPlayFail) })
+    }
 }

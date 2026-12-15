@@ -742,6 +742,43 @@ extension MemoryStore {
         return snapshot!
     }
 
+    @discardableResult
+    public func markTreasureDeliveryCompleted(
+        playID: UUID,
+        structureKey: String?,
+        contentHash: String?,
+        expectedLibraryVersion: Int64?
+    ) throws -> (delivery: TreasureDeliverySnapshot, libraryVersion: Int64) {
+        var result: (delivery: TreasureDeliverySnapshot, libraryVersion: Int64)?
+        try write {
+            _ = try checkExpectedVersion(expectedLibraryVersion)
+            guard let record = try findDelivery(playID: playID) else {
+                throw TreasureStoreError.deliveryNotFound(playID)
+            }
+            guard !record.isDisabledMarker else {
+                throw TreasureStoreError.invalidContent("Cannot mark a disabled fresh delivery as completed.")
+            }
+            if let structureKey, !structureKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                record.structureKey = structureKey
+            }
+            if let contentHash, !contentHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                record.contentHash = contentHash
+            }
+            record.completed = true
+
+            let state = try ensureLibraryStateInTransaction()
+            state.libraryVersion += 1
+
+            let deliveryID = record.id
+            let links = try context.fetch(
+                FetchDescriptor<TreasureDeliverySourceLink>(predicate: #Predicate { $0.deliveryID == deliveryID })
+            ).map { TreasureSourceRef(treasureID: $0.treasureID, revision: $0.treasureRevision) }
+            let snapshot = deliverySnapshot(record, linksByDeliveryID: [deliveryID: links])
+            result = (delivery: snapshot, libraryVersion: state.libraryVersion)
+        }
+        return result!
+    }
+
     public func promoteFreshDeliveryToDisabledMarker(
         playID: UUID,
         safeShortTitle: String,

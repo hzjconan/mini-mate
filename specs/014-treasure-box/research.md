@@ -82,3 +82,21 @@ R4、R5 先写失败用例，再用实际实现验证。不得用模型自评代
   - **S1.1 隔离与 012 归档边界**：`TreasureRecordingGate` 在 `onRecordingEvent` 与 `TurnRecorder.enqueue` 之间按批次隔离待定分享、混合轮可安全分离普通部分、已撤回轮次永久禁止回流普通记忆或再次进入收藏、`rolling`/`final`/超时/关闭开关与崩溃恢复无娱乐正文或隐藏答案泄露；012 `exportArchive`/`importArchive` 仅含普通记忆，不导出也不覆盖百宝箱。
   - **控制状态机与 K1 宿主边界**：`TreasurePolicyHost` 与 `TreasureControlCoordinator` 验证调用前跨会话与批次凭证校验、每次挂起复核取消与最严权限收紧、批次级撤回不误伤同会话其他批次、对话禁用仅允许管理页恢复、`TreasureControlBridgeGuard` 原子会话序号防止快速开关与切会话乱序。
 - **门禁与未完项**：生产装配保持默认关闭（`isTreasureBoxEnabled == false`）与 `TreasureCapabilities.disabledBaseline`（`.skip`/`.fresh`），**未对用户开放自动收藏写入与随机重温**。播放中撤销、实时语音控制联动与真机端到端 Q4 仍待 T023、T029 联合验证后补全 R4 最终结论。
+
+### T024 · Phase 3 离线核验结果（基线 `8637ff8`，已验收）
+
+- **测试与构建**：
+  - Phase 3 专项单测（`AssistantCommandTests`、`MMCoreContractTests`、`TagParserTests`、`FoundationalTests`、`TreasureStoreTests`、`TreasureRouterAndHistoryTests`、`TreasurePlaybackEngineTests`、`TreasureControlTests`、`EngineSwitcherTests`、`SongCoordinatorTests`）：**105/105**（10 suites，0 failures）。
+  - `Packages/MiniMateKit` 全量 `swift test`：**1,128/1,128**（130 suites，0 failures；较 Phase 2 基线 1,106/1,106 新增 22 条用例、2 个套件）。
+  - iOS 单模块编译（`MMCore` / `MMMemory` / `MMConversation`，`generic/platform=iOS`）与 `MiniMate` iOS Simulator `Debug` / `Release` 构建全部退出码 `0`（零新增告警）。
+- **已覆盖的离线确定性子集**：
+  - **C1 信号路由与互斥**：验证 `AssistantCommand.treasure` 与 `<cmd:treasure>` 跨分片及 25 种随机切分零标签残留、`Persona.makeInstructions(includeTreasureInstructions:)` 受限作用域、无工具仅最终转写进入选择并抑制云端直答（`cancelResponseCount >= 1`）、普通聊天零缓冲流式输出、普通聊天防误触（`"我忘记带伞了"` / `"帮我换一个话题"` / `"刚才那句话再说一遍"` 等返回 `.none`）、`<cmd:treasure>` 先到后同轮明确 `"再讲一遍"` 最终转写到达时取消临时 recall 并升级重听、所有工具信号强制受 1.0 秒转写配对与 `(turnID, generation)` 校验约束（`requiresTranscriptMatch: false` 不可绕过）、重复与迟到娱乐抑制，以及 005/009/011 独占互斥（`SongCoordinator` 静默忽略 `.treasure`）。
+  - **隐私与普通记忆隔离（S1.1 / 调试面板脱敏）**：验证 `TreasurePlaybackDependencies.markTurnIsolated` + `AppComposition` 隔离集合 + `TreasureRecordingGate` 联合链路下，娱乐点播（新作、重播、重听、控制语）零内容进入 004 普通 `Turn` / `SessionSummary`，同会话相邻普通聊天正常写入；同分片与跨分片 `<cmd:treasure>`（即使最终转写未到）在 `debugRecords` 中全部脱敏为 `"[treasure]"`，零正文泄露。
+  - **C2 轻量避重历史与首音生命周期**：验证首句前保留、仅在首个实质可听音频块入队时登记交付（排除 `playFiller` 垫场误记）并同步推进 `expectedLibraryVersion`、首音前取消释放零落库、首音后打断或第 2 句 TTS 抛错/空音频时保留 `completed == false` 避重记录且禁止标记完成或写入 `"再讲一遍"` 重听缓存、自然播完经 `markTreasureDeliveryCompleted` 落库 `completed == true` 且已删/旧版本零复活、现场生成零额外 LLM 调用，以及 `"再来一个"` / `"再讲一遍"`。
+  - **Q1 / Q4 / SC-10 离线子集**：
+    - Q1：独立临时磁盘库 3 次独立会话 × 10 次空箱笑话点播（共 30 次完整交付，3×8 = 24 个连续 3 条窗口，分会话统计无跨段拼接）+ `EngineSwitcher` 断网切离线释放未播保留与恢复。
+    - Q4：多句播报句 1（样本 `1111`）在播且句 2（样本 `2222`）已被 `FakeTTSProvider` 预取完成的同一并发窗口内，完整验证 6 项在播撤销：① 在播停用、② 在播关闭总开关、③ 在播单删（`deleteTreasure`）、④ 在播全清（`clearTreasureBox`，库计数 0 且旧回调零复活）、⑤ 在播语音撤销（`"以后别讲这个"` 与 `"忘掉这个"` 均立即停播、句 2 零入队、持久化停用并拒绝 `"再讲一遍"`）、⑥ 假存储写库抛错后的引擎级本地抑制（诚实播报失败文案，且同会话后续普通点播与 `"再讲一遍"` 均被本地抑制拒绝复播）；同时验证生产空箱新作说 `"忘掉这个"` 持久化停用（`isDisabledMarker == true`）、播报设置页删除引导并拒绝 `"再讲一遍"`；`AppComposition` 全路径停用/删除/全清/关开关联动 `invalidateTreasurePlayback`。
+    - SC-10：固定时钟/样本/版本验证 `intentRecognizer` 与 `select` 可替换性、越权返回已停用/未授权 `key` 被宿主拒绝并安全回落 `.fresh`、首份 `readSnapshot` 与 `select` 统一纳入非阻塞 `selectionTimeout` 超时边界（超时准时回退 `.fresh`、高速成功路径连续 20 次迭代零误判超时）、超时后迟到返回零补播零落库、总开关关闭零写入零重温。
+- **门禁与剩余真机缺口**：
+  - 生产装配继续保持默认关闭（`isTreasureBoxEnabled == false`）与 `TreasureCapabilities.disabledBaseline`（`trigger == .skip`、`select == .fresh`），**未开放自动收藏写入与生产随机重温旧作**。
+  - **真机缺口**：R0（同机关闭新路径 vs 开启路径实时语音笑话对比与延迟核验）、R1（实时语音无工具随机重温人工盲评）与 R3（真实语音表达自然度）仍待真机实测补采，本次离线核验不以替身测试宣称 R0/R1/R3 通过。

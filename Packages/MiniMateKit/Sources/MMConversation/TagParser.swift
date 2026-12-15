@@ -46,6 +46,11 @@ public struct TagParser: Sendable {
 
     public init() {}
 
+    /// 当前是否正缓冲未闭合标签片段（如跨分片 `<cm` + `d:treasure>`）。
+    public var isBufferingTag: Bool {
+        !tagBuffer.isEmpty || pendingMalformedKind != nil
+    }
+
     /// 喂入一段流式文字增量，返回可确定的已解析片段（相邻纯文本段在同次返回中自动合并，不产出空 `.text("")`）。
     public mutating func feed(_ delta: String) -> [TaggedSegment] {
         guard !delta.isEmpty else { return [] }

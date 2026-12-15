@@ -330,7 +330,7 @@ public actor SongCoordinator {
                 handleSingCommand()
             case .singAgain:
                 handleSingAgainCommand()
-            case .photo, .photoReady, .photoCancel:
+            case .photo, .photoReady, .photoCancel, .treasure:
                 break
             }
 

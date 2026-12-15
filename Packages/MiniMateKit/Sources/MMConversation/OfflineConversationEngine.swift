@@ -156,7 +156,8 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         greetingStateStore: (any GreetingStateStore)? = nil,
         presetCacheStore: PresetCacheStore? = nil,
         presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil,
-        presetPlayer: (any PresetPlayer)? = nil
+        presetPlayer: (any PresetPlayer)? = nil,
+        treasurePlayback: TreasurePlaybackDependencies? = nil
     ) {
         self.init(audioIO: audioIO, sessionFactory: sessionFactory, ttsProvider: ttsProvider,
                   voiceGateFactory: voiceGateFactory, stopPhraseRecognizer: stopPhraseRecognizer, clock: clock,
@@ -165,7 +166,8 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
                   greetingStateStore: greetingStateStore,
                   presetCacheStore: presetCacheStore,
                   presetIdentityProvider: presetIdentityProvider,
-                  presetPlayer: presetPlayer)
+                  presetPlayer: presetPlayer,
+                  treasurePlayback: treasurePlayback)
     }
 
     init(
@@ -182,7 +184,8 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
         greetingStateStore: (any GreetingStateStore)? = nil,
         presetCacheStore: PresetCacheStore? = nil,
         presetIdentityProvider: (@Sendable () async -> PresetCacheIdentity?)? = nil,
-        presetPlayer: (any PresetPlayer)? = nil
+        presetPlayer: (any PresetPlayer)? = nil,
+        treasurePlayback: TreasurePlaybackDependencies? = nil
     ) {
         let resolvedOffline = offline.withPresetCache(
             store: presetCacheStore,
@@ -195,7 +198,8 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
             offline: resolvedOffline, greetingStateStore: greetingStateStore,
             presetPlayer: presetPlayer,
             presetCacheStore: presetCacheStore,
-            presetIdentityProvider: presetIdentityProvider
+            presetIdentityProvider: presetIdentityProvider,
+            treasurePlayback: treasurePlayback
         )
     }
 
@@ -232,6 +236,9 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     }
     public func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
         await engine.performSongNotice(notice)
+    }
+    public func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {
+        await engine.invalidateTreasurePlayback(treasureID: treasureID, playID: playID)
     }
     public func currentDiagnostics() async -> ConversationDiagnosticsSnapshot { await engine.currentDiagnostics() }
     public func recordThinkingShown(at timestamp: TimeInterval) async { await engine.recordThinkingShown(at: timestamp) }
