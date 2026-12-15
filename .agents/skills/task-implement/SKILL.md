@@ -1,77 +1,36 @@
 ---
 name: task-implement
-description: >-
-  Orchestrate token-efficient task implementation by routing between direct
-  main-session execution (default when the main session is clean) and an
-  isolated single-node implementer worker (for polluted discussion-heavy
-  sessions, required model downgrade, large changes, or explicit user request)
-  that stays parked to handle task-review-loop fixes.
-  Works with finalized task-handoff documents or standalone tasks. Use this
-  skill whenever starting implementation after handoff freeze, implementing a
-  non-trivial task in a discussion-heavy session, or executing external-review
-  rework before review.
+description: Implement an approved handoff, standalone task or review fixes with one isolated worker. Check main effort before project access.
 ---
 
-# Task Implementation Orchestration（隔离单节点实现编排）
+# 隔离实施与返工
 
-收到定稿执行单开工、在长讨论/审稿上下文中实施中等以上改动或执行外部评审返工时，按本规范执行。核心目标：**主会话干净时默认直出以规避隔离节点冷启动反亏；仅在主会话已脏、需降档或改动规模大时派发 1 个干净的隔离 `implementer` 照单施工并休眠承接复审返工，消除主会话讨论历史在施工与返工中的 $O(N^2)$ 上下文复利消耗。** 独立实施员的唯一权威协议单源维护于 [references/implementer-protocol.md](./references/implementer-protocol.md)。
+## 主会话先检查，未通过不调用工具
 
-## 第 0 步：项目上下文发现（零配置可用，有约定优先继承）
+仅主会话执行，受派节点按各自协议。每次进入或续做只用已有信息。口令优先于同一 Story 已选分工、已注入的项目「任务模式」、默认「自动选择」。换 Story 重选，讨论、示例和拍板编号不切换分工。选模式不授权开工。
 
-开工前先只读核对目标仓库根目录的项目规范文件（`AGENTS.md` / `CLAUDE.md` / `GEMINI.md`），提取并继承：
-- **项目红线**：禁读/禁改路径、只读基线保护、禁跑副作用命令；
-- **验收门禁命令**：约定的测试、lint、类型检查、构建或只读校验命令（未约定时按技术栈探测）；
-- **收口策略**：默认在用户明确确认验收前严禁 `git commit`、`git push`、勾选任务追踪项或提前改写 `HANDOFF_LEDGER.md`；
-- **可选上下文地图**：`CODEBASE_MAP.md` 只认第 0 步识别到的项目规范文件显式声明路径与默认 `docs/CODEBASE_MAP.md`（**严禁自动探测读取老仓库的 `ARCHITECTURE.md`**）；以及可选 `HANDOFF_LEDGER.md`（无则跳过）；
-- **首选实施模型（纯可选）**：未指定时默认**同系列 `Medium` 封顶（不升档）**。
+1. **等级**。仅「全部隔离」免检。其余含自动，按用户「本次按 XHigh 检查」等明确要求、项目「主会话要求」、默认 High 依次取值。只与宿主或可信调度器提供的本轮实际等级精确比较，不凭模型名、配置或上轮推断。不符或未知立即停，只报「主会话〈实际/无法核实〉，要求〈目标〉。请切档重试，或说『本次跳过等级检查』。」不读文件、不调工具、不切档或改模式。用户明确跳过仅豁免本次请求的等级，标注未核验。
+2. **上下文**。主会话复审须聚焦一个 Story，决议清楚且有复审余量。新会话和本 Story 正常设计、返工通常满足。混入其他任务、大段冲突方案、关键约束丢失、余量不足或无法判断均不通过。指定「主会话复审」且不通过时立即停报原因，建议新会话或「全部隔离」。
+3. **自动选择**。起步上下文不通过优先「全部隔离」（设计、实施、复审分别独立）。否则主会话设计，默认「主会话复审」，遇复杂并发、迁移、安全权限、核心契约、设计争议或设计后上下文不足升为「独立复审」。自动只升级，不覆盖明确指定。所有模式均由隔离实施员实现和返工。
 
-## 第 1 步：开工前守卫与主会话直出阈值
+通过后再核对项目规范，补齐未注入的设置并复核。简报实际分工并传递自动/指定来源。若已知无法满足所需隔离或模型，立即说明限制，不先做无效工作。
 
-1. **定稿守卫**：若存在目标执行单，必查顶部状态为 `已拍板定稿（待实施）`（或用户已明确口头同意开工）；若仍为 `待用户审阅拍板` 且未获同意，**立即停步请用户确认定稿**，严禁偷跑写代码。
-2. **记录起始基线**：开工前只读记录当前 `BASE_HEAD`（如 `git rev-parse --verify HEAD 2>/dev/null || echo UNBORN`），无初始提交的新仓记为 `UNBORN`，用于收件核验未擅自 commit。
-3. **主会话直出阈值（用户显式指定直出或隔离时优先服从用户）**：
-   - **默认「主会话直出」**（隔离节点需完整重读项目规范、协议、执行单与源码，冷启动成本通常高于干净主会话直接施工）。**是否存在定稿执行单不作为隔离理由**；经 `task-handoff` 由独立 `designer` 起草、主会话仅承载汇报与拍板的会话视为上下文干净。
-   - **仅当满足以下任一条件**时，进入第 2 步派发隔离单节点 `implementer`：
-     1. **主会话上下文已脏**：已经历多轮设计讨论、粘贴过大段外部审稿原文、单会话直出起草过执行单，或积累了前序无关任务；
-     2. **需降档/换模**：主会话处于需降档的 `High`/`XHigh`，或用户/项目规范为实施另行指定了模型；
-     3. **改动规模大**：执行单改动表 > 8 个文件或预计净改动 > 400 行（施工与返工输出将显著膨胀主会话）；
-     4. **用户显式要求隔离实现**。
+## 项目规范
 
-## 第 2 步：派发单节点 `implementer`（3 级优先级 + 同系列防漂移）
+先只读核对根目录 AGENTS.md / CLAUDE.md / GEMINI.md，继承路径、只读基线、副作用、门禁（未约定按技术栈探测）、模型与收口要求。同一会话复用未变的规范和已知路径。地图与台账仅作线索。地图仅用项目指定路径或 `docs/CODEBASE_MAP.md`，不自动探测 ARCHITECTURE.md。验收确认前不 commit、push、勾任务或改 HANDOFF_LEDGER.md。禁止破坏性 Git 操作。
 
-严禁引入多节点并行写代码；按以下 3 级优先级执行：
+## 开工与分流
 
-1. **首选 · 精确模型单节点工具（如 Antigravity 的 `swarm`）**：
-   - **同系列防漂移选型**：`用户本次指定 > 项目规范指定 > 默认同系列 Medium 封顶（不升档）`：
-     - 主会话为 `High`/`XHigh` 时自动降档至同系列 `*-medium`（若该系列无 `medium` 则保持继承）；
-     - 主会话已是 `Medium`/`Low` 时直接继承当前模型（不传 `model`，避免反向升档）；
-     - 严禁凭猜测跨系列选型；需显式指定 `model` 时须先 `swarm(action="models")` 核实精确模型名；无法确认当前系列时先不传 `model` 拉起并 `status` 核实，若为 `High`/`XHigh` 再在空闲时切同系列 `*-medium`。
-   - **节点参数与并发互斥**：仅拉起 **1 个**节点，**必须使用 `workspace="inherit"`**（严禁 `share`/`branch`，防 `kill` 删工作区与缺失未跟踪依赖），命名 `implementer`（外部评审返工若需隔离命名 `implementer-v2`）。`@implementer` 运行期间主会话严禁修改仓库文件，且**严禁与 `@reviewer` 并发运行**。
-2. **降级 1 · 独立写权限子代理（无精确模型单节点工具时，如 Claude Code / Codex / Cursor）**：
-   - 派发 1 个隔离上下文写权限子代理严格执行 `references/implementer-protocol.md`；不传跨系列粗粒度别名，按工具继承或用户指定模型；任务完成自动退出。
-3. **降级 2 · 主会话直出（满足直出阈值或无隔离写权限子代理）**：
-   - 由主会话直接按定稿执行单（或任务需求）与偏差止损规则完成代码、测试与全量门禁，并在最终汇报中注明通道与原因。
+有执行单先查顶部「已拍板定稿（待实施）」或用户明确开工授权，否则停下请确认。记 `BASE_HEAD`（git rev-parse --verify HEAD，无初始提交记 UNBORN）及原有改动。
 
-**发给实施员的 `brief` 必须明文包含以下 4 项（实施员严禁读取本 `SKILL.md`）**：
-1. 同目录 `references/implementer-protocol.md` 的实际文件路径，要求严格按该协议执行；
-2. 目标定稿执行单路径（无执行单时提供明确任务需求、允许修改文件范围、验收门禁命令及外部评审原文）；
-3. 从项目规范继承的全部项目红线、已发现的 `CODEBASE_MAP.md` 路径（若有），以及零提前收口与零破坏性 Git 红线；
-4. 汇报规则：仅向 `@coordinator` 回报（完成发 `[done]`、触发偏差止损发 `[blocked]`），严禁直连 `@reviewer` 或私自派生子节点。
+所有模式均按[隔离派发](./references/isolation.md)安排一个独立实施员（默认同系列 Medium）负责实现和返工。主会话仅核验，禁止代写、并发写或用切换自身档位代替隔离。需要续修时优先复用原实施员；失去会话则给新实施员传定稿单、当前增量和待办。
 
-## 第 3 步：收件核验、偏差止损处置与衔接 `task-review-loop`
+## 每次交接
 
-1. **收到 `[blocked]`**：保持 `@implementer` 休眠（不立即 `kill`），核对现场 `git status`，立即向用户汇报触发条款、冲突证据与建议方案；获用户放行后将裁决传回 `@implementer` 续做，若取消或退回改设计则先 `kill` `@implementer`。
-2. **收到 `[done]`（3 项必查）**：
-   - ① `HEAD` 仍等于 `BASE_HEAD`（无擅自 commit/push/切分支）；
-   - ② `git -c core.quotePath=false status --porcelain -uall` 与 `git diff --stat` 在改动范围内、无越界文件、未改 `HANDOFF_LEDGER.md`、未提前勾选任务追踪项、无残留临时文件；
-   - ③ 回传的全量门禁实测基于最终代码且无遗漏。
-   - 若核验发现违规或遗漏，直接唤醒 `@implementer` 原地修正并重检。
-3. **衔接 `task-review-loop`**：
-   - **已启用 `task-review-loop`**：**暂不 `kill` `@implementer`**（`waiting` 零消耗），由主会话计算 `T_CUR` 并按 `task-review-loop` 派发隔离 `@reviewer`（严格串行互斥）；复审出现阻断项时，主会话仅向 `@implementer` 发送精简返工指令（共享留言板直接引用审查员消息 `#<seq>` 与处置要点，避免重复粘贴全文），待 `@implementer` 修复并重跑全量门禁报回 `@coordinator` 且通过收件核验后，再由主会话重算 `T_CUR` 唤醒 `@reviewer`；
-   - **无续聊 CLI 返工分流**：≤ 2 处局部小修且主会话干净时由主会话直修；≥ 3 处修复或主会话已脏时新派发一次性隔离 `implementer`（如 `implementer-fix-r1`）；
-   - **未安装 `task-review-loop`（或用户明确跳过复审）**：收件核验通过后**立刻 `kill` `@implementer`**，执行汇报前终检并直接向用户汇报。
+合并独立检查。基线与状态一起取，最终门禁与 Git 终检同轮执行，若紧接复审可同时读复审入口。保留每项退出码，不能让末条命令掩盖失败。全量已覆盖目标测试且符合项目命令时，同一阶段只跑一次。
 
-## 第 4 步：统一回收与汇报口径
-
-1. **强制回收**：无论因复审闭环结束（一致通过 / 僵局交裁 / 达 5 轮上限）、跳过复审还是任务取消，结束时**必须立刻 `kill` `@implementer`**（若存在休眠中的 `@reviewer` 一并回收），杜绝泄漏空置节点。
-2. **最终汇报披露**：由 `task-review-loop` 第 5 步或本 skill 单独汇报时，必须明文标注：**实现通道**（隔离单节点 `implementer` / 独立子代理 / 主会话直出及触发原因）、**精确模型名与思考等级**、**实际改动清单**与**最终全量门禁实测证据**（标注尚未 commit）。
+- 阻断时保留现场及休眠节点，核实 git status，报触发条款、证据和建议。获准后传回裁决续做，取消或退回设计则回收节点。
+- 完成时核对 HEAD 仍等于 BASE_HEAD，查 `git -c core.quotePath=false status --porcelain -uall` 与 `git diff --stat` 对照原有改动，确认无越界、临时文件或提前收口。
+- 核验门禁逐项覆盖最终版本。摘要附原命令、退出码、原始计数行、跳过和预期失败原因、相关警告与失败上下文。新增用例未收集、跳过或预期失败且无项目或定稿矩阵明示豁免时，即使退出码为零也不通过。结果不明或证据缺失时调取原始输出或重跑，版本变化必须重跑，违规或缺漏交原实施方修正再查，未通过不送审。
+- 已启用 `task-review-loop` 则保留实施员待命，移交任务模式及自动标记、范围、基线和已核实门禁摘要，由复审流程负责快照、返工和统一汇报。每次返工仍按本节核验。实施员运行时主会话禁写，严禁与审查员并发。
+- 未安装复审或用户明确跳过则终检后直接汇报。结束或取消立即 kill 所有保留节点。汇报注明实际实施通道与原因、可核实的模型名和思考等级（未知须明示）、改动清单、最终全量门禁实测及未提交状态。
