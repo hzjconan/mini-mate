@@ -36,6 +36,8 @@
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
+- `[agent-check]` SwiftPM 会先输出空 XCTest 汇总，再分批报告 Swift Testing 结果。使用 [验证脚本](../scripts/agent-check.sh) 汇总全部批次，勿仅取最后一行。原命令成功但零收集或缺少计数时，脚本返回非零。先看摘要，异常再按日志路径定位。
+
 - **GitHub release 目标仓库与公开 notes 敏感信息陷阱**：`gh` 在 triangular remote 下可能解析到非 `origin` 仓库，`gh release view/create` 必须显式 `--repo <owner/repo>`；公开 release notes 的 token 扫描须覆盖 `/+`、`.`、`=` 分隔的高熵密钥，宁可安全失败也不能放行典型密钥格式。
 - **Prompt 长度规则作用域陷阱**：功能指令里的“简短/只说一句”必须显式限定适用场景，否则模型可能泛化到普通聊天；固定口播或小瓜主动提议后的“好呀”不是字面用户明确要求，instructions 必须桥接为“接受讲笑话/故事/编内容提议”。
 - **005 真机取帧 / 方向 / 口型陷阱**：当前 iPhone `ARFaceTrackingConfiguration` 的 7 个 supported formats 全部 `isRecommendedForHighResolutionFrameCapturing=false`，D1 采用 `currentFrame`；前置竖屏预览方向为 `.right`、照片输出方向为 `.leftMirrored`（R5 真机验证）；微笑开始/结束的单调大幅变化可满足纯幅度阈值，`SpeakingMotionDetector` 必须保留显著方向反转条件。

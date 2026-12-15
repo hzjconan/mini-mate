@@ -15,17 +15,26 @@
 
 ## 常用命令
 
+长输出验证默认先看摘要。以下入口在仓外生成独立私有日志，合并保存标准输出和错误。摘要给出路径、耗时、原命令退出码、警告和测试统计。Swift Testing 多批次合计并展示首尾计数原行，完整计数见日志。原命令成功但没有有效测试计数时，`test` 入口仍返回非零。
+
 ```bash
 # 纯逻辑单元测试（macOS）
-cd Packages/MiniMateKit && swift test
+bash scripts/agent-check.sh test
+bash scripts/agent-check.sh test --filter 'IntentMatcherTests'
 
 # App 模拟器编译验证（无签名，命令行可用）
-xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate \
-  -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO
+bash scripts/agent-check.sh build-ios
+bash scripts/agent-check.sh build-ios --configuration Release
 
 # 包内模块单独按 iOS 编译（验证 #if os(iOS) 分支）
-cd Packages/MiniMateKit && xcodebuild -scheme MMDiagnostics \
-  -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO
+(
+  log=$(mktemp /tmp/minimate-module.XXXXXXXX) || exit 1
+  code=0
+  (cd Packages/MiniMateKit && xcodebuild -scheme MMDiagnostics \
+    -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO) >"$log" 2>&1 || code=$?
+  echo "log=$log exit=$code"
+  exit "$code"
+)
 
 # M2a 驱动验证（Key 只通过环境变量传入，--driver 为注册表中的驱动 ID）
 cd Packages/MiniMateKit && swift run mm-probe tone-suite --driver <driver-id>
@@ -36,6 +45,8 @@ python3 scripts/release.py alpha --dry-run
 # 正式发布 GitHub tag/release（规则与门禁见 docs/release-process.md）
 python3 scripts/release.py <alpha|beta|stable> --notes-file <path>
 ```
+
+其他长输出命令也按上例双流落盘并保留真实退出码，避免直接回传全文或用管道掩盖失败。正常回报约 300 tokens，传路径和摘要。按需核对新增用例是否实际执行、跳过和已知问题（预期失败）的原因及相关警告。异常时将 `log` 设为摘要中的路径，先用 `rg -n -m 10 --max-columns 200 'error:|failed|recorded an issue|warning:' "$log"` 定位，再按行号读取少量上下文，首轮诊断约 1500 tokens。完成复审和追溯后清理本次临时日志。
 
 App 构建与真机安装在 Xcode 中进行（工程为 objectVersion 77 文件系统同步组，`App/MiniMate/` 下新增文件自动纳入 target），步骤见 `specs/001-m0-foundation/quickstart.md`。签名需在 Xcode 的 Signing & Capabilities 中选择开发者团队（当前为付费个人会员）。GitHub release 只创建公开 tag 与 notes，不打包或上传 IPA；发布流程详见 `docs/release-process.md`。
 

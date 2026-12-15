@@ -29,7 +29,7 @@
 | `Packages/MiniMateKit/Sources/MMPhoto/` | 005 拍照模块，App 已链接，依赖 `MMCore` 和 `MMPerception`。包含 `PhotoFlowController`（纯值状态机）、`PhotoFlowRunner`（actor 编排器）、`PhotoAttemptMetrics`、`PhotosLibraryWriter`（`#if os(iOS)` `.addOnly` 事务写入）、流程数据与注入协议、`CornerPlacement`、`PhotoCompositor`（HEIC 优先、JPEG 回退）、`SpeakingMotionDetector`、`SilentCountdownVoice` 和 `Fakes/`。 |
 | `Packages/MiniMateKit/Tests/` | Swift Testing 套件（`MMCoreTests`、`MMDiagnosticsTests`、`MMSecurityTests`、`MMPerceptionTests`、`MMEmotionTests`、`MMAudioTests`、`MMConversationTests`、`MMMemoryTests`、`MMPhotoTests`、`MMAvatarTests`），macOS 下 `swift test` 直接运行 |
 | `Assets/avatar/auto-build/scripts/` | Blender 5.3 + Python 自动化 3D 形象构建、动作时间线、USDZ 导出、渲染与确定性校验管线（Phase 0 / Phase 1 及 GLB A/B 对比管线 `glb_ab_common.py`、`build_glb_route{1,2}.py`、`export_glb_ab.py`、`validate_glb_ab.py`、`render_glb_ab.py`） |
-| `scripts/` | 本机运维脚本：`deploy-ios.sh`（零依赖一键编译、安装并启动到真机）、`release.py`（GitHub tag/release 发布与 dry-run，不上传安装包）、`tests/test_release.py`（release 纯逻辑 unittest） |
+| `scripts/` | `agent-check.sh` 运行测试与模拟器构建，日志保存在仓外，默认只返回摘要。`deploy-ios.sh` 编译、安装并启动到真机。`release.py` 预览和发布 GitHub tag/release，不上传安装包。`tests/` 覆盖验证与发布脚本。 |
 | `specs/` | [SDD 索引](../specs/README.md)。014 从[任务清单](../specs/014-treasure-box/tasks.md)定位对应契约，背景见[首版收口评估](../specs/014-treasure-box/experiment-closeout.md)，实现替换见[能力契约](../specs/014-treasure-box/contracts/capabilities.md)。 |
 | `docs/` | 选型依据（`tech-selection.md`）、执行单（`handoffs/`）、偶发问题追踪（`docs/issues/`）、发布流程（`release-process.md`）、架构与排查文档（`avatar-action-binding-issue.md`、`CODEBASE_MAP.md`、`HANDOFF_LEDGER.md`） |
 | `issues/` | 根目录开放问题追踪：当前含模型输出带取值闭合标签 `</kind:value>` 导致标签文本被朗读的待治理问题 |
@@ -47,10 +47,10 @@
   - Phase 1（VRoid 底座）：`Assets/avatar/auto-build/scripts/build_phase1.py` → `export_phase1.py` → `validate_phase1.py` → `render_phase1.py` / `render_usd_preview_phase1.py`
   - GLB Route 1 主力管线（`mini-mate-avatar-lite.glb`，30 骨含右手 3 指骨与双猫耳骨 / 9 动作 388 帧）：`glb_ab_common.py` → `build_glb_route{1,2}.py` → `export_glb_ab.py` → `validate_glb_ab.py`（报告 `reports/validation-glb-ab.md`）→ `render_glb_ab.py`（对比页 `renders/glb-ab/review.html`）
 - **常用校验命令**：
-  - release 工具单测：`python3 -m unittest discover -s scripts/tests -v`
-  - macOS 纯逻辑单测：`cd Packages/MiniMateKit && swift test`
-  - iOS 单模块条件编译：`cd Packages/MiniMateKit && xcodebuild -scheme <Module> -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`
-  - App 模拟器无签名编译：`xcodebuild -project App/MiniMate.xcodeproj -scheme MiniMate -destination 'generic/platform=iOS Simulator' build CODE_SIGNING_ALLOWED=NO`
+  - 验证与发布工具单测用 `python3 -B -m unittest discover -s scripts/tests`
+  - macOS 纯逻辑单测用 `bash scripts/agent-check.sh test [--filter PATTERN]`
+  - iOS 单模块条件编译及按需查日志见 [AGENTS.md](../AGENTS.md#常用命令)
+  - App 模拟器无签名编译用 `bash scripts/agent-check.sh build-ios [--configuration Debug|Release]`
 
 ## 3. 公共复用设施与测试夹具
 
