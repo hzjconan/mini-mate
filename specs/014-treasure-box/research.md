@@ -72,3 +72,13 @@ T007 核对 RT-1 与 T005d 之间的缺口，T008 核对 M3 与 S1.1 之间的�
 | R5 互动时机 | 假时钟和真机验证前后台、静音、插话、问候及唱歌抢占。禁用时发声 0，邀请可停，忽略不重试 | 保持独立邀请关闭，修订调度后重验 |
 
 R4、R5 先写失败用例，再用实际实现验证。不得用模型自评代替。真机报告附设备、系统、构建和样本数。若推翻既有选型，同步修订 docs/tech-selection.md。
+
+### T019 / R4 离线子集核验结果（Phase 2，基线 e26fd38，已验收）
+
+- **测试与构建**：Phase 2 专项测试 31/31 通过（`TreasureStoreTests` 13/13、`TreasureIsolationTests` 7/7、`TreasureControlTests` 11/11）；`Packages/MiniMateKit` 全量 `swift test` 1,106/1,106（128 suites，0 failures）；`MMCore` / `MMMemory` / `MMConversation` iOS 目标编译及 `MiniMate` iOS Simulator Debug / Release 编译全部 `BUILD SUCCEEDED`。
+- **已覆盖的 R4 离线子集**：
+  - **012 旧库迁移与升级**：在独立临时 012 四表磁盘库上以平坦 Schema 轻量迁移打开，既有 `MemoryFact` / `SessionSummary` / `Turn` 无损，`MemoryTableCounts` 保持 4 字段兼容；旧记录升级将历史 `blocked` 映射为单源 `.disabled` 且不保留恢复前策略，缺来源或策略版本不符条目退出自动随机池。
+  - **存储完整性与并发回滚**：覆盖重复保存/重复 ID 拒绝、乐观版本冲突、多源关联与删除单一来源、会话删除不级联删除收藏、播放记录事务内复核来源存在性/修订号与使用范围权限、冷启动清理过期草稿与孤立链接、`clearTreasureBox()` 与 `MemoryStore.clear()` 同事务清空停用/播放/偏好/邀请态并保留 `invitationsAllowed == false`，`beforeSave` 注入失败原子回滚。
+  - **S1.1 隔离与 012 归档边界**：`TreasureRecordingGate` 在 `onRecordingEvent` 与 `TurnRecorder.enqueue` 之间按批次隔离待定分享、混合轮可安全分离普通部分、已撤回轮次永久禁止回流普通记忆或再次进入收藏、`rolling`/`final`/超时/关闭开关与崩溃恢复无娱乐正文或隐藏答案泄露；012 `exportArchive`/`importArchive` 仅含普通记忆，不导出也不覆盖百宝箱。
+  - **控制状态机与 K1 宿主边界**：`TreasurePolicyHost` 与 `TreasureControlCoordinator` 验证调用前跨会话与批次凭证校验、每次挂起复核取消与最严权限收紧、批次级撤回不误伤同会话其他批次、对话禁用仅允许管理页恢复、`TreasureControlBridgeGuard` 原子会话序号防止快速开关与切会话乱序。
+- **门禁与未完项**：生产装配保持默认关闭（`isTreasureBoxEnabled == false`）与 `TreasureCapabilities.disabledBaseline`（`.skip`/`.fresh`），**未对用户开放自动收藏写入与随机重温**。播放中撤销、实时语音控制联动与真机端到端 Q4 仍待 T023、T029 联合验证后补全 R4 最终结论。

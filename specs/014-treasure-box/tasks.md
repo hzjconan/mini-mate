@@ -1,12 +1,12 @@
 # Tasks · 014 小瓜的百宝箱
 
-In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
+In Progress · Phase 0、Phase 1、Phase 2 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
 背景结论见[首版收口评估](experiment-closeout.md)。实施与复审以当前任务、定稿执行单和对应契约为准。
 
 ## 当前入口 · 个人版
 
-[T005d 离线探针](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)已按 1B 验收。继续按本清单核对依赖。[精简 Phase 1](../../docs/handoffs/014-phase1-treasure-handoff.md) 已验收。T013 仅支持另议隔离存储开发，T014 尚未开工。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。
+[T005d 离线探针](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md)已按 1B 验收，[精简 Phase 1](../../docs/handoffs/014-phase1-treasure-handoff.md) 已验收，[Phase 2 用户控制与数据基础](../../docs/handoffs/014-phase2-treasure-foundation-handoff.md) 已按 1A 2A 3A 验收（T014–T019）。生产装配保持默认关闭与 `disabledBaseline` 门禁（未开放自动收藏写入与随机重温）。自动收藏和随机重温均为首版要求，不能以显式请求路径代替。下一步按本清单推进 Phase 3（T020–T024）。
 
 **所有后续执行单共同要求。** 逐项标出 [K1–K5](contracts/capabilities.md) 的受影响注入点、宿主不可绕过的限制、当前实现和至少一个替身、允许的输入和副作用、取消与迁移行为。验收包含相同输入换实现、越权返回、旧结果迟到和禁用降级。没有能力变化时说明沿用哪些契约。不可将模型 ID、评分阈值、两次调用或厂商协议固化在功能代码和存储中。
 
@@ -64,12 +64,12 @@ In Progress · Phase 0 已验收。目标是空箱也能少重复，用户分享
 
 ## Phase 2 · US4 用户控制与数据基础（FR-10–11，依赖 T013 的隔离开发结论）
 
-- [ ] T014 在 MMMemoryTests/TreasureStoreTests.swift 建立 012 旧库与独立临时库。先测迁移、版本冲突、重复保存、停用、冷启动清理、删除并发、全清事务失败与回滚。
-- [ ] T015 以 K1 的值类型和可注入函数为边界，保存 RecallPolicy、来源和策略版本，隔离探针内部类型。在 MMCore 定义跨模块快照、来源、内容类型和版本标识。在 MMMemory 注册独立 SwiftData 模型，扩展 MemoryStore 读取、提交、停用、删除和清空。按数据模型验证多源关联、删除单一来源与已有记录升级。证明旧事实未丢、收藏不随会话级联删除。
-- [ ] T016 在 App 的 onRecordingEvent 与 enqueue 之间验证 S1.1 的序列、隔离和封口，覆盖 rolling、final 及崩溃恢复。在 MMMemoryTests 先测 S1，随后核对 MemoryStore.append、MemoryMaintenance、上下文重建、012 导入导出。娱乐正文和隐藏答案不可复制进普通记忆；混合轮保留可安全分离部分。
-- [ ] T017 在 MMConversationTests 先覆盖“别记”“只在点名时讲”“别再讲”“忘掉”、对象歧义和迟到回调，再实现控制状态与撤销。用假存储模拟失败，确认不谎称删除或保存成功。
-- [ ] T018 在 App/AppComposition.swift 装配 K1 能力、时钟和样本，注入快照与变更闭包，App/Screens/Settings/MemoryView 增加管理页。完成功能开关、使用范围、分类、来源、详情、恢复、单删、确认清空及备份限制提示。离线可管理。
-- [ ] T019 [R4] 执行 swift test --package-path Packages/MiniMateKit --filter TreasureStore 与 Q4 的迁移、归档、清空子集。记录结果；播放中撤销及语音控制待 T023、T029 联合验证，未通过不得对用户开放写入。
+- [x] T014 在 MMMemoryTests/TreasureStoreTests.swift 建立 012 旧库与独立临时库。先测迁移、版本冲突、重复保存、停用、冷启动清理、删除并发、全清事务失败与回滚。
+- [x] T015 以 K1 的值类型和可注入函数为边界，保存 RecallPolicy、来源和策略版本，隔离探针内部类型。在 MMCore 定义跨模块快照、来源、内容类型和版本标识。在 MMMemory 注册独立 SwiftData 模型，扩展 MemoryStore 读取、提交、停用、删除和清空。按数据模型验证多源关联、删除单一来源与已有记录升级。证明旧事实未丢、收藏不随会话级联删除。
+- [x] T016 在 App 的 onRecordingEvent 与 enqueue 之间验证 S1.1 的序列、隔离和封口，覆盖 rolling、final 及崩溃恢复。在 MMMemoryTests 先测 S1，随后核对 MemoryStore.append、MemoryMaintenance、上下文重建、012 导入导出。娱乐正文和隐藏答案不可复制进普通记忆；混合轮保留可安全分离部分。
+- [x] T017 在 MMConversationTests 先覆盖“别记”“只在点名时讲”“别再讲”“忘掉”、对象歧义和迟到回调，再实现控制状态与撤销。用假存储模拟失败，确认不谎称删除或保存成功。
+- [x] T018 在 App/AppComposition.swift 装配 K1 能力、时钟和样本，注入快照与变更闭包，App/Screens/Settings/MemoryView 增加管理页。完成功能开关、使用范围、分类、来源、详情、恢复、单删、确认清空及备份限制提示。离线可管理。
+- [x] T019 [R4] 执行 swift test --package-path Packages/MiniMateKit --filter TreasureStore 与 Q4 的迁移、归档、清空子集。记录结果；播放中撤销及语音控制待 T023、T029 联合验证，未通过不得对用户开放写入。
 
 ## Phase 3 · US1 受控播放与空箱去重（FR-01–03）
 

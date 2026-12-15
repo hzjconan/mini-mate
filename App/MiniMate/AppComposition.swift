@@ -7,6 +7,7 @@ import MMMemory
 import MMPerception
 import MMSecurity
 import Observation
+import os
 #if os(iOS)
 import UIKit
 #endif
@@ -46,7 +47,12 @@ struct MemoryManagementSnapshot: Equatable {
     let factGroups: [MemoryFactGroup]
     let summaries: [SummarySnapshot]
     let tableCounts: MemoryTableCounts
+    let treasureCounts: TreasureTableCounts
     let hasExportableMemory: Bool
+
+    var hasAnyStoredData: Bool {
+        !tableCounts.isEmpty || !treasureCounts.isEmpty
+    }
 }
 
 /// Composition root: creates and holds module implementations, injected into the view tree.
@@ -60,6 +66,10 @@ final class AppComposition {
     let profileStoreLoadError: String?
     @ObservationIgnored let conversationLifecycle = ConversationLifecycleCoordinator()
     @ObservationIgnored let greetingStateStore: any GreetingStateStore = UserDefaultsGreetingStateStore()
+    @ObservationIgnored let treasureSettingsStore: any TreasureSettingsStore
+    @ObservationIgnored let treasureCapabilities: TreasureCapabilities
+    @ObservationIgnored let treasureControlGuard: TreasureControlBridgeGuard
+    @ObservationIgnored let treasureControlCoordinator: TreasureControlCoordinator
     @ObservationIgnored let presetCacheStore: PresetCacheStore
     @ObservationIgnored let songBookStore: (any SongBookStore)?
     @ObservationIgnored private(set) var songCoordinator: SongCoordinator!
@@ -146,10 +156,14 @@ final class AppComposition {
     @ObservationIgnored private var presetStatusRefreshTask: Task<Void, Never>?
     @ObservationIgnored private let memoryStore: MemoryStore?
     @ObservationIgnored private var activeRecorders: [WeakRecorder] = []
+    @ObservationIgnored private var activeTreasureGates: [WeakTreasureGate] = []
     @ObservationIgnored private var pendingRecorders: [TurnRecorder] = []
     @ObservationIgnored private var memoryClearGeneration: UInt64 = 0
+    @ObservationIgnored private let cachedTreasureLibraryVersion = OSAllocatedUnfairLock(initialState: Int64(0))
     private var failedMemoryWriters: Set<UUID> = []
     private(set) var memoryRevision: UInt64 = 0
+    private(set) var treasureRevision: UInt64 = 0
+    private(set) var isTreasureBoxEnabled: Bool = false
     private(set) var memoryProviderSummary = "未配置"
     private(set) var memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
     private(set) var memoryPersonaDiagnostic = ""
@@ -186,6 +200,13 @@ final class AppComposition {
     private struct WeakRecorder {
         weak var value: TurnRecorder?
     }
+    private struct WeakTreasureGate {
+        weak var value: TreasureRecordingGate?
+    }
+    @MainActor
+    private final class WeakCompositionRef {
+        weak var value: AppComposition?
+    }
 
     @MainActor
     func memoryTableCounts() throws -> MemoryTableCounts {
@@ -207,6 +228,7 @@ final class AppComposition {
         let facts = try memoryStore.memoryFacts()
         let summaries = try memoryStore.memorySummaries()
         let counts = try memoryStore.tableCounts()
+        let treasureCounts = try memoryStore.treasureTableCounts()
         let hasExportableMemory = facts.contains {
             !$0.isObsolete && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         } || summaries.contains { $0.kind == "final" }
@@ -214,6 +236,7 @@ final class AppComposition {
             factGroups: MemoryFactGrouping.group(facts),
             summaries: MemoryFactGrouping.sortSummaries(summaries),
             tableCounts: counts,
+            treasureCounts: treasureCounts,
             hasExportableMemory: hasExportableMemory
         )
     }
@@ -259,9 +282,213 @@ final class AppComposition {
     }
 
     @MainActor
+    func setTreasureBoxEnabled(_ enabled: Bool) {
+        treasureSettingsStore.setEnabled(enabled)
+        isTreasureBoxEnabled = enabled
+        let epoch = treasureControlGuard.setEnabled(enabled)
+        if !enabled {
+            invalidateActiveTreasureGates(reason: "treasure_disabled")
+            let coordinator = treasureControlCoordinator
+            Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
+        }
+        treasureRevision &+= 1
+    }
+
+    @MainActor
+    func treasureManagementSnapshot() throws -> TreasureSnapshot {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let snapshot = try memoryStore.treasureSnapshot()
+        cachedTreasureLibraryVersion.withLock { $0 = snapshot.libraryVersion }
+        return snapshot
+    }
+
+    @MainActor
+    func treasureTableCounts() throws -> TreasureTableCounts {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        return try memoryStore.treasureTableCounts()
+    }
+
+    @discardableResult
+    @MainActor
+    func updateTreasureRecallPolicy(id: UUID, policy: RecallPolicy, expectedLibraryVersion: Int64) throws -> TreasureItemSnapshot {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let updated = try memoryStore.updateTreasureRecallPolicy(
+            id: id,
+            policy: policy,
+            expectedLibraryVersion: expectedLibraryVersion,
+            at: clock.now
+        )
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+        return updated
+    }
+
+    @discardableResult
+    @MainActor
+    func disableFreshTreasureDelivery(
+        playID: UUID,
+        safeShortTitle: String,
+        expectedLibraryVersion: Int64
+    ) throws -> TreasureDeliverySnapshot {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let disabled = try memoryStore.promoteFreshDeliveryToDisabledMarker(
+            playID: playID,
+            safeShortTitle: safeShortTitle,
+            expectedLibraryVersion: expectedLibraryVersion,
+            at: clock.now
+        )
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+        memoryRevision &+= 1
+        return disabled
+    }
+
+    @MainActor
+    func restoreTreasure(id: UUID, expectedLibraryVersion: Int64) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        _ = try memoryStore.restoreTreasure(
+            id: id,
+            expectedLibraryVersion: expectedLibraryVersion,
+            at: clock.now
+        )
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+    }
+
+    @MainActor
+    func deleteTreasure(id: UUID, expectedLibraryVersion: Int64) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        try memoryStore.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+        memoryRevision &+= 1
+    }
+
+    @MainActor
+    func deleteTreasureDelivery(playID: UUID, expectedLibraryVersion: Int64) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        try memoryStore.deleteTreasureDelivery(playID: playID, expectedLibraryVersion: expectedLibraryVersion)
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+        memoryRevision &+= 1
+    }
+
+    @MainActor
+    func setTreasureInvitationsAllowed(_ allowed: Bool) throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        try memoryStore.setTreasureInvitationsAllowed(allowed)
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+    }
+
+    @MainActor
+    func clearTreasureBox() throws {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let epoch = treasureControlGuard.invalidateAll()
+        invalidateActiveTreasureGates(reason: "clear_treasure_box")
+        let coordinator = treasureControlCoordinator
+        Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
+        try memoryStore.clearTreasureBox()
+        syncTreasureLibraryVersionCache()
+        treasureRevision &+= 1
+        memoryRevision &+= 1
+    }
+
+    @MainActor
+    private func invalidateActiveTreasureGates(reason: String) {
+        for entry in activeTreasureGates {
+            entry.value?.invalidateAll(reason: reason)
+        }
+        activeTreasureGates.removeAll { $0.value == nil }
+    }
+
+    @MainActor
+    private func cancelPendingTreasureCollection(for sessionID: UUID, batchID: UUID?) {
+        for entry in activeTreasureGates {
+            entry.value?.cancelPendingCollection(for: sessionID, batchID: batchID)
+        }
+        activeTreasureGates.removeAll { $0.value == nil }
+        treasureRevision &+= 1
+    }
+
+    @MainActor
+    private func bumpTreasureRevisionForInvalidation() {
+        treasureRevision &+= 1
+    }
+
+    private static func makeTreasureControlHooks(
+        ref: WeakCompositionRef,
+        bridgeGuard: TreasureControlBridgeGuard
+    ) -> TreasureControlHooks {
+        TreasureControlHooks(
+            readSnapshot: {
+                try await MainActor.run {
+                    guard let composition = ref.value else { throw MemoryManagementError.storeUnavailable }
+                    return try composition.treasureManagementSnapshot()
+                }
+            },
+            revokeCreatedItem: { id, expectedLibraryVersion, token in
+                try await MainActor.run {
+                    guard bridgeGuard.isValid(token) else {
+                        throw TreasureControlBridgeError.staleOrDisabled
+                    }
+                    guard let composition = ref.value else { throw MemoryManagementError.storeUnavailable }
+                    try composition.deleteTreasure(id: id, expectedLibraryVersion: expectedLibraryVersion)
+                }
+            },
+            setRecallPolicy: { id, policy, expectedLibraryVersion, token in
+                try await MainActor.run {
+                    guard bridgeGuard.isValid(token) else {
+                        throw TreasureControlBridgeError.staleOrDisabled
+                    }
+                    guard let composition = ref.value else { throw MemoryManagementError.storeUnavailable }
+                    return try composition.updateTreasureRecallPolicy(
+                        id: id,
+                        policy: policy,
+                        expectedLibraryVersion: expectedLibraryVersion
+                    )
+                }
+            },
+            disableFreshDelivery: { playID, safeShortTitle, expectedLibraryVersion, token in
+                try await MainActor.run {
+                    guard bridgeGuard.isValid(token) else {
+                        throw TreasureControlBridgeError.staleOrDisabled
+                    }
+                    guard let composition = ref.value else { throw MemoryManagementError.storeUnavailable }
+                    return try composition.disableFreshTreasureDelivery(
+                        playID: playID,
+                        safeShortTitle: safeShortTitle,
+                        expectedLibraryVersion: expectedLibraryVersion
+                    )
+                }
+            },
+            cancelPendingCollection: { sessionID, batchID in
+                await MainActor.run {
+                    ref.value?.cancelPendingTreasureCollection(for: sessionID, batchID: batchID)
+                }
+            },
+            invalidateActivePlaybackAndContext: { _, _ in
+                await MainActor.run {
+                    ref.value?.bumpTreasureRevisionForInvalidation()
+                }
+            }
+        )
+    }
+
+    @MainActor
+    private func syncTreasureLibraryVersionCache() {
+        if let version = try? memoryStore?.treasureLibraryVersion() {
+            cachedTreasureLibraryVersion.withLock { $0 = version }
+        }
+    }
+
+    @MainActor
     func clearAllMemory() throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
-        defer { memoryRevision &+= 1 }
+        defer {
+            memoryRevision &+= 1
+            treasureRevision &+= 1
+        }
         memoryClearGeneration &+= 1
 
         memoryRecoveryTask?.cancel()
@@ -276,6 +503,12 @@ final class AppComposition {
         endBackgroundMemoryTaskIfNeeded()
         memoryMaintenance?.cancel()
 
+        let epoch = treasureControlGuard.invalidateAll()
+        invalidateActiveTreasureGates(reason: "clear_all_memory")
+        activeTreasureGates.removeAll()
+        let coordinator = treasureControlCoordinator
+        Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
+
         for entry in activeRecorders {
             entry.value?.invalidate()
         }
@@ -287,6 +520,7 @@ final class AppComposition {
         failedMemoryWriters.removeAll()
 
         try memoryStore.clear()
+        syncTreasureLibraryVersionCache()
 
         if memoryMaintenance != nil {
             memoryMaintenanceStatus = "已清空记忆"
@@ -316,11 +550,24 @@ final class AppComposition {
         profileStore: (any ProviderProfileStore)? = nil,
         providerRegistry: ProviderRegistry = .makeDefault(),
         memoryStore: MemoryStore? = nil,
-        presetCacheStore: PresetCacheStore? = nil
+        presetCacheStore: PresetCacheStore? = nil,
+        treasureSettingsStore: any TreasureSettingsStore = UserDefaultsTreasureSettingsStore(),
+        treasureCapabilities: TreasureCapabilities? = nil
     ) {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
+        self.treasureSettingsStore = treasureSettingsStore
+        self.treasureCapabilities = treasureCapabilities ?? .disabledBaseline(clock: clock)
+        let initialTreasureEnabled = treasureSettingsStore.load().isEnabled
+        let controlGuard = TreasureControlBridgeGuard(isEnabled: initialTreasureEnabled)
+        self.treasureControlGuard = controlGuard
+        let compositionRef = WeakCompositionRef()
+        self.treasureControlCoordinator = TreasureControlCoordinator(
+            hooks: Self.makeTreasureControlHooks(ref: compositionRef, bridgeGuard: controlGuard),
+            bridgeGuard: controlGuard
+        )
+        self.isTreasureBoxEnabled = initialTreasureEnabled
         self.presetCacheStore = presetCacheStore ?? PresetCacheStore(catalog: Self.makeAppPresetCatalog())
         self.songBookStore = Self.makeDefaultSongBookStore()
         #if DEBUG
@@ -336,6 +583,7 @@ final class AppComposition {
                 contextSource: { req, turns in SongCompositionContext(request: req, recentTurns: turns, now: clock.now) },
                 clock: clock
             )
+            compositionRef.value = self
             Task.detached(priority: .utility) {
                 print(OfflineConversationEngine.intentCalibrationReport())
             }
@@ -351,6 +599,14 @@ final class AppComposition {
                 try store.recoverOpenSessions()
                 do {
                     try store.applyRetention()
+                } catch {
+                    retentionFailedOnLaunch = true
+                }
+                do {
+                    _ = try store.pruneExpiredTreasureDeliveries(now: clock.now)
+                    _ = try store.upgradeTreasureRecordsIfNeeded(
+                        currentStrategyVersion: self.treasureCapabilities.strategyVersion
+                    )
                 } catch {
                     retentionFailedOnLaunch = true
                 }
@@ -395,7 +651,9 @@ final class AppComposition {
             },
             clock: clock
         )
+        compositionRef.value = self
         reloadMemoryProvider()
+        syncTreasureLibraryVersionCache()
         if retentionFailedOnLaunch {
             memoryMaintenanceStatus = "\(memoryMaintenanceStatus)（启动清理失败，下次整理重试）"
         }
@@ -1059,6 +1317,23 @@ final class AppComposition {
             identityProvider: identityProvider,
             clock: clock
         )
+        let treasureGate = recorder.map { recorder -> TreasureRecordingGate in
+            let settingsStore = treasureSettingsStore
+            let versionCache = cachedTreasureLibraryVersion
+            let gate = TreasureRecordingGate(
+                clock: clock,
+                isFeatureEnabled: { settingsStore.load().isEnabled },
+                currentLibraryVersion: { versionCache.withLock { $0 } },
+                classifyTurn: { _, _ in .ordinary },
+                forwardToRecorder: { event in recorder.enqueue(event) },
+                onBatchSealed: { _ in }
+            )
+            activeTreasureGates.removeAll { $0.value == nil }
+            activeTreasureGates.append(WeakTreasureGate(value: gate))
+            return gate
+        }
+        let controlGuard = treasureControlGuard
+        let controlCoordinator = treasureControlCoordinator
         let engine = OfflineConversationEngine(
             audioIO: audioIO,
             sessionFactory: sessionFactory,
@@ -1075,8 +1350,12 @@ final class AppComposition {
                 fillerPolicy: fillerPolicy,
                 mouthVoiceGateEnabled: mouthVoiceGateEnabled
             ),
-            onRecordingEvent: recorder.map { recorder in
-                { @Sendable event in recorder.enqueue(event) }
+            onRecordingEvent: { @Sendable event in
+                if case .sessionStarted(let sessionID, _) = event {
+                    let epoch = controlGuard.startSession(sessionID)
+                    Task { await controlCoordinator.startSession(sessionID, expectedEpoch: epoch) }
+                }
+                treasureGate?.handle(event)
             },
             refreshMemoryContext: refresh,
             refreshRecoveryContext: { [weak self] in
@@ -1129,6 +1408,7 @@ final class AppComposition {
     @MainActor
     private func scheduleFinalMemory(_ sessionID: UUID) {
         guard let maintenance = memoryMaintenance else { return }
+        guard (try? memoryStore?.memorySession(id: sessionID)?.turns.isEmpty) == false else { return }
         let taskID = UUID()
         let startedAt = clock.now
         let expectedClearGeneration = memoryClearGeneration

@@ -25,13 +25,24 @@ public final class MemoryStore {
     enum Failure: Error { case missingSession, wrongSession, closedSession, duplicateID }
 
     private let container: ModelContainer
-    private let context: ModelContext
+    let context: ModelContext
     // Deterministic failure injection for transaction and read-path tests.
     var beforeSave: (() throws -> Void)?
     var beforePreview: (() throws -> Void)?
 
     public init(inMemory: Bool = false, url: URL? = nil) throws {
-        let schema = Schema([ConversationSession.self, Turn.self, SessionSummary.self, MemoryFact.self])
+        let schema = Schema([
+            ConversationSession.self,
+            Turn.self,
+            SessionSummary.self,
+            MemoryFact.self,
+            TreasureLibraryState.self,
+            TreasureRecord.self,
+            TreasureDeliveryRecord.self,
+            TreasureDeliverySourceLink.self,
+            TreasurePreferenceRecord.self,
+            TreasureInvitationRecord.self,
+        ])
         let configuration: ModelConfiguration
         if let url {
             configuration = ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)
@@ -43,7 +54,7 @@ public final class MemoryStore {
         context.autosaveEnabled = false
     }
 
-    private func write(_ change: () throws -> Void) throws {
+    func write(_ change: () throws -> Void) throws {
         do {
             try change()
             if context.hasChanges {
@@ -157,6 +168,7 @@ public final class MemoryStore {
             for turn in try context.fetch(FetchDescriptor<Turn>()) { context.delete(turn) }
             for session in try context.fetch(FetchDescriptor<ConversationSession>()) { context.delete(session) }
             for fact in try context.fetch(FetchDescriptor<MemoryFact>()) { context.delete(fact) }
+            try clearTreasureBoxInTransaction()
         }
     }
 

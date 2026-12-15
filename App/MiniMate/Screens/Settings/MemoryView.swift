@@ -30,6 +30,19 @@ struct MemoryView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink {
+                    TreasureBoxView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("小瓜的百宝箱")
+                        Text(treasureSummarySubtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             if !composition.isMemoryStoreAvailable || loadError != nil {
                 Section {
                     Label(
@@ -75,7 +88,7 @@ struct MemoryView: View {
                 }
             }
 
-            Section("数据与管理") {
+            Section {
                 if let counts = snapshot?.tableCounts, canUseStore {
                     LabeledContent(
                         "本地记录",
@@ -100,11 +113,15 @@ struct MemoryView: View {
                 Button("清空全部记忆与对话", role: .destructive) {
                     isConfirmingClearAll = true
                 }
-                .disabled(!canUseStore || (snapshot?.tableCounts.isEmpty ?? true))
+                .disabled(!canUseStore || !(snapshot?.hasAnyStoredData ?? false))
+            } header: {
+                Text("数据与管理")
+            } footer: {
+                Text("记忆备份仅包含长期事实与近期摘要，不包含小瓜的百宝箱；本机删除不影响既有外部备份文件。")
             }
         }
         .navigationTitle("记忆")
-        .task(id: composition.memoryRevision) {
+        .task(id: "\(composition.memoryRevision)-\(composition.treasureRevision)") {
             reload()
         }
         .alert("导出记忆", isPresented: $isConfirmingExport) {
@@ -188,7 +205,7 @@ struct MemoryView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将删除所有本地对话记录、会话摘要和长期事实，此操作不可撤销。")
+            Text("将同时删除所有本地对话记录、会话摘要、长期事实以及小瓜的百宝箱（保留关闭主动邀请的设置），此操作不可撤销。")
         }
         .alert("操作失败", isPresented: Binding(
             get: { actionError != nil },
@@ -198,6 +215,14 @@ struct MemoryView: View {
         } message: {
             Text(actionError ?? "")
         }
+    }
+
+    private var treasureSummarySubtitle: String {
+        let status = composition.isTreasureBoxEnabled ? "已开启" : "已关闭"
+        if let count = snapshot?.treasureCounts.treasures {
+            return "\(status) · \(count) 条收藏"
+        }
+        return status
     }
 
     private func factRow(_ fact: MemoryFactSnapshot) -> some View {
