@@ -1,5 +1,7 @@
 # Tasks · 014 小瓜的百宝箱
 
+T026–T029 的[关联基础](../../docs/handoffs/014-phase4-memory-links-handoff.md)只验证包内可替换发现与临时关联。生产分流、模型信号、真实播放和真机门禁仍待独立验收。
+
 In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
 实施和复审先读[收口时的决策与后续确认](experiment-closeout.md#已确认的架构决策)，再核对[现行架构决策](contracts/capabilities.md#现行架构决策)。旧执行单和代码不能覆盖现行规则。Phase 3、4A、4B 的手写语义判断是历史偏离，不可作为先例。

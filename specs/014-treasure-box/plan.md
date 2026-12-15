@@ -1,5 +1,15 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## Phase 2–4 迁移清单
+
+| 阶段 | 保留与现状 | 替换或退出 |
+|---|---|---|
+| 2 | MemoryStore 作品、来源与 revision，012 排除百宝箱 | 关联另存于实例内存，缺少有效凭据时不从历史重建 |
+| 3 | TreasureTurnRouter 的轮次和播出权、交付历史与去重 | 手写意图和指代判断退出目标链路，待验证信号接替 |
+| 4 | AppComposition 的 TreasureRecordingGate 分流、TurnRecorder 和 scheduleFinalMemory 各走原路径 | 旧草稿封口、原创前缀等手写语义判断待退出。包内 TreasureDiscovery 和 TreasureMemoryLinks 只接受显式注入，未改 App，未解决 S1 与 P01 |
+
+沿用原 Constitution Check。新入口使用值与闭包，不增模型、依赖、请求或持久化。未来若扩展到诗歌，仍按授权来源、结构化完整性和用途验证，另评估分行与播放契约。
+
 014-treasure-box · 2026-12-14 · 个人首版 Draft · [规格](spec.md) · [研究](research.md) · [模型](data-model.md) · [能力契约](contracts/capabilities.md) · [对话契约](contracts/conversation.md) · [存储契约](contracts/storage.md) · [验收](quickstart.md) · [任务](tasks.md)
 
 ## 个人版闭环和依赖方向
