@@ -2,7 +2,7 @@
 
 In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
-背景结论见[首版收口评估](experiment-closeout.md)。实施与复审以当前任务、定稿执行单和对应契约为准。
+实施和复审先读[收口时的决策与后续确认](experiment-closeout.md#已确认的架构决策)，再核对[现行架构决策](contracts/capabilities.md#现行架构决策)。旧执行单和代码不能覆盖现行规则。Phase 3、4A、4B 的手写语义判断是历史偏离，不可作为先例。
 
 ## 当前入口 · 个人版
 
@@ -73,6 +73,8 @@ In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱
 
 ## Phase 3 · US1 受控播放与空箱去重（FR-01–03）
 
+T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身不能触发点播。
+
 - [x] T020 [依赖 T013、T007，实际启用前核 R1] MMConversationTests 先测 C1 分片指令、转写先后、超时、重复事件、迟到指令与普通正文抢占。加入 005、009、011 互斥回归。
 - [x] T021 [依赖 T020] 在 MMCore/AssistantCommand 所在声明、MMConversation 的 Persona、TagParser、RealtimeTextConversationEngine 接入可替换的意图信号，验证没有工具事件时仍可进入点播选择。同步 EngineSwitcher、离线实现和 fake。每轮最多一个回答，普通聊天仍流式。
 - [x] T022 [依赖 T013，交付验收核 R3] 测试跨会话最近两次来源排除、空箱、强制换新、点名例外、首音前取消与打断。实现轻量历史，验证现场生成不为避重追加调用。
@@ -80,6 +82,10 @@ In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱
 - [x] T024 执行 Q1、Q4 在播与语音控制子集。对照 R0 列出完整交付、重复和耗时，另测“再来一个”与“再讲一遍”。空箱不依赖 US2 的收藏。
 
 ## Phase 4 · US2 倾听与收藏（FR-04–06，依赖 T019、T021、T008 的隔离方案，启用前核 R2、R6）
+
+T026 由模型判断是否讲完，宿主核对轮次、原文和超时。T027 连同 S1 与 trigger 之前的分支一起复审，按[交接与复审](quickstart.md#交接与复审)检查有无隐藏的语义否决。
+
+M3 到 final 整理时才发现分享，晚于 004 普通记录写入。[如何兼顾正常记录和 S1 写入前隔离](experiment-closeout.md#开工前最重要的冲突)仍待解决，不能靠手写规则填补。
 
 - [ ] T025 在 MMConversationTests/TreasureListeningTests.swift 覆盖自然多轮分享、助手插话、含糊停顿、无明确收藏口令、超限和拒绝。检查零例行确认、零助手补写和原话编号。
 - [ ] T026 在 MMConversation/Treasure 实现 ShareDraft 与最终转写归属、完整性判定和超时清理。复用已有倾听候选提示与现有情绪事件，倾听反馈不等待存储。
