@@ -10,9 +10,10 @@ public enum TaggedSegment: Sendable, Equatable {
     case text(String)
 }
 
-/// 标签解析警告（T-3 / T-9）。
+/// 标签解析警告（T-3 / T-7 / T-9）。
 public struct TagParseWarning: Sendable, Equatable {
     public enum Reason: Sendable, Equatable {
+        case incompleteTag
         case unknownTagType(String)
         case unknownUserEmotion(String)
         case unknownEmotion(String)
@@ -158,8 +159,10 @@ public struct TagParser: Sendable {
                 }
             } else {
                 if ch == "<" {
-                    // 未闭合 `<` 后遇到新 `<`（例如 "1<2<emo:happy>"），将旧缓存按普通文字刷出并开启新缓冲
-                    appendPlainText(tagBuffer)
+                    // 新的起始符使上一段不可能再闭合，保留 "1<2<emo:happy>" 中的 "<2"。
+                    if let text = takeUnclosedText() {
+                        appendPlainText(text)
+                    }
                     tagBuffer = "<"
                 } else if ch == ">" {
                     tagBuffer.append(">")
@@ -208,15 +211,28 @@ public struct TagParser: Sendable {
                 appendSegment(.text(buffered), to: &output)
             }
         }
-        if !tagBuffer.isEmpty {
-            let trailing = tagBuffer
-            tagBuffer.removeAll(keepingCapacity: false)
+        if let trailing = takeUnclosedText() {
             if !hasSeenNonWhitespaceText && trailing.contains(where: { !$0.isWhitespace && !$0.isNewline }) {
                 hasSeenNonWhitespaceText = true
             }
             appendSegment(.text(trailing), to: &output)
         }
         return output
+    }
+
+    /// 仅在回答结束或遇到下一个 `<` 时调用。补上的 `>` 只用于判断外形，绝不执行残缺指令。
+    private mutating func takeUnclosedText() -> String? {
+        guard !tagBuffer.isEmpty else { return nil }
+        let fragment = tagBuffer
+        tagBuffer = ""
+        let candidate = fragment + ">"
+        guard let kind = parseTagShape(candidate)?.kind ?? parseKnownKindWithoutColon(candidate) else {
+            return fragment
+        }
+        let name = kind.hasPrefix("/") ? String(kind.dropFirst()) : kind
+        guard Self.knownTagKinds.contains(name) else { return fragment }
+        warnings.append(TagParseWarning(rawTag: fragment, reason: .incompleteTag))
+        return nil
     }
 
     /// 重置状态以复用解析器（清空缓存、标记位与 `warnings`）。

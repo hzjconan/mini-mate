@@ -140,6 +140,48 @@ struct TagParserTests {
         #expect(pTail.finish().isEmpty)
     }
 
+    @Test("T-7：结束时丢弃截断的控制标签，不猜值、不执行命令，重复收尾不重复警告")
+    func truncatedControlTagsAtEnd() {
+        for tail in ["<emo:g", "<emo:", "<emo:gentle", "<act:nod", "<cmd:photo", "<cmd:treasure",
+                     "<user:happy", "<emo", "</act", "</emo:gentle", "<act : leanB", "<cmd: sing\t"] {
+            var parser = TagParser()
+            #expect(parser.feed("我在。" + tail) == [.text("我在。")])
+            #expect(parser.isBufferingTag)
+            #expect(parser.warnings.isEmpty)
+            #expect(parser.finish().isEmpty)
+            #expect(!parser.isBufferingTag)
+            #expect(parser.finish().isEmpty)
+            #expect(parser.warnings == [TagParseWarning(rawTag: tail, reason: .incompleteTag)])
+        }
+    }
+
+    @Test("T-1 / T-7：遇新标签才放弃前一个残片，跨分片的合法标签仍能补全")
+    func truncatedControlTagsAcrossChunks() {
+        let input = "<user:calm><emo:g<act:no<emo:gentle>我在。<cmd:photo"
+        for strategy in randomChunkStrategies + [.fixedStep(input.count)] {
+            var parser = TagParser()
+            var segments = strategy.split(input).flatMap { parser.feed($0) }
+            segments += parser.finish()
+            #expect(coalescingText(segments) == [.userEmotion(.calm), .emotion(.gentle), .text("我在。")])
+            #expect(parser.warnings.map(\.rawTag) == ["<emo:g", "<act:no", "<cmd:photo"])
+        }
+        var parser = TagParser()
+        #expect(parser.feed("<user:calm><emo:g") == [.userEmotion(.calm)])
+        #expect(parser.feed("entle>我在。") == [.emotion(.gentle), .text("我在。")])
+        #expect(parser.finish().isEmpty)
+        #expect(parser.warnings.isEmpty)
+    }
+
+    @Test("T-6：未完成的普通尖括号、比较表达式和非协议名称保持原文")
+    func truncatedControlTagsPreserveOrdinaryText() {
+        for text in ["1<2", "a < b", "x<em", "a<emotion:g", "a<unknown:value", "<中文", "<12:30", "a<emo:文本"] {
+            var parser = TagParser()
+            let result = parser.feed(text) + parser.finish()
+            #expect(coalescingText(result) == [.text(text)])
+            #expect(parser.warnings.isEmpty)
+        }
+    }
+
     @Test("T-3 / T-9：未知标签类型与未知枚举值丢弃且精确记录警告")
     func unknownTagsAndValuesRecordWarnings() {
         var parser = TagParser()

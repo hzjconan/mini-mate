@@ -2052,6 +2052,56 @@ struct RealtimeTextEngineTests {
         await engine.stop()
     }
 
+    @Test("截断的情绪标签只保留在原文和警告中，净文本、录音记录和 TTS 均无残片")
+    func truncatedControlTagsNeverReachSpeechOrRecording() async throws {
+        let clock = EngineManualClock()
+        let audio = FakeAudioIO(clock: clock)
+        let session = ControlledRealtimeSession()
+        let tts = FakeTTSProvider(clock: clock)
+        let recorded = RecordedEvents()
+        let engine = makeEngine(audioIO: audio, sessionFactory: SessionFactoryBox(sessions: [session]),
+                                tts: tts, clock: clock, recorded: recorded)
+        let events = EventRecorder()
+        let task = startEventRecorder(engine: engine, recorder: events)
+        defer { task.cancel() }
+        try await startStandardEngine(engine: engine)
+
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.userTranscript("嗯。", isFinal: true))
+        session.emit(.textDelta("<user:calm><emo:"))
+        session.emit(.textDelta("g"))
+        session.emit(.responseDone)
+        try #require(await spinUntil { events.count(of: .assistantSpeechEnded) == 1 })
+        let diagnostics = await engine.currentDiagnostics()
+        let turn = try #require(diagnostics.recentTurns.first)
+        #expect(turn.rawAssistantText == "<user:calm><emo:g")
+        #expect(turn.tagWarnings == ["<emo:g"])
+        #expect(turn.assistantText.isEmpty && turn.emotionTags.isEmpty)
+        #expect(events.count(of: .userEmotion(.calm)) == 1)
+        #expect(events.count(of: .assistantSpeechStarted) == 1)
+        #expect(tts.recordedRequests.isEmpty)
+        #expect(audio.enqueuedItems.isEmpty)
+        #expect(recorded.turns.map(\.assistantText) == [""])
+
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.userTranscript("在吗？", isFinal: true))
+        session.emit(.textDelta("<emo:g"))
+        session.emit(.textDelta("entle>我在。<cmd:photo"))
+        session.emit(.responseDone)
+        try #require(await spinUntil { events.count(of: .assistantSpeechEnded) == 2 })
+        #expect(tts.recordedRequests == [.init(sentence: "我在。", emotion: .gentle)])
+        #expect(recorded.turns.map(\.assistantText) == ["", "我在。"])
+        #expect(events.count(of: .assistantCommand(.photo)) == 0)
+        let spoken = events.events.compactMap { event -> String? in
+            guard case .assistantText(let text) = event else { return nil }
+            return text
+        }
+        #expect(spoken == ["我在。"])
+        await engine.stop()
+    }
+
     @Test("调试快照记录解析前原文 rawAssistantText 与 tagWarnings")
     func diagnosticsRecordPreservesRawAssistantTextAndTagWarnings() async throws {
         let clock = EngineManualClock()
