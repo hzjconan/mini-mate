@@ -306,6 +306,43 @@ public enum DefaultTreasureIntentRecognizer {
         return nil
     }
 
+    private static let demonstratives: Set<String> = [
+        "", "这个", "那个", "这条", "那条", "刚才那个", "刚刚那个", "刚刚这个", "刚才这个", "它", "这一个", "那一个",
+    ]
+
+    enum ScopeTarget: Sendable { case playback, title(String), unverified }
+
+    /// The legacy cue removes particles even inside titles. For writes in an
+    /// independent session, require the original title next to the existing command.
+    static func scopeTarget(in raw: String) -> ScopeTarget {
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = normalize(line)
+        guard let trigger = TreasureWorkPrefix.restrictions.first(where: { normalized.contains($0) })
+        else { return .unverified }
+        // Never treat quotation marks as separators, including empty or broken pairs.
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。！？、；：,.!?;:"))
+        let content: Substring
+        if let range = line.range(of: trigger, options: .backwards),
+           line[range.upperBound...].trimmingCharacters(in: separators).isEmpty {
+            content = line[..<range.lowerBound]
+        } else if line.hasPrefix(trigger) {
+            content = line.dropFirst(trigger.count)
+        } else {
+            return .unverified
+        }
+        let framed = content.trimmingCharacters(in: separators)
+        if demonstratives.contains(framed) { return .playback }
+        if framed.contains("《") || framed.contains("》") {
+            guard framed.hasPrefix("《"), framed.hasSuffix("》") else { return .unverified }
+            let quoted = String(framed.dropFirst().dropLast())
+            guard !quoted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !quoted.contains("《"), !quoted.contains("》") else { return .unverified }
+            return .title(quoted)
+        }
+        // Without explicit brackets, punctuation may be part of the actual title.
+        return .title(content.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     private static func extractCue(from raw: String, removing trigger: String) -> String? {
         let stripped = normalize(raw)
             .replacingOccurrences(of: trigger, with: "")
@@ -318,9 +355,6 @@ public enum DefaultTreasureIntentRecognizer {
             .replacingOccurrences(of: "哦", with: "")
             .replacingOccurrences(of: "呀", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let demonstratives: Set<String> = [
-            "", "这个", "那个", "这条", "那条", "刚才那个", "刚刚那个", "刚刚这个", "刚才这个", "它", "这一个", "那一个",
-        ]
         if demonstratives.contains(stripped) {
             return nil
         }
@@ -347,6 +381,7 @@ public struct TreasureTurnSignalRouter: Sendable {
     private var finalTranscript: String?
     private var finalTranscriptAt: Date?
     private var hasCommandTag: Bool = false
+    private(set) var requiresModelRecall = false
     private var pendingToolSignal: TreasureToolSignal?
     private var dispatchedEntertainment: Bool = false
     private var dispatchedByCommandTagOnly: Bool = false
@@ -375,8 +410,10 @@ public struct TreasureTurnSignalRouter: Sendable {
     public mutating func beginTurn(
         turnID: UUID,
         generation: UInt64,
-        isExclusiveFlowActive: Bool = false
+        isExclusiveFlowActive: Bool = false,
+        requireModelRecall: Bool = false
     ) {
+        requiresModelRecall = requireModelRecall
         activeTurnID = turnID
         activeGeneration = generation
         ownership = isExclusiveFlowActive ? .yieldedToExclusiveFlow : .unclaimed
@@ -450,7 +487,7 @@ public struct TreasureTurnSignalRouter: Sendable {
         finalTranscript = text
         finalTranscriptAt = timestamp
 
-        let transcriptIntent = recognizer(
+        var transcriptIntent = recognizer(
             TreasureIntentSignalInput(
                 finalTranscript: text,
                 hasCommandTag: hasCommandTag,
@@ -459,6 +496,11 @@ public struct TreasureTurnSignalRouter: Sendable {
                 hasRepeatableTreasure: context.hasRepeatableTreasure
             )
         )
+
+        // In opted-in sessions a transcript alone must not claim an ordinary user turn.
+        if requiresModelRecall, !hasCommandTag, case .recall = transcriptIntent {
+            transcriptIntent = .none
+        }
 
         // 若此前仅因 <cmd:treasure> 临时触发了 recall 且尚未进入可听播放（含未开播的 .treasureFreshDirect），
         // 允许最终转写升级或取消临时分发
@@ -514,6 +556,7 @@ public struct TreasureTurnSignalRouter: Sendable {
         }
         guard !hasCommandTag else { return .ignore }
         hasCommandTag = true
+        if requiresModelRecall && finalTranscript == nil { return .ignore }
 
         if dispatchedEntertainment {
             return .ignore

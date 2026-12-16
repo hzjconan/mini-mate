@@ -4,6 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- `[014 Phase 4]` 个人 Debug 倾听与收藏已收口。[按作品停用](handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)在同一会话取消 A 后继续收藏 B，用户复测通过。[P02](issues/007-treasure-retelling-duplicates.md) 同义重讲可能生成独立副本，停用状态不会自动覆盖其他 ID。下一步可从 T030 开始。正式 Q2 和 Q4 仍须单列核验，Release 保持关闭。
+
 - `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，未放行生产接入。
 - `[014 实验续接]` [首版结论](../specs/014-treasure-box/experiment-closeout.md)保留自动收藏和随机重温，独立提取仍需解决误标原创、二次发送前拦截与敏感内容误放。[T005d](handoffs/014-t005d-treasure-policy-probe-handoff.md)（22/22）、[Phase 1](handoffs/014-phase1-treasure-handoff.md)（1/1）、[Phase 2](handoffs/014-phase2-treasure-foundation-handoff.md)（T014–T019，31/31、全包 1,106/1,106）与 [Phase 3](handoffs/014-phase3-treasure-playback-handoff.md)（T020–T024，105/105、全包 1,128/1,128，含外审 7 项闭环）均已验收；生产仍保持功能开关默认关闭与 `disabledBaseline` 门禁（未开放自动收藏写入与生产随机重温旧作），真机 R0/R1/R3 采数与完整 R4 端到端待后续阶段/T029 联合验证，下一步按 `tasks.md` 推进 Phase 4（T025–T029）。仅复现实验时查[进度索引](../specs/014-treasure-box/experiments/experiment-progress.md)。
 

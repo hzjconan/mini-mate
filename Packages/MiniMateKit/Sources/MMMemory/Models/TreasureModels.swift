@@ -299,3 +299,25 @@ final class TreasureInvitationRecord {
         self.isConsumed = isConsumed
     }
 }
+
+/// Disposable references only. Neither endpoint owns or extends the other's lifetime.
+@Model
+final class TreasureEventLink {
+    var summaryID: UUID
+    var treasureID: UUID
+    var revision: Int
+    var sessionID: UUID
+    var turnIDs: [UUID]
+    var strategy: String
+    var limit: String
+
+    init(summaryID: UUID, item: TreasureItemSnapshot, batch: TreasureCollectionBatch) {
+        self.summaryID = summaryID
+        treasureID = item.id
+        revision = item.revision
+        sessionID = batch.sessionID
+        turnIDs = batch.fragments.map(\.turnID)
+        strategy = batch.versionStamp.strategyVersion
+        limit = item.recallPolicy.rawValue
+    }
+}

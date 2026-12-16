@@ -334,7 +334,7 @@ public enum BailianTextLLMProtocol {
     }
 }
 
-public struct BailianTextLLMProvider: TextLLMProvider, Sendable {
+public struct BailianTextLLMProvider: TreasureFinalProvider, Sendable {
     private struct SendableURLRequest: @unchecked Sendable {
         let value: URLRequest
     }

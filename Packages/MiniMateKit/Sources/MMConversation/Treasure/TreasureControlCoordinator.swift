@@ -449,6 +449,10 @@ public actor TreasureControlCoordinator {
     }
 
     public func handle(_ command: TreasureControlCommand) async -> TreasureControlOutcome {
+        await handle(command, requireExactTitleForScope: false)
+    }
+
+    func handle(_ command: TreasureControlCommand, requireExactTitleForScope: Bool) async -> TreasureControlOutcome {
         syncSessionFromBridgeGuardIfNeeded()
         let sessionID = currentSessionID
         guard let bridgeToken = bridgeGuard.captureToken(for: sessionID) else {
@@ -490,6 +494,7 @@ public actor TreasureControlCoordinator {
             }
             return await handleExplicitOnly(
                 cue: cue,
+                requireExactTitle: requireExactTitleForScope,
                 explicitTargetID: explicitTargetID,
                 sessionID: sessionID,
                 opGeneration: opGeneration,
@@ -649,6 +654,7 @@ public actor TreasureControlCoordinator {
 
     private func handleExplicitOnly(
         cue: String?,
+        requireExactTitle: Bool,
         explicitTargetID: UUID?,
         sessionID: UUID?,
         opGeneration: UInt64,
@@ -670,7 +676,8 @@ public actor TreasureControlCoordinator {
             return .staleDiscarded
         }
 
-        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID) {
+        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID,
+                             requireExactTitle: requireExactTitle) {
         case .none:
             return .noMatch(message: "我没找到你说的那条收藏。")
         case .ambiguous(let options):
@@ -950,7 +957,8 @@ public actor TreasureControlCoordinator {
     private func resolveTarget(
         in items: [TreasureItemSnapshot],
         cue: String?,
-        explicitTargetID: UUID?
+        explicitTargetID: UUID?,
+        requireExactTitle: Bool = false
     ) -> TargetResolution {
         if let explicitTargetID {
             if let found = items.first(where: { $0.id == explicitTargetID }) {
@@ -966,8 +974,11 @@ public actor TreasureControlCoordinator {
         }
 
         let normalizedCue = TreasureStructureKey.normalize(rawCue)
+        if requireExactTitle && normalizedCue.isEmpty { return .none }
         let matches = items.filter { item in
-            TreasureStructureKey.normalize(item.title).contains(normalizedCue)
+            // A scope modifier for an incoming work can resemble prose in an unrelated story.
+            if requireExactTitle { return item.title == cue }
+            return TreasureStructureKey.normalize(item.title).contains(normalizedCue)
                 || TreasureStructureKey.normalize(item.body).contains(normalizedCue)
         }
 

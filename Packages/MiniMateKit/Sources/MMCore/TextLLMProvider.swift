@@ -37,3 +37,6 @@ public extension TextLLMProvider {
 public enum TextLLMError: Error, Sendable, Equatable {
     case unavailable, timedOut, invalidResponse
 }
+
+/// Explicit opt-in. Legacy providers may silently discard responseSchema.
+package protocol TreasureFinalProvider: TextLLMProvider {}

@@ -28,6 +28,12 @@ public struct TreasureCandidate: Sendable, Equatable {
     public let body: String
     public let answer: String?
     public let hint: String?
+    package var quotes: [TreasureQuote] = []
+    package var quoteLimit: RecallPolicy = .automatic
+    // Applied only to verified independent quotes after K2 approves the write.
+    package var disableOnSave = false
+    // Inline final candidates reference a complete, unmodified user turn.
+    package var requiresWholeTurnHint = false
     public let sourceTurnIDs: [UUID]
     public let sourceExcerpt: String
     public let isExplicitlyUserOriginal: Bool
@@ -511,7 +517,7 @@ public enum TreasurePolicyHost {
         guard !input.strategyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return TreasureAssessment(
             allowSave: true,
-            suggestedPolicy: RecallPolicy.strictest(input.userLimit, .automatic),
+            suggestedPolicy: RecallPolicy.strictest(input.userLimit, input.candidate.quoteLimit),
             riskReasons: [],
             evidenceTurnIDs: input.candidate.sourceTurnIDs,
             strategyVersion: input.strategyVersion,
@@ -949,12 +955,20 @@ public enum TreasurePolicyHost {
             return false
         }
 
+        if !candidate.quotes.isEmpty {
+            return TreasureQuote.validate(candidate, fragments: referencedFragments)
+        }
         let normalizedCombinedUserText = TreasureStructureKey.normalize(
             referencedFragments
                 .map(\.userFinalText)
                 .joined()
         )
-        if let hint = candidate.hint, hint.isEmpty || !normalizedCombinedUserText.contains(hint) { return false }
+        if let hint = candidate.hint {
+            guard !hint.isEmpty else { return false }
+            if candidate.requiresWholeTurnHint {
+                guard referencedFragments.contains(where: { $0.userFinalText.utf8.elementsEqual(hint.utf8) }) else { return false }
+            } else if !normalizedCombinedUserText.contains(hint) { return false }
+        }
         if candidate.isExplicitlyUserOriginal && TreasureWorkPrefix(normalizedCombinedUserText)?.originalClaim != true { return false }
         let normalizedExcerpt = TreasureStructureKey.normalize(trimmedExcerpt)
         guard !normalizedExcerpt.isEmpty, normalizedCombinedUserText.contains(normalizedExcerpt) else {

@@ -30,9 +30,6 @@ struct MemoryView: View {
 
     var body: some View {
         List {
-            if composition.isAcceptanceLibrary {
-                Label("验收库 · 仅使用合成素材", systemImage: "testtube.2")
-            }
             Section {
                 NavigationLink {
                     TreasureBoxView()
@@ -86,7 +83,7 @@ struct MemoryView: View {
                     } header: {
                         Text("近期会话摘要")
                     } footer: {
-                        Text("只保留最近 2 次会话摘要，用于新会话衔接；若删除某条事实后摘要仍提及该内容，可在此单独左滑删除。")
+                        Text("只保留最近 2 次会话摘要，用于新会话衔接；若删除某条事实后摘要仍提及该内容，可在此单独左滑删除。删除摘要会解除与作品的关联，作品仍保留。")
                     }
                 }
             }
@@ -120,7 +117,7 @@ struct MemoryView: View {
             } header: {
                 Text("数据与管理")
             } footer: {
-                Text("记忆备份仅包含长期事实与近期摘要，不包含小瓜的百宝箱；本机删除不影响既有外部备份文件。")
+                Text("备份包含长期事实与近期摘要，可能提及分享经历。作品和关联不会导出。本机删除不影响已有的外部备份。")
             }
         }
         .navigationTitle("记忆")

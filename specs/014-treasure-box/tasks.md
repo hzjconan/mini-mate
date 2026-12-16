@@ -1,6 +1,18 @@
 # Tasks · 014 小瓜的百宝箱
 
-T026–T029 的[关联基础](../../docs/handoffs/014-phase4-memory-links-handoff.md)只验证包内可替换发现与临时关联。生产分流、模型信号、真实播放和真机门禁仍待独立验收。
+### Phase 4 个人 Debug 已收口
+
+2026-12-16 用户确认 P01、[P07 接话](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)和[同场取消后继续分享](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)通过。[P02 重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)未通过，按已知问题暂缓。下一步可用合成快照开始 Phase 5 T030。
+
+个人版收口不替代正式任务验收。T025–T027 已有实现和回归，现行 4D 按授权终稿与模型提取处理。T028 的四类样本统计与 T029 的完整 Q4/R4 仍缺正式证据，不将部分通过折算为全部达标。T033 仍依赖 T029。Release 自动收藏保持关闭。
+
+### 4C-2 既有范围
+
+T026–T029 本轮接入 Debug 日常库、会话末整理与持久关联。以本次范围覆盖此前“仅包内、待决定”的说明。真机与生产放行仍待验收。
+
+4C-1 在 T026–T029 内验证[当次 final](contracts/capabilities.md#4c-1-包内-final)。当时仅限合成输入，后续接入见上文 4C-2。
+
+T026–T029 的[关联基础](../../docs/handoffs/014-phase4-memory-links-handoff.md)只验证包内可替换发现与临时关联。日常库改用持久引用，生产分流、真实播放和真机门禁仍待独立验收。
 
 In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱也能少重复，用户分享后能得到具体回应，跨会话可受控重温。此清单替换初稿的 16 项任务，旧编号不沿用。未勾选不代表已验收。
 
@@ -16,7 +28,7 @@ In Progress · Phase 0、Phase 1、Phase 2、Phase 3 已验收。目标是空箱
 
 1. 先定位本次任务及直接依赖，按需查[规格](spec.md)、[计划](plan.md)、[数据模型](data-model.md)和[能力契约](contracts/capabilities.md)。按任务对应的编号查[探针](contracts/probe.md)、[对话](contracts/conversation.md)、[存储](contracts/storage.md)、[检索](contracts/retrieval.md)、[研究门槛](research.md)与[验收](quickstart.md)。无需遍历实验目录。
 2. Kit = Packages/MiniMateKit，模块名默认指 Kit/Sources/同名目录，测试位于 Kit/Tests/对应模块名加 Tests。App = App/MiniMate。新增文件名为建议，开工前核对实际调用方、协议实现与 fake。遵守根目录 AGENTS.md 的执行单、复审与验收流程。
-3. 默认按阶段内顺序推进，标有独立依赖的任务可在满足所列前提后先行。纯逻辑先写失败测试，记录失败原因，再实现并复跑；包内用 Swift Testing。测试时钟、随机样本、文本响应、事件顺序可控。禁止接触用户真实收藏、模型配置及私人录音。真机检查用隔离库。
+3. 默认按阶段内顺序推进，标有独立依赖的任务可在满足所列前提后先行。纯逻辑先写失败测试，记录失败原因，再实现并复跑；包内用 Swift Testing。测试时钟、随机样本、文本响应、事件顺序可控。禁止接触用户真实收藏、模型配置及私人录音。工程测试用临时合成库。用户按[真机步骤](quickstart.md#debug-真机复测-p01p12)在 Debug 日常库使用新合成素材，不清库。
 4. 每次交接记录最后通过的任务、研究运行 ID、失败 caseID、遗留风险和下一个可执行任务。未测不得视作通过。禁止在任务未验收时勾选、提交或推送。
 
 ## Phase 0 · 可重复的探测工具（不依赖生产功能）
@@ -87,7 +99,7 @@ T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身�
 
 T026 由模型判断是否讲完，宿主核对轮次、原文和超时。T027 连同 S1 与 trigger 之前的分支一起复审，按[交接与复审](quickstart.md#交接与复审)检查有无隐藏的语义否决。
 
-M3 到 final 整理时才发现分享，晚于 004 普通记录写入。[如何兼顾正常记录和 S1 写入前隔离](experiment-closeout.md#开工前最重要的冲突)仍待解决，不能靠手写规则填补。
+[收口时的写入时序问题](experiment-closeout.md#开工前最重要的冲突)已由 [4C-2 的 S1](contracts/storage.md#s1-输入与隔离)区分处理范围。4D 接下来按[个人版独立提取范围](contracts/capabilities.md#现行架构决策)核对混合对话的正文定位、无关内容混入和撤回保护，不能靠手写规则填补。
 
 - [ ] T025 在 MMConversationTests/TreasureListeningTests.swift 覆盖自然多轮分享、助手插话、含糊停顿、无明确收藏口令、超限和拒绝。检查零例行确认、零助手补写和原话编号。
 - [ ] T026 在 MMConversation/Treasure 实现 ShareDraft 与最终转写归属、完整性判定和超时清理。复用已有倾听候选提示与现有情绪事件，倾听反馈不等待存储。

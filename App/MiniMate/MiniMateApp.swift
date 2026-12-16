@@ -6,11 +6,10 @@ struct MiniMateApp: App {
 
     init() {
         #if DEBUG
-        // Temporary Phase 4 entry. Starting Debug selects only the store.
-        // Online collection still requires a separate, per-launch opt-in.
+        // Shared daily store. Collection remains off until this launch’s explicit opt-in.
         if !ProcessInfo.processInfo.arguments.contains("-offlineIntentCalibration"),
            ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" {
-            _composition = State(initialValue: AppComposition(useAcceptanceLibrary: true))
+            _composition = State(initialValue: AppComposition(offerFinalCollection: true))
             return
         }
         #endif

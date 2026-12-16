@@ -135,6 +135,13 @@ extension MemoryStore {
         return created
     }
 
+    private func clearPendingInvitation(for id: UUID) throws {
+        guard let invitation = try fetchActiveInvitation(), invitation.pendingTreasureID == id else { return }
+        invitation.pendingTreasureID = nil
+        invitation.pendingExpiresAt = nil
+        invitation.isConsumed = false
+    }
+
     private func fetchActiveInvitation() throws -> TreasureInvitationRecord? {
         let key = Self.activeInvitationKey
         return try context.fetch(
@@ -317,8 +324,57 @@ extension MemoryStore {
         }
     }
 
+    func saveFinalTreasures(_ writes: [TreasureFinalCollection.Write], at now: Date) throws -> (created: Bool, disabled: Bool) {
+        guard let first = writes.first else { throw TreasureStoreError.missingSourceAssociation }
+        let original = first.draft.expectedLibraryVersion
+        var created = false, disabled = false
+        try write(validateBeforeSave: {
+            guard first.valid(original + Int64(writes.count)) else { throw TreasureStoreError.missingSourceAssociation }
+        }) {
+            // X has proved disjoint ordered ranges across the entire batch. Only its
+            // own new siblings can share a source turn without a historical collision.
+            var siblings = Set<UUID>()
+            for (index, proposal) in writes.enumerated() {
+                guard proposal.batch.versionStamp == first.batch.versionStamp,
+                      proposal.batch.sessionID == first.batch.sessionID else { throw TreasureStoreError.missingSourceAssociation }
+                let result = try applyFinalTreasure(proposal, expected: original + Int64(index), at: now, siblings: siblings)
+                switch result {
+                case .created(let item, _):
+                    try linkEvent(proposal, item: item)
+                    if !proposal.draft.candidate.quotes.isEmpty { siblings.insert(item.id) }
+                    created = true
+                case .deduplicated(let item, _):
+                    try linkEvent(proposal, item: item)
+                    if item.recallPolicy == .disabled { disabled = true }
+                case .corrected: throw TreasureStoreError.missingSourceAssociation
+                }
+            }
+        }
+        return (created, disabled)
+    }
+
+    private func applyFinalTreasure(_ write: TreasureFinalCollection.Write, expected: Int64,
+                                    at now: Date, siblings: Set<UUID>) throws -> TreasureSaveOutcome {
+        let draft = write.draft
+        let batch = write.batch
+        let candidate = draft.candidate
+        guard draft.expectedLibraryVersion == batch.versionStamp.libraryVersion,
+              draft.assessmentStrategyVersion == batch.versionStamp.strategyVersion,
+              candidate.sourceTurnIDs == batch.fragments.map(\.turnID),
+              !candidate.quotes.isEmpty || candidate.sourceExcerpt == batch.fragments.map(\.userFinalText).joined(),
+              TreasurePolicyHost.validateCandidate(candidate, against: batch.fragments, expectedSessionID: batch.sessionID)
+        else { throw TreasureStoreError.missingSourceAssociation }
+        let request = TreasureSaveRequest(kind: candidate.kind, isExplicitlyUserOriginal: false,
+            title: candidate.title, body: candidate.body, answer: candidate.answer, hint: candidate.hint,
+            recallPolicy: candidate.disableOnSave ? .disabled : draft.effectivePolicy, sourceSessionID: batch.sessionID,
+            sourceTurnIDs: candidate.sourceTurnIDs, sourceExcerpt: candidate.sourceExcerpt,
+            sourceVersion: batch.fragments.count, assessmentStrategyVersion: draft.assessmentStrategyVersion)
+        return try saveTreasure(request, expectedLibraryVersion: expected, at: now, authorization: nil, final: write, siblings: siblings)
+    }
+
     private func saveTreasure(_ request: TreasureSaveRequest, expectedLibraryVersion: Int64?, at now: Date,
-                              authorization: TreasureAuthorizedSave?) throws -> TreasureSaveOutcome {
+                              authorization: TreasureAuthorizedSave?,
+                              final: TreasureFinalCollection.Write? = nil, siblings: Set<UUID> = []) throws -> TreasureSaveOutcome {
         let trimmedTitle = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBody = request.body.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedAnswer = request.answer?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -349,7 +405,7 @@ extension MemoryStore {
         )
 
         var outcome: TreasureSaveOutcome?
-        try write {
+        func apply() throws {
             _ = try checkExpectedVersion(expectedLibraryVersion)
             let state = try ensureLibraryStateInTransaction()
 
@@ -366,8 +422,28 @@ extension MemoryStore {
                 guard request.kind == .story else { return content(text) }
                 return TreasureWorkPrefix.storyIdentity(body: compact(text), source: compact(excerpt))
             }
-            let incomingBody = bodyKey(trimmedBody, excerpt: trimmedExcerpt)
+            if let final {
+                guard let expectedLibraryVersion, final.valid(expectedLibraryVersion), correction == nil, authorization == nil else {
+                    throw TreasureStoreError.missingSourceAssociation
+                }
+            }
+            let incomingBody = final == nil ? bodyKey(trimmedBody, excerpt: trimmedExcerpt) : trimmedBody
+            // A previous whole-turn final may include introductory words omitted by X.
+            // Only the complete, ordered originals of the cited turns count as evidence.
+            let originalTurns = final.flatMap { write in
+                write.draft.candidate.quotes.isEmpty ? nil : compact(write.batch.fragments.map(\.userFinalText).joined())
+            }
+            func sameWholeSource(_ item: TreasureRecord) -> Bool {
+                guard let originalTurns, !originalTurns.isEmpty else { return false }
+                return compact(item.sourceExcerpt) == originalTurns
+            }
             let sameQuestion = records.filter { item in
+                if final != nil {
+                    return sameWholeSource(item) || compact(item.body) == compact(incomingBody) ||
+                        compact(item.sourceExcerpt) == compact(trimmedExcerpt) ||
+                        (!siblings.contains(item.id) && item.sourceSessionID == request.sourceSessionID &&
+                         !Set(item.sourceTurnIDs).isDisjoint(with: request.sourceTurnIDs))
+                }
                 guard let kind = TreasureKind(rawValue: item.kindRaw),
                       kind == request.kind || (kind.requiresAnswer && request.kind.requiresAnswer) else { return false }
                 return bodyKey(item.body, excerpt: item.sourceExcerpt) == incomingBody
@@ -423,6 +499,7 @@ extension MemoryStore {
                 existing.answer = trimmedAnswer
                 existing.hint = trimmedHint
                 existing.structureKey = structureKey
+                try removeTreasureEvents { $0.treasureID == existing.id }
                 existing.revision += 1
                 existing.updatedAt = now
                 if authorization != nil {
@@ -466,20 +543,41 @@ extension MemoryStore {
                 return
             }
 
-            guard effectivePolicy != .disabled else {
+            let disabledByWork = final.map {
+                !$0.draft.candidate.quotes.isEmpty && $0.draft.candidate.disableOnSave &&
+                    $0.draft.effectivePolicy != .disabled
+            } ?? false
+            guard effectivePolicy != .disabled || disabledByWork else {
                 throw TreasureStoreError.invalidContent("Cannot create a new treasure with disabled recall policy.")
             }
 
-            let duplicates = sameQuestion.filter { content($0.answer ?? "") == content(trimmedAnswer ?? "") }
+            let duplicates = sameQuestion.filter { item in
+                if final != nil {
+                    let exactSource = sameWholeSource(item) && item.kindRaw == request.kind.rawValue &&
+                        compact(item.body + (item.hint ?? "") + (item.answer ?? "")) == originalTurns &&
+                        compact(item.hint ?? "") == compact(trimmedHint ?? "")
+                    return (exactSource || compact(item.body) == compact(trimmedBody)) &&
+                        compact(item.answer ?? "") == compact(trimmedAnswer ?? "")
+                }
+                return content(item.answer ?? "") == content(trimmedAnswer ?? "")
+            }
+            if final != nil, duplicates.count != sameQuestion.count {
+                throw TreasureStoreError.missingSourceAssociation
+            }
             guard duplicates.count <= 1 else { throw TreasureStoreError.missingSourceAssociation }
             if let duplicate = duplicates.first {
                 let prior = RecallPolicy(rawValue: duplicate.recallPolicyRaw) ?? .disabled
-                if prior == .disabled {
+                if effectivePolicy == .disabled {
+                    if prior != .disabled { duplicate.policyBeforeDisableRaw = prior.rawValue }
+                    duplicate.recallPolicyRaw = RecallPolicy.disabled.rawValue
+                    try clearPendingInvitation(for: duplicate.id)
+                } else if prior == .disabled {
                     let scope = duplicate.policyBeforeDisableRaw.flatMap(RecallPolicy.init(rawValue:)) ?? .explicitOnly
                     duplicate.policyBeforeDisableRaw = RecallPolicy.strictest(scope, effectivePolicy).rawValue
                 } else {
                     duplicate.recallPolicyRaw = RecallPolicy.strictest(prior, effectivePolicy).rawValue
                 }
+                try tightenTreasureEvents(duplicate.id, limit: effectivePolicy)
                 duplicate.updatedAt = now
                 state.libraryVersion += 1
                 outcome = .deduplicated(duplicate.snapshot, libraryVersion: state.libraryVersion)
@@ -497,18 +595,18 @@ extension MemoryStore {
                 originRaw: request.origin.rawValue,
                 isExplicitlyUserOriginal: request.isExplicitlyUserOriginal,
                 title: trimmedTitle,
-                body: trimmedBody,
-                answer: trimmedAnswer,
-                hint: trimmedHint,
+                body: final == nil ? trimmedBody : request.body,
+                answer: final == nil ? trimmedAnswer : request.answer,
+                hint: final == nil ? trimmedHint : request.hint,
                 structureKey: structureKey,
                 createdAt: now,
                 updatedAt: now,
                 lastUsedAt: nil,
                 recallPolicyRaw: effectivePolicy.rawValue,
-                policyBeforeDisableRaw: nil,
+                policyBeforeDisableRaw: disabledByWork ? RecallPolicy.explicitOnly.rawValue : nil,
                 sourceSessionID: request.sourceSessionID,
                 sourceTurnIDs: request.sourceTurnIDs,
-                sourceExcerpt: trimmedExcerpt,
+                sourceExcerpt: final == nil ? trimmedExcerpt : request.sourceExcerpt,
                 sourceVersion: request.sourceVersion,
                 assessmentStrategyVersion: trimmedStrategy
             )
@@ -517,6 +615,8 @@ extension MemoryStore {
             outcome = .created(created.snapshot, libraryVersion: state.libraryVersion)
         }
 
+        // The final batch owns one outer transaction for all proposals and references.
+        if final != nil { try apply() } else { try write(apply) }
         return outcome!
     }
 
@@ -663,17 +763,14 @@ extension MemoryStore {
             if current == .disabled && policy != .disabled {
                 throw TreasureStoreError.cannotModifyDisabledItemWithoutRestore(id)
             }
+            try tightenTreasureEvents(id, limit: policy)
             switch policy {
             case .disabled:
                 if current != .disabled {
                     record.policyBeforeDisableRaw = current.rawValue
                 }
                 record.recallPolicyRaw = RecallPolicy.disabled.rawValue
-                if let invitation = try fetchActiveInvitation(), invitation.pendingTreasureID == id {
-                    invitation.pendingTreasureID = nil
-                    invitation.pendingExpiresAt = nil
-                    invitation.isConsumed = false
-                }
+                try clearPendingInvitation(for: id)
             case .automatic, .explicitOnly:
                 record.recallPolicyRaw = policy.rawValue
                 record.policyBeforeDisableRaw = nil
@@ -981,6 +1078,7 @@ extension MemoryStore {
         try write {
             _ = try checkExpectedVersion(expectedLibraryVersion)
             var didMutate = false
+            try removeTreasureEvents { $0.treasureID == id }
 
             if let record = try findTreasure(id) {
                 context.delete(record)
@@ -1133,6 +1231,7 @@ extension MemoryStore {
     }
 
     func clearTreasureBoxInTransaction() throws {
+        try removeTreasureEvents { _ in true }
         for link in try context.fetch(FetchDescriptor<TreasureDeliverySourceLink>()) { context.delete(link) }
         for delivery in try context.fetch(FetchDescriptor<TreasureDeliveryRecord>()) { context.delete(delivery) }
         for item in try context.fetch(FetchDescriptor<TreasureRecord>()) { context.delete(item) }

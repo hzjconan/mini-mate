@@ -34,14 +34,17 @@ public final class MemoryMaintenance {
     private final class Job {
         let key: Key
         let recorder: TurnRecorder?
+        var collection: TreasureFinalCollection?
         var waiters: [UUID: CheckedContinuation<MaintenanceResult, any Error>] = [:]
         init(key: Key, recorder: TurnRecorder?) { self.key = key; self.recorder = recorder }
     }
     private let store: MemoryStore
     private let provider: any TextLLMProvider
     private let clock: any MMCore.Clock
+    public var supportsFinalCollection: Bool { provider is any TreasureFinalProvider }
     private var jobs: [Key: Job] = [:]
     private var queue: [Job] = []
+    private var extractions: [ObjectIdentifier: TreasureExtractionSignal] = [:]
     private var worker: Task<Void, Never>?
     private var generation: UInt64 = 0
     // Internal deterministic scheduling observation, never exposed to product UI.
@@ -55,6 +58,33 @@ public final class MemoryMaintenance {
     }
 
     public func maintain(sessionID: UUID, kind: String, recorder: TurnRecorder?) async throws -> MaintenanceResult {
+        try await enqueue(sessionID: sessionID, kind: kind, recorder: recorder, collection: nil)
+    }
+
+    package func maintainFinal(sessionID: UUID, recorder: TurnRecorder?,
+                               collection: TreasureFinalCollection) async throws -> MaintenanceResult {
+        let owner = collection.claim(sessionID) ? collection : nil
+        defer { owner?.finish() }
+        let epoch = generation
+        return try await withTaskCancellationHandler {
+            let result = try await enqueue(sessionID: sessionID, kind: "final", recorder: recorder, collection: owner)
+            // Only the original waiter can run X. The ordinary FIFO has already released the job.
+            if let owner, let (data, input) = owner.committed {
+                let key = ObjectIdentifier(owner)
+                extractions[key] = owner.extraction
+                defer { extractions[key] = nil }
+                await owner.consume(data, prepared: input, store: store, clock: clock, provider: provider,
+                                    live: { self.generation == epoch })
+            }
+            return result
+        } onCancel: {
+            // Synchronous across both the FIFO wait and the owner's independent send.
+            owner?.revoke()
+        }
+    }
+
+    private func enqueue(sessionID: UUID, kind: String, recorder: TurnRecorder?,
+                         collection: TreasureFinalCollection?) async throws -> MaintenanceResult {
         try Task.checkCancellation()
         guard ["rolling", "final"].contains(kind) else { throw MemoryMaintenanceError.staleSnapshot }
         let waiterID = UUID(), key = Key(sessionID: sessionID, kind: kind)
@@ -66,6 +96,7 @@ public final class MemoryMaintenance {
                 else if kind == "rolling", let final = jobs[Key(sessionID: sessionID, kind: "final")] { job = final }
                 else {
                     job = Job(key: key, recorder: recorder)
+                    job.collection = collection
                     if kind == "final", let index = queue.firstIndex(where: { $0.key.sessionID == sessionID && $0.key.kind == "rolling" }) {
                         let rolling = queue.remove(at: index)
                         jobs.removeValue(forKey: rolling.key)
@@ -159,6 +190,8 @@ public final class MemoryMaintenance {
 
     public func cancel() {
         generation &+= 1
+        for signal in extractions.values { signal.cancel() }
+        extractions.removeAll()
         worker?.cancel()
         worker = nil
         for job in jobs.values {
@@ -180,10 +213,17 @@ public final class MemoryMaintenance {
         }
         let facts = try store.memoryFacts().filter { !$0.isObsolete }
         let request = Self.request(turns: snapshot.turns, facts: facts, rolling: job.key.kind == "rolling")
+        // Only the first attempt on the original snapshot can carry the owner's extension.
+        let collection = provider is any TreasureFinalProvider ? job.collection : nil
+        job.collection = nil
+        let prepared = collection?.prepare(snapshot, store: store, clock: clock)
+        var response: Data?
         var extraction: MemoryExtraction?
         for attempt in 0..<2 {
-            let system = request.system + (attempt == 0 ? "" : "\n上次输出不是合法 JSON")
-            let data = try await Self.complete(provider: provider, system: system, user: request.user, clock: clock)
+            let system = request.system + (attempt == 0 ? prepared?.prompt ?? "" : "\n上次输出不是合法 JSON")
+            let schema = attempt == 0 ? prepared?.schema : nil
+            let data = try await Self.complete(provider: provider, system: system, user: request.user,
+                                               schema: schema, clock: clock)
             try checkGeneration(current)
             do {
                 let decoded = try JSONDecoder().decode(MemoryExtraction.self, from: data)
@@ -212,6 +252,7 @@ public final class MemoryMaintenance {
                     }
                     extraction = MemoryExtraction(summary: summary, facts: normalized, obsolete: normalizedObsolete)
                 }
+                if attempt == 0, prepared != nil { response = data }
                 break
             } catch {
                 if attempt == 1 { throw MemoryMaintenanceError.invalidExtraction }
@@ -223,8 +264,12 @@ public final class MemoryMaintenance {
             return nil // Requeue at the FIFO tail with the latest snapshot.
         }
         guard let extraction else { throw MemoryMaintenanceError.invalidExtraction }
-        return try store.commitMemory(sessionID: snapshot.id, kind: job.key.kind, coveredTurns: covered,
-                                      extraction: extraction, at: clock.now)
+        let result = try store.commitMemory(sessionID: snapshot.id, kind: job.key.kind, coveredTurns: covered,
+                                            extraction: extraction, at: clock.now)
+        if result.committed, let response, let prepared, let collection {
+            collection.committed = (response, prepared)
+        }
+        return result
     }
 
     private func checkGeneration(_ current: UInt64) throws {
@@ -233,9 +278,14 @@ public final class MemoryMaintenance {
     }
 
     private static func complete(provider: any TextLLMProvider, system: String, user: String,
-                                 clock: any MMCore.Clock) async throws -> Data {
+                                 schema: TextLLMJSONSchema?, clock: any MMCore.Clock) async throws -> Data {
         try await withThrowingTaskGroup(of: Data.self) { group in
-            group.addTask { try await provider.completeJSON(system: system, user: user, timeout: .seconds(30)) }
+            group.addTask {
+                if let schema {
+                    return try await provider.completeJSON(system: system, user: user, responseSchema: schema, timeout: .seconds(30))
+                }
+                return try await provider.completeJSON(system: system, user: user, timeout: .seconds(30))
+            }
             group.addTask { try await clock.sleep(for: .seconds(30)); try Task.checkCancellation(); throw TextLLMError.timedOut }
             defer { group.cancelAll() }
             guard let value = try await group.next() else { throw CancellationError() }

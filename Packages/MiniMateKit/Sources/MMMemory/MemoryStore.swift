@@ -42,6 +42,7 @@ public final class MemoryStore {
             TreasureDeliverySourceLink.self,
             TreasurePreferenceRecord.self,
             TreasureInvitationRecord.self,
+            TreasureEventLink.self,
         ])
         let configuration: ModelConfiguration
         if let url {
@@ -54,11 +55,12 @@ public final class MemoryStore {
         context.autosaveEnabled = false
     }
 
-    func write(_ change: () throws -> Void) throws {
+    func write(validateBeforeSave: (() throws -> Void)? = nil, _ change: () throws -> Void) throws {
         do {
             try change()
             if context.hasChanges {
                 try beforeSave?()
+                try validateBeforeSave?()
                 try context.save()
             }
         } catch {
@@ -143,7 +145,10 @@ public final class MemoryStore {
     func facts() throws -> [StoredFact] { try context.fetch(FetchDescriptor<MemoryFact>()).map(\.record) }
 
     func deleteSession(_ id: UUID) throws {
-        try write { if let session = try findSession(id) { context.delete(session) } }
+        try write {
+            try removeTreasureEvents { $0.sessionID == id }
+            if let session = try findSession(id) { context.delete(session) }
+        }
     }
 
     public func deleteFact(_ id: UUID) throws {
@@ -156,6 +161,7 @@ public final class MemoryStore {
 
     public func deleteSummary(_ id: UUID) throws {
         try write {
+            try removeTreasureEvents { $0.summaryID == id }
             for summary in try context.fetch(FetchDescriptor<SessionSummary>(predicate: #Predicate { $0.id == id })) {
                 context.delete(summary)
             }
@@ -242,6 +248,7 @@ extension MemoryStore {
                   extraction.summary.count <= 200 else { throw MemoryMaintenanceError.invalidExtraction }
             if let previous = session.summaries.first(where: { $0.kind == kind }) {
                 guard previous.lastTurn <= coveredTurns else { throw MemoryMaintenanceError.staleSnapshot }
+                try removeTreasureEvents { $0.summaryID == previous.id }
                 previous.text = extraction.summary
                 previous.firstTurn = 1
                 previous.lastTurn = coveredTurns
@@ -303,6 +310,7 @@ extension MemoryStore {
 
         if !plan.deletedSummaryIDs.isEmpty {
             let deletedSummarySet = Set(plan.deletedSummaryIDs)
+            try removeTreasureEvents { deletedSummarySet.contains($0.summaryID) }
             for summary in try context.fetch(FetchDescriptor<SessionSummary>())
                 where deletedSummarySet.contains(summary.id)
             {
@@ -312,6 +320,7 @@ extension MemoryStore {
 
         if !plan.deletedSessionIDs.isEmpty {
             let deletedSessionSet = Set(plan.deletedSessionIDs)
+            try removeTreasureEvents { deletedSessionSet.contains($0.sessionID) }
             for session in try context.fetch(FetchDescriptor<ConversationSession>())
                 where deletedSessionSet.contains(session.id)
             {

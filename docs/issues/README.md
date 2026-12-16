@@ -11,6 +11,7 @@
 | [003](./003-m2b-latency-threshold-overshoot.md) | M2b 实测 `M_answer`（~1533–1541 ms）与常态 `M_feedback`（108.4 ms）略超预期阈值 | `003-m2-voice-conversation` Phase 10（T059–T062 / SC-004 / SC-005） | 已归档待优化 | 2026-12-04 | 必现 |
 | [004](./004-avaudioengine-voice-processing-crash.md) | 频繁切页重启对话时 `AVAudioEngineIO.start()` 调用 `setVoiceProcessingEnabled(true)` 偶发 `SIGABRT` 闪退 | `MMAudio` / `AvatarScreen`（`004` US4 验收期间发现） | 已修复 | 2026-12-06 | 偶发 |
 | [006](./006-treasure-stop-last-reference.md) | “这个笑话以后别讲了”误查收藏，刚播完的新作未禁讲 | `014-treasure-box` FR-10 / R05–R06 | R 系列真机通过 | 2026-12-15 | 两句原话均已脚本复现 |
+| [007](./007-treasure-retelling-duplicates.md) | 同一作品换个说法后可能重复收藏 | `014-treasure-box` FR-06 / P02 | 已知问题，个人版暂缓修复 | 2026-12-16 | 真机观察到三条变体 |
 
 ---
 

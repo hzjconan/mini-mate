@@ -1,12 +1,22 @@
 # Data Model · 百宝箱
 
-[共同经历与作品](contracts/storage.md#共同经历与作品)是多对多的临时派生关系。普通轮次仅定位本地 final 中经宿主确认的事件。独立的隔离轮次定位作品来源，两组身份不能替换。关系不留原话或摘要正文。
+### 4D 个人 Debug 试用
+
+权限指令只在内存保留文本和前序普通终稿数，发送时标记 permissionOnly，不分配 turn。每件作品的 limit 可为 automatic、explicitOnly、disabled。新停用项的 policyBeforeDisableRaw 为 explicitOnly，已有项保留合法的停用前范围。
+
+treasureProbability 为 0–100 的整数，仅用于当次发现。独立响应的 body、hint、answer 各含有序的 turn 和 quote 引用。临时字符区间可同轮分段，按用户原文还原，排除过时答案。只持久化既有作品字段、摘录及去重有序的来源轮 ID。无摘要提及证据，不新增 TreasureEventLink。无迁移。
+
+### 4C-2 既有范围
+
+TreasureEventLink 保存摘要 ID、作品 ID 和修订号、来源会话与轮 ID、策略版本及权限上限。独立表，无正文副本，无反向延寿，旧十模型库轻量升级后初始无边。原 TreasureMemoryLinks 仅供旧分离证据试验。
+
+[共同经历与作品](contracts/storage.md#共同经历与作品)采用持久多对多引用。新路径直接核对本次 final 中的获准用户终稿。关系不留原话或摘要正文。
 
 逻辑字段供 SwiftData 模型与 Sendable 快照共用。时间用绝对时间保存，只有每日频控按本地日历计算。持久化细节见 [存储契约](contracts/storage.md)。
 
 | 对象 | 字段与约束 |
 |---|---|
-| ShareDraft（仅内存） | sessionID、userTurnIDs、generation、来源版本、用户片段、完整性、敏感判定、使用限制。最多 12 个用户轮次、总计 3000 字；超限不截断收藏 |
+| ShareDraft（旧隔离试验，仅内存） | sessionID、userTurnIDs、generation、来源版本、用户片段、完整性、敏感判定、使用限制。最多 12 个用户轮次、总计 3000 字；超限不截断收藏 |
 | Treasure | id、revision、kind（joke/story/brainTeaser/riddle）、来源 userShared、是否明确原创、标题、正文、可选答案与提示、结构键、createdAt、updatedAt、lastUsedAt、recallPolicy、停用前有效范围、最小来源引用与版本、评估策略版本、用户喜爱标记、珍视标记、共同引用次数、最近共同引用会话标识、双方愉快互动次数、最近互动时间、最近一次已确认挑战结果（小瓜或用户、猜中或未中、时间，可空） |
 | Delivery | id、唯一播放 ID、kind、来源 fresh/userRetell/adaptation、可选主来源 treasureID、使用的来源 ID 与版本集合、结构键、全文摘要哈希、开始时间、完成状态。完整新作仅在当前会话内留作“再讲一遍” |
 | Preference | 类型或风格键、明确偏好分值、回忆倾向、最近反馈事件 ID。单条反馈随条目删除，跨条偏好仅接受明确的类别反馈 |

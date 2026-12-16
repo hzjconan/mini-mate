@@ -14,6 +14,8 @@ public struct TreasureListeningEvent: Sendable {
     public let time: Date
     public let phase: Phase
     public let interrupted: Bool
+    /// Transient engine signal. Ordinary recording still reports the interruption.
+    package var interruptedByUserSpeech = false
     public let exclusive: Bool
     public let canCollect: Bool
 

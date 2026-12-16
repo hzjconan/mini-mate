@@ -19,6 +19,7 @@ struct TreasureBoxView: View {
     @Environment(AppComposition.self) private var composition
 
     @State private var snapshot: TreasureSnapshot?
+    @State private var eventCount = 0
     @State private var selectedFilter: FilterOption = .all
     @State private var loadError: String?
     @State private var actionError: String?
@@ -61,25 +62,23 @@ struct TreasureBoxView: View {
 
     var body: some View {
         List {
-            if let runtime = composition.acceptanceRuntime {
-                Section("验收库 · 仅使用合成素材") {
-                    Toggle("本次启动允许在线提取", isOn: Binding(
-                        get: { composition.acceptanceEnabled },
-                        set: { composition.setAcceptanceEnabled($0) }
+            if let bridge = composition.finalBridge {
+                Section("会话末收藏 · 使用日常库") {
+                    Toggle("本次启动允许在线整理时收藏", isOn: Binding(
+                        get: { composition.finalCollectionEnabled },
+                        set: { composition.setFinalCollectionEnabled($0) }
                     ))
-                    .disabled(!canUseStore || !composition.isTreasureBoxEnabled)
+                    .disabled(!canUseStore || !composition.isTreasureBoxEnabled || !composition.finalCollectionReady)
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(!canUseStore ? "验收库不可用" : !runtime.ready ? "记忆文本能力未就绪" :
-                                composition.acceptanceEnabled ? "在线提取已就绪" : "未开启提取")
-                            Text(runtime.diagnostics.summary).font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(!canUseStore ? "记忆存储不可用" : !composition.finalCollectionReady ?
+                             "记忆整理未就绪" : bridge.status)
                     }
-                    Text("先启用百宝箱。开启提取后，完整分享中通过本地检查的用户原话会单独发送给已授权的记忆模型，可能产生费用。不会附带助手回答、历史或感知信息。重启后需重新授权。")
+                    LabeledContent("有效经历关联", value: String(eventCount))
+                    Text("仅对开启后的新会话生效。普通记忆整理后，可能将本次获准的用户原话（含闲聊）再发给同一记忆模型提取作品，最多增加一次请求，可能产生额外费用。「别记这个」「取消收藏」等权限指令也会交给同一模型判断，所指的合格作品仍保存为停用，可在详情恢复或删除。模型可能误判指代。关闭本授权或百宝箱总开关可停止后续收藏请求。已发请求无法收回。取消不影响普通记录或记忆。分享经历可能随摘要备份导出。重启后需重新授权。")
                         .font(.footnote)
                 }
             } else {
-                Text("普通库暂未开放自动收藏。")
+                Text("当前未开放自动收藏。")
             }
             Section {
                 Toggle(
@@ -107,7 +106,7 @@ struct TreasureBoxView: View {
             } header: {
                 Text("功能控制")
             } footer: {
-                Text("百宝箱内容仅保存在本机，不会自动混入普通对话记忆；在线提取仅在功能开启且获准时处理。百宝箱不随记忆备份导出或导入，本机删除不会影响既有外部备份文件。")
+                Text("删除作品会解除经历关联，普通记录和摘要仍保留。作品及关联不随记忆备份导出或导入。本机删除不会影响已有的外部备份。")
             }
 
             if !composition.isMemoryStoreAvailable || loadError != nil {
@@ -268,6 +267,7 @@ struct TreasureBoxView: View {
         }
         do {
             snapshot = try composition.treasureManagementSnapshot()
+            if composition.finalBridge != nil { eventCount = try composition.treasureEventCount() }
             loadError = nil
         } catch {
             snapshot = nil
