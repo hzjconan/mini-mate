@@ -36,6 +36,8 @@
 
 ## 2. 已实测的环境与第三方依赖陷阱
 
+- [014 P07 接话丢轮](handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论) 于 2026-12-16 通过真机复测。用户继续说话会打断小瓜，但上一轮可能已有可归属的转写终稿。4D 独立提取保留该终稿，普通记录保留打断标记。轮数相同也可能对应合并轮或丢轮，核对实际题面和谜底。P02 同义重讲去重另行处理。
+
 - `[agent-check]` SwiftPM 会先输出空 XCTest 汇总，再分批报告 Swift Testing 结果。使用 [验证脚本](../scripts/agent-check.sh) 汇总全部批次，勿仅取最后一行。原命令成功但零收集或缺少计数时，脚本返回非零。先看摘要，异常再按日志路径定位。
 
 - **GitHub release 目标仓库与公开 notes 敏感信息陷阱**：`gh` 在 triangular remote 下可能解析到非 `origin` 仓库，`gh release view/create` 必须显式 `--repo <owner/repo>`；公开 release notes 的 token 扫描须覆盖 `/+`、`.`、`=` 分隔的高熵密钥，宁可安全失败也不能放行典型密钥格式。

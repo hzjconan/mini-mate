@@ -36,6 +36,8 @@
 
 ## 2. 外部入口清单
 
+- **014 个人 Debug 会话末收藏**　[已验收的 P07 接话路径](handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)涉及 4D 工作区的 `RealtimeTextConversationEngine`、`TreasureListeningEvent.interruptedByUserSpeech`、`TreasureFinalBridge` 和 `TreasureFinalCollection`。引擎标明用户接话，后两者分别配对普通记录和复核终稿快照。缺少明确接话信号的打断轮仍排除。
+
 - **iOS App 入口**：`App/MiniMate/MiniMateApp.swift`（`@main MiniMateApp` → `HomeView`，注入 `AppComposition`）
 - **组合根**：`App/MiniMate/AppComposition.swift`（构造 `SystemClock`、`KeychainCredentialStore`、`ARKitPerceptionSource`、`RuleBasedEmotionStateMachine`，持有应用级 `ConversationLifecycleCoordinator`、共享 `PresetCacheStore`（冷启动预加载 + 默认自动静默生成与手动合成/取消状态管理）、011 应用级 `SongCoordinator` 与 `FileSongBookStore`（含 `reloadSongProvider()`、后台写歌续命窗口与 `existingMemoryFactIDs()`），以及 014 `TreasureSettingsStore`、`TreasureCapabilities.disabledBaseline`、`TreasureControlBridgeGuard`/`TreasureControlCoordinator`、弱引擎表 `activeTreasureEngines` 全路径在播撤销联动、会话级 `isolatedTreasureTurns` 与置于 `onRecordingEvent` 和 `TurnRecorder.enqueue` 之间的 `TreasureRecordingGate`（将娱乐/控制轮次隔离为 `.entertainmentIsolated`，含 `scheduleFinalMemory` 0-普通轮守卫、冷启动百宝箱清理/升级与按开关条件注入 `TreasureInstructions.text`，生产默认关闭自动收藏与生产随机重温旧作），初始化磁盘存储并在冷启动恢复会话与执行 `applyRetention()`，提供记忆导出/合并导入与离线百宝箱管理入口，为实时对话引擎接入 `TurnRecorder`）
 - **在线/离线组合**：`AppComposition.makeConversationEngine` 通过共享 `OfflineConversationEngine` 与 `PresetCacheStore` 接入 `NWPathMonitor`、本机转写、同音色预合成短句（失效回退 `SystemTTSProvider`）。离线识别只用闭集词表，句向量阈值因真机盲验未增加命中而保持关闭。
