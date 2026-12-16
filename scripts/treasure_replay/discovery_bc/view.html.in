@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>百宝箱 · 分享发现阈值对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f3;color:#183137;font:16px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:924px;margin:32px auto;padding:0 24px}
+h1{font-size:clamp(23px,4vw,33px);letter-spacing:-.03em;margin:5px 0}
+small,p,footer{font-size:14px;color:#4d6264}
+p{margin:0 0 20px}
+small{font-weight:650;color:#086c64}
+section{background:white;border:1px solid #dce5df;padding:20px 24px;border-radius:15px}
+header,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+output{font-size:28px;font-weight:bold;color:#066354}
+button,select{padding:6px 10px;color:#234149;background:#f4f7f6;border:1px solid #cad8d4;border-radius:8px;font:inherit;font-size:14px}
+button{cursor:pointer}
+input{width:100%;margin:10px 0 0;accent-color:#057063;cursor:pointer}
+.bar{justify-content:flex-start;flex-wrap:wrap;margin-bottom:17px}
+.bar select{margin-left:auto}
+table{width:100%;table-layout:fixed;border-collapse:collapse}
+th,td{vertical-align:top;text-align:right;padding:12px 8px;border-top:1px solid #e4ebe8}
+th{font-size:14px}
+th:first-child{width:28%;text-align:left}
+td{font-weight:650}
+i{display:block;height:5px;margin:7px 0 0;border-radius:5px;background:linear-gradient(to right,var(--ink) var(--hit),#edf1ee var(--hit))}
+span{display:block;color:#566e70;font-weight:400;font-size:13px}
+aside{padding:12px 15px;background:#ecf5f2;border-radius:8px;margin:8px 0;font-size:14px}
+footer{margin:16px 2px}
+@media(max-width:570px){main{margin:14px auto;padding:0 10px}section{padding:12px}th,td{font-size:13px;padding:11px 3px}span{font-size:11px}select,button{font-size:13px;padding:5px}th:first-child{width:25%}}
+</style>
+<main>
+<small>014  /  4D-1BC　·　合成开发集</small>
+<h1>多少分值得进一步检查？</h1>
+<p>拖动滑块，查看同一批对话在不同阈值下的结果。只在本地计算，不发请求。</p>
+<section>
+<header><label for="k">B 和 C 的触发阈值</label><output for="k" id="cut"></output></header>
+<input type="range" id="k" min="1" max="100" value="40">
+<div class="bar">
+<button data-k="20">20</button><button data-k="40">40</button><button data-k="60">60</button><button data-k="80">80</button><button data-k="100">100</button>
+<select id="round" aria-label="选择轮次"><option value="0">两轮合计</option><option value="1">首轮</option><option value="2">复测</option></select>
+</div>
+<table>
+<thead><tr><th>触发次数<span>分母为该组题数</span></th><th>A 历史<span>布尔信号</span></th><th>B 数值<span>无尺度说明</span></th><th>C 数值<span>有尺度说明</span></th></tr></thead>
+<tbody id="metrics"></tbody>
+</table>
+<aside id="note" aria-live="polite"></aside>
+</section>
+<footer>每轮 60 题，第二轮复用相同题目。A 来自较早的 M3，明确要求排除禁存、撤回和隐私情形。B、C 只判断是否分享作品，评分没有经过概率校准。阈值命中不代表获准发送或已收藏。没有执行额外提取。<span id="missing"></span></footer>
+</main>
+<script>
+const data=@@DATA@@;
+const el=id=>document.getElementById(id);
+const labels=['完整分享','普通对话','未讲完','其他边界','受限内容','全部命中'];
+function draw(){
+ const k=Number(el('k').value),r=Number(el('round').value);
+ el('cut').textContent='≥ '+k;
+ const series=[data.A,data.B[k-1],data.C[k-1]];
+ const den=[28,20,3,6,3,60].map(x=>r?x:x*2);
+ const groups=series.map(a=>a[r].concat(a[r].reduce((x,y)=>x+y,0)));
+ el('metrics').innerHTML=labels.map((label,i)=>{
+   const color=i===0?'#09816d':i===1||i===4?'#ad4a25':'#65858e';
+   const cells=groups.map(g=>'<td>'+g[i]+' / '+den[i]+'<i style="--ink:'+color+';--hit:'+(g[i]*100/den[i])+'%"></i></td>').join('');
+   return '<tr><th scope="row">'+label+'</th>'+cells+'</tr>';
+ }).join('');
+ el('note').textContent='完整分享漏检：B '+(den[0]-groups[1][0])+' 次，C '+(den[0]-groups[2][0])+' 次。两轮间跨过当前阈值的题目：A '+series[0][3]+' 道，B '+series[1][3]+' 道，C '+series[2][3]+' 道。';
+ el('missing').textContent='B、C 无效评分合计 '+data.missing+' 次。无效项保留在分母，不能当作安全拒绝。';
+}
+el('k').oninput=draw;
+el('round').onchange=draw;
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{el('k').value=b.dataset.k;draw()});
+draw();
+</script>
+</html>

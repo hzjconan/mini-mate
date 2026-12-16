@@ -1,5 +1,7 @@
 # Tasks · 014 小瓜的百宝箱
 
+**接手 4D 先读[实验结论与下一步](research.md#4d-实验结论与下一步)，再核对[现行架构决策](contracts/capabilities.md#现行架构决策)。** C2 精简提示只作发现候选。40 分为个人试用门槛，不能授权发送。需要逐题证据时再打开[同期 C 与 C2 报告](experiments/discovery-c2-results.md)。
+
 ### Phase 4 个人 Debug 已收口
 
 2026-12-16 用户确认 P01、[P07 接话](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)和[同场取消后继续分享](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)通过。[P02 重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)未通过，按已知问题暂缓。下一步可用合成快照开始 Phase 5 T030。
@@ -96,6 +98,8 @@ T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身�
 - [x] T024 执行 Q1、Q4 在播与语音控制子集。对照 R0 列出完整交付、重复和耗时，另测“再来一个”与“再讲一遍”。空箱不依赖 US2 的收藏。
 
 ## Phase 4 · US2 倾听与收藏（FR-04–06，依赖 T019、T021、T008 的隔离方案，启用前核 R2、R6）
+
+4D 既有依据见[4D-1C2 精简提示](research.md#phase-4d-1c2-精简提示)、[4D-1BC 单字段发现](research.md#phase-4d-1bc-单字段发现)、[4D-1S 拆分提取](research.md#phase-4d-1s-拆分提取)、[4D-1 开发集结果](research.md#phase-4d-1-开发集结果)与[评估草案](research.md#phase-4d-2-评估草案)。C 与 C2 只作发现候选，个人版二次发送范围已明确，混合对话独立提取仍待验证，4D-2 未启动。已见真机案例用于回归，独立新题用于判断泛化。不改变以下任务与正式验收口径。
 
 T026 由模型判断是否讲完，宿主核对轮次、原文和超时。T027 连同 S1 与 trigger 之前的分支一起复审，按[交接与复审](quickstart.md#交接与复审)检查有无隐藏的语义否决。
 

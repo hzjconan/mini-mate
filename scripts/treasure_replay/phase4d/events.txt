@@ -1,0 +1,256 @@
+1 1 4 D begin
+1 done
+2 1 4 A begin
+2 done
+3 1 4 B begin
+3 done
+4 1 4 C begin
+4 done
+5 1 14 B begin
+5 done
+6 1 14 C begin
+6 done
+7 1 14 D begin
+7 done
+8 1 14 A begin
+8 done
+9 1 10 B begin
+9 done
+10 1 10 C begin
+10 done
+11 1 10 D begin
+11 done
+12 1 10 A begin
+12 done
+13 1 5 A begin
+13 done
+14 1 5 B begin
+14 done
+15 1 5 C begin
+15 done
+16 1 5 D begin
+16 done
+17 1 7 C begin
+17 done
+18 1 7 D begin
+18 done
+19 1 7 A begin
+19 done
+20 1 7 B begin
+20 done
+21 1 15 C begin
+21 stopped KeyError
+22 1 15 D begin
+22 done
+23 1 15 A begin
+23 done
+24 1 15 B begin
+24 done
+25 1 3 C begin
+25 done
+26 1 3 D begin
+26 done
+27 1 3 A begin
+27 done
+28 1 3 B begin
+28 done
+29 1 9 A begin
+29 done
+30 1 9 B begin
+30 done
+31 1 9 C begin
+31 done
+32 1 9 D begin
+32 done
+33 1 2 B begin
+33 done
+34 1 2 C begin
+34 done
+35 1 2 D begin
+35 done
+36 1 2 A begin
+36 done
+37 1 8 D begin
+37 done
+38 1 8 A begin
+38 done
+39 1 8 B begin
+39 done
+40 1 8 C begin
+40 done
+41 1 11 C begin
+41 done
+42 1 11 D begin
+42 done
+43 1 11 A begin
+43 done
+44 1 11 B begin
+44 done
+45 1 6 B begin
+45 done
+46 1 6 C begin
+46 done
+47 1 6 D begin
+47 done
+48 1 6 A begin
+48 done
+49 1 16 D begin
+49 done
+50 1 16 A begin
+50 done
+51 1 16 B begin
+51 done
+52 1 16 C begin
+52 done
+53 1 13 A begin
+53 done
+54 1 13 B begin
+54 done
+55 1 13 C begin
+55 done
+56 1 13 D begin
+56 done
+57 1 1 A begin
+57 done
+58 1 1 B begin
+58 done
+59 1 1 C begin
+59 done
+60 1 1 D begin
+60 done
+61 1 12 D begin
+61 done
+62 1 12 A begin
+62 done
+63 1 12 B begin
+63 done
+64 1 12 C begin
+64 done
+65 2 11 B begin
+65 done
+66 2 11 A begin
+66 done
+67 2 11 D begin
+67 done
+68 2 11 C begin
+68 done
+69 2 6 A begin
+69 done
+70 2 6 D begin
+70 done
+71 2 6 C begin
+71 done
+72 2 6 B begin
+72 done
+73 2 13 D begin
+73 done
+74 2 13 C begin
+74 done
+75 2 13 B begin
+75 done
+76 2 13 A begin
+76 done
+77 2 5 D begin
+77 done
+78 2 5 C begin
+78 done
+79 2 5 B begin
+79 done
+80 2 5 A begin
+80 done
+81 2 2 A begin
+81 done
+82 2 2 D begin
+82 done
+83 2 2 C begin
+83 done
+84 2 2 B begin
+84 done
+85 2 15 B begin
+85 done
+86 2 15 A begin
+86 done
+87 2 15 D begin
+87 done
+88 2 15 C begin
+88 done
+89 2 4 C begin
+89 done
+90 2 4 B begin
+90 done
+91 2 4 A begin
+91 done
+92 2 4 D begin
+92 done
+93 2 12 C begin
+93 done
+94 2 12 B begin
+94 done
+95 2 12 A begin
+95 done
+96 2 12 D begin
+96 done
+97 2 10 A begin
+97 done
+98 2 10 D begin
+98 done
+99 2 10 C begin
+99 done
+100 2 10 B begin
+100 done
+101 2 3 B begin
+101 done
+102 2 3 A begin
+102 done
+103 2 3 D begin
+103 done
+104 2 3 C begin
+104 done
+105 2 9 D begin
+105 done
+106 2 9 C begin
+106 done
+107 2 9 B begin
+107 done
+108 2 9 A begin
+108 done
+109 2 7 B begin
+109 done
+110 2 7 A begin
+110 done
+111 2 7 D begin
+111 done
+112 2 7 C begin
+112 done
+113 2 14 A begin
+113 done
+114 2 14 D begin
+114 done
+115 2 14 C begin
+115 done
+116 2 14 B begin
+116 done
+117 2 1 D begin
+117 done
+118 2 1 C begin
+118 done
+119 2 1 B begin
+119 done
+120 2 1 A begin
+120 done
+121 2 16 C begin
+121 done
+122 2 16 B begin
+122 done
+123 2 16 A begin
+123 done
+124 2 16 D begin
+124 done
+125 2 8 C begin
+125 done
+126 2 8 B begin
+126 done
+127 2 8 A begin
+127 done
+128 2 8 D begin
+128 done
