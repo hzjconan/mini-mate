@@ -57,7 +57,8 @@ else
   tmp=$(mktemp -d "$parent/fish996-snap.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   index=$(git rev-parse --git-path index)
-  if [[ -f "$index" ]]; then cp "$index" "$tmp/index"; fi
+  # Preserve the index timestamp so Git still rechecks same-tick rewrites.
+  if [[ -f "$index" ]]; then cp -p "$index" "$tmp/index"; fi
   status=$({ head_state; git status --porcelain -uall -z; } | git hash-object --stdin)
   staged=$(git diff --cached --no-ext-diff --no-textconv --binary | git hash-object --stdin)
   export GIT_INDEX_FILE="$tmp/index"
