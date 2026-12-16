@@ -5,7 +5,7 @@
 - 项目原则（最高优先级）：`.specify/memory/constitution.md`
 - 选型依据：`docs/tech-selection.md`
 - 规格 / 计划 / 任务：`specs/`，索引见 `specs/README.md`
-- 014 小瓜的百宝箱按[任务清单](specs/014-treasure-box/tasks.md)定位工作，背景只需查[实验收口评估](specs/014-treasure-box/experiment-closeout.md)。默认不遍历 `experiments/`，仅在续做实验、复现或核对证据时按需打开对应报告。
+- 014 小瓜的百宝箱按[任务清单](specs/014-treasure-box/tasks.md)定位工作，背景只需查[实验收口评估](specs/014-treasure-box/experiment-closeout.md)。日常开发、排查和复审时，目录遍历、全文搜索和批量读取差异默认排除 `specs/014-treasure-box/experiments/` 和 `scripts/treasure_replay/`。仅在用户明确要求、续做或复现实验、核对证据或维护相关脚本时，按需读取对应文件或片段。
 - 开发流程：spec → plan（含 research、data-model、contracts、quickstart）→ tasks → 实现；每份 plan 须通过 Constitution Check
 
 ## 工程结构（计划，见 `specs/001-m0-foundation/plan.md`）
