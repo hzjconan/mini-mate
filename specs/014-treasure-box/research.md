@@ -1,8 +1,23 @@
 # Research · 已知依据与待验证问题
 
+## 按问题查证据
+
+从[任务清单](tasks.md)选任务，按[现行架构决策](contracts/capabilities.md#现行架构决策)解释下表。历史方案、替身测试、真机个案和正式放行各自记录。默认读结论即可，需要复算时再查[阶段索引](experiments/experiment-progress.md)或[逐次研究索引](experiments/research-history.md)。
+
+| 问题 | 可复用的结论与证据 |
+|---|---|
+| T030 是否已有选择器 | [T005d](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md) 验证替换与拒绝越权，[Phase 3](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已有受控播放和近期来源窗口。[默认 App 选择器](plan.md#phase-5-接线现状)仍只选新作。不要把探针通过视为普通点播已能随机重温。 |
+| 普通点播能否只等工具调用 | [RT-1](experiments/rt1-results.md) 的普通点播 24 次均直答，明确回忆独立合规 16/24。[路由新题](experiments/route-bg-results.md) 普通点播 75/96。两项条件不同，均不能替代 [C1](contracts/conversation.md#c1-路由与播放所有权) 的无工具信号、迟到和播出权验证。 |
+| 点名、缺失版本与猜谜 | [RT-2](experiments/rt2-results.md) 指定版本缺失时正确判空 28/60。[RT-3](experiments/rt3-results.md) 提供正确素材时复述关键词 18/18，未测真实找回或听感。按 [R7](#分支启用与集成验收参考) 和 [W3](quickstart.md#w3--首版端到端必测) 验证，不能拼接相似版本或提前泄露谜底。 |
+| 语义检索可否直接复用 | [Phase 0B](../../docs/handoffs/014-phase0b-treasure-retrieval-handoff.md) 与[人工字段实验](experiments/retrieval-results.md)未放行。R9 旧冻结失效，T005c 暂缓。[全量提示探索](../../docs/handoffs/014-llm-retrieval-probe-handoff.md)和[排序复核](experiments/llm-combined-v3-replay.md)只供研究。实验 P5 与产品 Phase 5 是两套编号。[R9–R11](#r9r11-检索与时序)只约束相应分支。 |
+| 为什么不用关键词或反复调提示 | [历史决策](experiment-closeout.md#已确认的架构决策)记录意图和候选判断对照。[采样、去重、分享与复述](experiment-closeout.md#证据如何改变实现)汇总 W1/W2、M1–M4、RT 系列。保留默认采样，靠来源、版本和 ID 做硬校验；[P02](../../docs/issues/007-treasure-retelling-duplicates.md) 的语义重复仍存在。 |
+| 自动收藏从哪一版接入 | [原倾听方案](../../docs/handoffs/014-phase4-treasure-listening-handoff.md)与[4B 隔离验收](../../docs/handoffs/014-phase4b-treasure-collection-handoff.md)为历史路径。[4C 日常库](../../docs/handoffs/014-phase4-shared-library-handoff.md)保留持久关联能力。[4D 个人版](../../docs/handoffs/014-phase4d-personal-handoff.md)采用评分加独立提取，下节有数值和限制。 |
+| 用户实际改了哪些要求 | [4D 首轮](../../docs/handoffs/014-phase4d-personal-handoff.md#首轮真机反馈)保留失败记录。后续 [P07](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)保留接话前的有效终稿，[口头取消](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)改为单件停用。[R05–R06](../../docs/handoffs/014-r05-treasure-stop-last-handoff.md)处理刚播放的新作禁讲，另见[问题 006](../../docs/issues/006-treasure-stop-last-reference.md)。 |
+| 需要复现哪批实验 | [Phase 0 探针](../../docs/handoffs/014-phase0-treasure-probe-handoff.md)与[探针契约](contracts/probe.md)说明样本和判定。[去重](experiments/research-history.md#去重探索收尾)、[隐私筛查](experiments/research-history.md#娱乐素材隐私筛查)、[原创需求变化](experiments/research-history.md#原创需求变更与证据边界)、[检索](experiments/research-history.md#检索先行的实验分支)按主题进入。现阶段不自动重跑。 |
+
 ## 4D 实验结论与下一步
 
-2026-12-16 用户确认 P01、[P07 接话](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)和[同场取消后继续分享](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)通过。[P02 重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)未通过，按已知问题暂缓。个人 Debug 首版收口。最后一次工程回归定向 367 项、全包 1261 项通过，Debug 和 Release 构建成功。不能据此推算四类作品成功率或放行生产路径。下一步从 T030 合成快照开始。
+2026-12-16 用户确认 P01、[P07 接话](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)和[同场取消后继续分享](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)通过。[P02 重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)未通过，按已知问题暂缓。个人 Debug 首版收口。最后一次工程回归定向 367 项、全包 1261 项通过，Debug 和 Release 构建成功。不能据此推算四类作品成功率或放行生产路径。原 T028、T029 的历史结果按各自当时的方案理解，现行路径的完整 Q2 与 Q4/R4 见[正式验收待办](tasks.md#正式验收待办)。
 
 个人试用采用[按作品停用决议](../../docs/handoffs/014-phase4d-work-disable-handoff.md)。P03、P04、P10 的反馈说明整场限制会影响后续分享。按前后文解析口语指代交给同一已授权模型，合成回放只验证工程边界，未测真实模型准确率。
 
@@ -17,11 +32,13 @@
 
 **4D-1P 离线核查已完成。** C2 达到 40 分且有正文轮号标注的 38 次完整分享里，若再发所有用户轮，14 次会带入个人事实轮。若只发最后一轮，20 次会漏掉必要内容。临时库验证了普通整理回包中的标记可经摘要或事实进入新会话和备份。未发生二次外发。
 
-**遗忘范围已明确。** 个人版沿用 [FR-10](spec.md)。“别记这个”取消百宝箱收藏，不联动删除或改写 004 的原话、摘要和长期事实。普通记忆继续按原规则管理。最近两次会话摘要的上限不适用于长期事实，仍须防止作品情节被当成真实经历。
+**取消与遗忘范围。** 按[当前 FR-10](spec.md#us4--这个别再讲了p1所有持久化功能的发布前提)，4D 口头“别记这个”仍可提取合格作品并保存为停用，不再撤销整场收藏。关闭功能或授权才会阻止后续提取，已发请求无法收回。停用、恢复与手动删除不联删普通记录、摘要或长期事实。最近两次会话摘要的上限不适用于长期事实，仍须防止作品情节被当成真实经历。
 
 **独立提取仅供 Debug 个人试用。** 按[现行决策](contracts/capabilities.md#现行架构决策)，个人版允许本次获准的用户终稿包含普通闲聊。采用既有 M2 和 4D-1S 预筛正例 21/22 作为试用依据，未测串联成功率。[M2 混合对照](experiments/m2-results.md)的 8 道故事题各两轮，15/16 只选正文，1/16 漏收，0/16 选入闲聊，含原创等字段严格命中 13/16。[4D-1S 独立诊断](../../scripts/treasure_replay/split4d/positive.md)第 10 题预先排除了普通事实。两者都不能给出新版协议在五轮混合输入下的成功概率。
 
 ## Phase 4D-1C2 精简提示
+
+以下 4D-1 系列和 4D-2 草案保留各轮当时的判断。后续个人版试用决定见[4D 现状](#4d-实验结论与下一步)，不把当时的建议视为开工任务。
 
 [两轮同批对照](experiments/discovery-c2-results.md)在 40 分时完整命中 C 53/56、C2 54/56，普通聊天均无误触，触发决定均有 4/60 题跨轮变化。历史 C 曾达到 55/56。精简版每次少 33 个输入 Token，未证明净质量改善或任何单句的作用。C2 三种受限样本两轮全得 100 分，复测两例禁存或撤回关键词进入普通事实。保留候选，暂不替换。发现分数不授予发送权限。
 
@@ -177,6 +194,8 @@ R4、R5 先写失败用例，再用实际实现验证。不得用模型自评代
   - **真机缺口**：R0（同机关闭新路径 vs 开启路径实时语音笑话对比与延迟核验）、R1（实时语音无工具随机重温人工盲评）与 R3（真实语音表达自然度）仍待真机实测补采，本次离线核验不以替身测试宣称 R0/R1/R3 通过。
 
 ### Phase 4 · T028 / T029 隔离核验（2026-12-15，待用户验收）
+
+**历史快照。** 本节和下节 4B 记录早期隔离验证，当时的“下一步”和“待验收”均按当时版本理解。当前范围见[个人版收口](tasks.md#phase-4-个人-debug-已收口)。
 
 运行 ID `P4-local-20261215-mQ0RqiNF`。业务基线 `2208cbd`，执行时 HEAD 更新至 `6118303`，增量只涉及工作流。macOS 上 Swift Testing 使用注入时钟、脚本实时会话、合成转写、记录型文本替身、独立内存库及临时 SwiftData 磁盘库。专项过滤 `Treasure|MemoryMaintenance|MemoryArchive` 共 188 项通过（53 + 135），跳过和已知问题均为 0。
 

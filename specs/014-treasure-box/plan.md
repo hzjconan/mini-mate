@@ -1,5 +1,16 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## Phase 5 接线现状
+
+以 2026-12-16 的 `main` 为起点。先看[任务依赖](tasks.md)和[现行架构决策](contracts/capabilities.md#现行架构决策)。以下是 T030 需要核对的真实边界。
+
+| 位置 | 已有行为与缺口 |
+|---|---|
+| [AppComposition](../../App/MiniMate/AppComposition.swift) → [TreasureFinalBridge](../../Packages/MiniMateKit/Sources/MMMemory/TreasureFinalBridge.swift) | Debug 授权后使用 `independent(threshold: 40)`，入库策略版本为 `final-c2-x-v1-40`。Release 未启用该路径。旧 inline 仅供对照。 |
+| [TreasureCapabilities 与 TreasurePolicyHost](../../Packages/MiniMateKit/Sources/MMCore/Treasure/TreasureCapabilities.swift) | App 默认播放能力仍为 `disabledBaseline`，选择器始终返回 `.fresh`。现有 `evaluateRecall` 和 `filterAllowedCandidates` 已做候选过滤和播前核验。检查 [isEligibleForAutomaticRecall](../../Packages/MiniMateKit/Sources/MMCore/Treasure/TreasureTypes.swift) 要求的策略版本相等条件。默认播放版本 `phase2-baseline-v1` 与 4D 入库版本不同。须验证匹配版本可达、过期版本被拒，不能靠去掉校验让旧作入池。 |
+| [实时引擎](../../Packages/MiniMateKit/Sources/MMConversation/RealtimeTextConversationEngine.swift) → [引擎测试](../../Packages/MiniMateKit/Tests/MMConversationTests/TreasurePlaybackEngineTests.swift) | 从 `resolveTreasureRecall` 追到 `recordTreasureFirstAudibleDeliveryIfNeeded`。区分请求未到、候选被过滤、抽中新作、播放被取消。首音登记与完整交付分别验证，保留无双播、迟到退让和在播撤销。 |
+| [存储与关联](contracts/storage.md#共同经历与作品) | 作品 ID、修订、来源和权限是事实依据。4D 独立提取不建立新的摘要关联，不能要求每件可重温作品都带关联。P02 不同 ID 的同梗仍可能绕过近期窗口。 |
+
 ### 4D 个人 Debug 试用
 
 引擎在隔离前登记权限指令，桥接层配对终稿后按序插入独立提取输入。权限行不参与普通整理或证据引用。复用 K2 的授权与证据检查，通过后在原事务内逐件收紧保存权限。用合成回放核对前后置限制和同会话后续作品。
@@ -9,6 +20,8 @@
 [P07](quickstart.md#p07-改谜底) 用合成流分别验证等待回答、合并分轮、思考中接话和播报中打断。仅独立提取按 [S1](contracts/storage.md#s1-输入与隔离) 保留接话前明确归属的终稿。旧监听和 inline 仍排除打断轮。
 
 ### 4C-2 既有范围
+
+以下为切换到独立提取之前的 inline 路径，保留作对照。
 
 Debug 改用日常库，复用一次普通 final，增加独立关联表和同事务清理。无依赖、无第二次外发，使用合成测试及旧十模型库升级核验，遵循下文宪章检查。Release 不自动收藏。
 
