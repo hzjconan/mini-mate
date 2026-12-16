@@ -7444,6 +7444,10 @@ private extension EngineActor {
                 in: snapshot,
                 suppressedTreasureIDs: suppressedTreasureIDs
             ) {
+                guard item.revision == stored.revision else {
+                    await enqueueTreasureOwnedText("刚才那版已经改过啦。", emotion: .gentle, turnID: turnID)
+                    return
+                }
                 runtimes[turnID]?.treasureReservation = TreasurePlayReservation(
                     playID: playID,
                     turnID: turnID,

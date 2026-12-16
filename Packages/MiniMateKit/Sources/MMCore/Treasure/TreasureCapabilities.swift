@@ -207,6 +207,8 @@ public struct TreasureSelectableCandidate: Sendable, Equatable {
     public let createdAt: Date
     public let lastUsedAt: Date?
     public let derivedTier: TreasureTier
+    /// 珍视和共同引用会覆盖展示层级，抽样只看明确的喜欢记录。
+    public let isUserLiked: Bool
 
     public init(
         key: TreasureCandidateKey,
@@ -216,7 +218,8 @@ public struct TreasureSelectableCandidate: Sendable, Equatable {
         allowAdaptation: Bool,
         createdAt: Date,
         lastUsedAt: Date?,
-        derivedTier: TreasureTier
+        derivedTier: TreasureTier,
+        isUserLiked: Bool = false
     ) {
         self.key = key
         self.kind = kind
@@ -226,6 +229,7 @@ public struct TreasureSelectableCandidate: Sendable, Equatable {
         self.createdAt = createdAt
         self.lastUsedAt = lastUsedAt
         self.derivedTier = derivedTier
+        self.isUserLiked = isUserLiked
     }
 }
 
@@ -819,7 +823,8 @@ public enum TreasurePolicyHost {
                 allowAdaptation: adaptationAllowedKeySet.contains(key),
                 createdAt: item.createdAt,
                 lastUsedAt: item.lastUsedAt,
-                derivedTier: item.derivedTier
+                derivedTier: item.derivedTier,
+                isUserLiked: item.isUserLiked
             )
         }
         let projectedDeliveries = projectRelevantDeliveries(

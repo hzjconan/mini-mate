@@ -4,6 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- [014 Phase 5 基础抽样](handoffs/014-phase5-treasure-sampling-handoff.md) 已验收 T030 和 T031 普通抽样。合成库存经过真实宿主和引擎，重听核对已播修订。下一步 5A 真机试用。T031 找回、T032 挑战、T033 真实跨会话验收仍待办，R9 未放行。
+
 - `[014 Phase 4]` 个人 Debug 倾听与收藏已收口。[按作品停用](handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)在同一会话取消 A 后继续收藏 B，用户复测通过。[P02](issues/007-treasure-retelling-duplicates.md) 同义重讲可能生成独立副本，停用状态不会自动覆盖其他 ID。正式 Q2 和 Q4/R4 见[独立待办 T028a、T029a](../specs/014-treasure-box/tasks.md#正式验收待办)，Release 自动收藏保持关闭。
 
 - `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，未放行生产接入。

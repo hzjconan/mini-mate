@@ -360,6 +360,7 @@ struct TreasurePlaybackEngineTests {
         title: String = "企鹅笑话",
         body: String = "第一句企鹅走路摇摇摆摆。第二句企鹅滑了一跤哈哈大笑。",
         policy: RecallPolicy = .automatic,
+        assessmentStrategyVersion: String = "phase3-v1",
         at date: Date
     ) throws -> TreasureItemSnapshot {
         let outcome = try store.saveTreasure(
@@ -376,7 +377,7 @@ struct TreasurePlaybackEngineTests {
                 sourceSessionID: fixedUUID(250),
                 sourceTurnIDs: [fixedUUID(251)],
                 sourceExcerpt: "用户讲过企鹅笑话",
-                assessmentStrategyVersion: "phase3-v1"
+                assessmentStrategyVersion: assessmentStrategyVersion
             ),
             expectedLibraryVersion: nil,
             at: date
@@ -3858,6 +3859,122 @@ extension TreasurePlaybackEngineTests {
 }
 
 extension TreasurePlaybackEngineTests {
+    private static let samplingVersion = "final-c2-x-v1-40"
+
+    private func samplingCapabilities(
+        clock: TreasureTestClock, version: String, calls: OSAllocatedUnfairLock<Int>
+    ) -> TreasureCapabilities {
+        TreasureCapabilities(
+            strategyVersion: version, clock: clock, nextBucketSample: { 80 }, nextSelectionSample: { 0 },
+            trigger: { _ in .skip }, extract: { _ in [] }, assess: { _ in nil },
+            select: { input in
+                calls.withLock { $0 += 1 }
+                return TreasureRecallSampler.select(input)
+            }
+        )
+    }
+
+    @Test(arguments: [("final-c2-x-v1-40", true), ("phase2-baseline-v1", true), ("final-c2-x-v1-40", false)])
+    func phase5OrdinarySampling(version: String, tagged: Bool) async throws {
+        let clock = TreasureTestClock()
+        let db = try MemoryStore(inMemory: true)
+        let old = try seedJokeItem(in: db, id: fixedUUID(221), body: "企鹅走钢丝。",
+                                   assessmentStrategyVersion: Self.samplingVersion,
+                                   at: clock.now.addingTimeInterval(-30 * 86_400))
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let caps = samplingCapabilities(clock: clock, version: version, calls: calls)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge) {
+            session, tts, collector, _ in
+            let fresh = "小鸭子过河。"
+            try await speak("讲个笑话", response: (tagged ? "<cmd:treasure>" : "") + fresh,
+                            session: session, collector: collector)
+            let snapshot = try db.treasureSnapshot()
+            let replay = tagged && version == Self.samplingVersion
+            #expect(calls.withLock { $0 } == (replay ? 1 : 0))
+            #expect(tts.synthesizedSentences == [replay ? old.body : fresh])
+            guard tagged else {
+                #expect(snapshot.deliveries.isEmpty)
+                return
+            }
+            try #require(snapshot.deliveries.count == 1)
+            let first = try #require(snapshot.deliveries.first)
+            #expect(first.completed)
+            #expect(first.source == (replay ? .userRetell : .fresh))
+            #expect(first.primaryTreasureID == (replay ? old.id : nil))
+            #expect(first.sourceRefs == (replay ? [TreasureSourceRef(treasureID: old.id, revision: old.revision)] : []))
+            guard replay else { return }
+
+            // 即使有另一条已冷却的作品，上次刚复述过也要换新。
+            _ = try seedJokeItem(in: db, id: fixedUUID(222), body: "小猫上班。",
+                                 assessmentStrategyVersion: version, at: clock.now.addingTimeInterval(-21 * 86_400))
+            clock.advance(by: 1)
+            try await speak("讲个笑话", response: "<cmd:treasure>" + fresh, session: session, collector: collector)
+            #expect(calls.withLock { $0 } == 1)
+            #expect(tts.synthesizedSentences == [old.body, fresh])
+            let next = try db.treasureSnapshot().deliveries.filter { $0.playID != first.playID }
+            #expect(next.count == 1 && next.first?.source == .fresh && next.first?.completed == true)
+        }
+    }
+
+    enum RepeatChange: CaseIterable, Sendable { case sameRevision, corrected, disabled, deleted }
+
+    @Test(arguments: RepeatChange.allCases)
+    func phase5RepeatStoredRevision(change: RepeatChange) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let old = try seedJokeItem(in: db, id: fixedUUID(223), body: "企鹅走钢丝。",
+                                   assessmentStrategyVersion: Self.samplingVersion,
+                                   at: clock.now.addingTimeInterval(-30 * 86_400))
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let caps = samplingCapabilities(clock: clock, version: Self.samplingVersion, calls: calls)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge) {
+            session, tts, collector, _ in
+            try await speak("讲个笑话", response: "<cmd:treasure>新作。", session: session, collector: collector)
+            try #require(tts.synthesizedSentences == [old.body])
+            try #require(db.treasureSnapshot().deliveries.first?.completed == true)
+            clock.advance(by: 1)
+            switch change {
+            case .sameRevision, .disabled:
+                let updated = try db.updateTreasureRecallPolicy(
+                    id: old.id, policy: change == .disabled ? .disabled : .explicitOnly,
+                    expectedLibraryVersion: nil, at: clock.now
+                )
+                try #require(updated.revision == old.revision)
+            case .deleted:
+                try db.deleteTreasure(id: old.id, expectedLibraryVersion: nil)
+            case .corrected:
+                let edit = TreasureSaveRequest(
+                    kind: .joke, title: old.title, body: "企鹅滑冰。", sourceSessionID: old.sourceSessionID,
+                    sourceTurnIDs: [fixedUUID(252)], sourceExcerpt: "更正为企鹅滑冰。",
+                    assessmentStrategyVersion: Self.samplingVersion, correctionTargetID: old.id
+                )
+                let outcome = try db.saveTreasure(edit, expectedLibraryVersion: nil, at: clock.now)
+                guard case .corrected(let updated, _) = outcome else {
+                    Issue.record("Expected a correction")
+                    return
+                }
+                try #require(updated.id == old.id && updated.revision == old.revision + 1)
+            }
+            let before = try db.treasureSnapshot().deliveries.count
+            try await speak("再讲一遍", session: session, collector: collector)
+            let repeated = Array(tts.synthesizedSentences.dropFirst())
+            switch change {
+            case .sameRevision: #expect(repeated == [old.body])
+            case .corrected: #expect(repeated == ["刚才那版已经改过啦。"])
+            case .disabled, .deleted:
+                #expect(repeated.joined().contains("已经停用"))
+                #expect(!repeated.joined().contains(old.body))
+            }
+            let after = try db.treasureSnapshot().deliveries.count
+            #expect(after == before + (change == .sameRevision ? 1 : 0))
+            #expect(calls.withLock { $0 } == 1)
+        }
+    }
+
     @Test func finalCollectionRecallRequiresModelEvidence() {
         let id = UUID(), now = Date()
         let request = TreasureRecallRequest.ordinary(kind: .joke, forceFresh: false)
