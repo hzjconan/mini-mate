@@ -286,6 +286,7 @@ struct TreasurePlaybackEngineTests {
         failRecordDelivery: OSAllocatedUnfairLock<Bool>? = nil,
         listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)? = nil,
         finalCollectionActive: (@Sendable (UUID) -> Bool)? = nil,
+        requiresModelRecall: Bool = false,
         expectPermission: (@Sendable (UUID, UUID, String) -> Bool)? = nil,
         restrictCollection: (@Sendable (UUID, RecallPolicy) -> Bool)? = nil,
         markTurnIsolated: (@Sendable (UUID) -> Void)? = nil,
@@ -347,6 +348,7 @@ struct TreasurePlaybackEngineTests {
             selectionTimeout: selectionTimeout,
             listening: listening,
             finalCollectionActive: finalCollectionActive,
+            requiresModelRecall: requiresModelRecall,
             expectPermission: expectPermission,
             restrictCollection: restrictCollection,
             markTurnIsolated: markTurnIsolated
@@ -1799,6 +1801,8 @@ struct TreasurePlaybackEngineTests {
         store: MemoryStore, clock: TreasureTestClock, capabilities: TreasureCapabilities,
         tts: RecordingTTSProvider = RecordingTTSProvider(),
         finalBridge: TreasureFinalBridge? = nil,
+        requiresModelRecall: Bool = false,
+        configurePlayback: (inout TreasurePlaybackDependencies) -> Void = { _ in },
         run: (TreasureScriptedSession, RecordingTTSProvider, EventCollector, RealtimeTextConversationEngine) async throws -> Void
     ) async throws {
         let isEnabled = OSAllocatedUnfairLock(initialState: true)
@@ -1852,7 +1856,7 @@ struct TreasurePlaybackEngineTests {
             recording = nil
             listening = nil
         }
-        let deps = makeMemoryBridge(
+        var deps = makeMemoryBridge(
             store: store,
             clock: clock,
             isEnabled: isEnabled,
@@ -1861,9 +1865,11 @@ struct TreasurePlaybackEngineTests {
             controlCoordinator: coordinator,
             listening: listening,
             finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
+            requiresModelRecall: requiresModelRecall,
             expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
             restrictCollection: { finalBridge?.restrict(session: $0, limit: $1) == true }
         )
+        configurePlayback(&deps)
         let session = TreasureScriptedSession()
         let engine = RealtimeTextConversationEngine(
             audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
@@ -3860,6 +3866,175 @@ extension TreasurePlaybackEngineTests {
 
 extension TreasurePlaybackEngineTests {
     private static let samplingVersion = "final-c2-x-v1-40"
+
+    #if DEBUG
+    @Test func phase5aCurrentTurnPreviewKeepsRecognitionOutOfSharedDiagnostics() async throws {
+        let clock = TreasureTestClock()
+        let db = try MemoryStore(inMemory: true)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        let preview = ConversationTurnPreview()
+        let report = TreasureRecallReport(mode: .preferReplay)
+        let caps = report.mode.makeCapabilities(strategyVersion: bridge.strategyVersion, clock: clock)
+        let question = "给我讲个故事"
+        let reply = "<user:calm><cmd:treasure><emo:gentle>合成回答。"
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+                                       requiresModelRecall: true, configurePlayback: {
+            $0.recallReport = report
+            $0.turnPreview = preview
+        }) { session, _, collector, engine in
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.userTranscript("给我", isFinal: false))
+            session.emit(.userTranscript(question, isFinal: true))
+            session.emit(.textDelta("<user:calm><cmd:tre"))
+            session.emit(.textDelta("asure><emo:gentle>合成回答。"))
+            session.emit(.responseDone)
+            try #require(await waitUntil { collector.speechEndedCount == 1 })
+            let protected = try #require(await engine.currentDiagnostics().recentTurns.first)
+            #expect(protected.userTranscript.isEmpty && protected.rawAssistantText.isEmpty)
+            #expect(protected.assistantText.isEmpty && protected.commandTags.isEmpty)
+            let local = preview.turn(protected.id)
+            #expect(local?.transcript == question)
+            #expect(local?.isFinal == true)
+            #expect(local?.modelOutput == reply)
+            #expect(local?.commands == [.treasure])
+            #expect(report.signalLines.first?.contains("标记已收到") == true)
+            try await speak("普通合成输入", response: "第二次合成回答。", session: session, collector: collector)
+            let next = try #require(await engine.currentDiagnostics().recentTurns.first)
+            #expect(preview.turn(next.id)?.transcript == "普通合成输入")
+            #expect(preview.turn(next.id)?.modelOutput == "<emo:playful>第二次合成回答。")
+            #expect(preview.turn(next.id)?.commands.isEmpty == true)
+            #expect(report.signalLines.first?.contains("未收到标记") == true)
+            #expect(preview.turn(protected.id)?.transcript == question)
+        }
+        #expect(preview.isEmpty)
+        let empty = TreasureRecallReport(mode: .normal, previous: report)
+        let later = TreasureRecallReport(mode: .normal, previous: empty)
+        #expect(later.lines.isEmpty)
+        #expect(later.previousLines == report.signalLines)
+        #expect(later.previousLines.count == 2)
+        for secret in [question, "合成回答", "普通合成输入", "<cmd:treasure>"] {
+            #expect(!later.previousLines.joined().contains(secret))
+        }
+    }
+
+    @Test func phase5aStoryTrialExplainsDirectAndStoredPlayback() async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let stories = ["小树长出一颗星星。", "雨伞给山戴了帽子。", "风把月亮吹成小船。"]
+        for (index, story) in stories.enumerated() {
+            let id = fixedUUID(UInt8(index + 1))
+            _ = try db.saveTreasure(.init(id: id, kind: .story, title: "合成标题\(index)", body: story,
+                sourceSessionID: fixedUUID(240), sourceTurnIDs: [id], sourceExcerpt: story,
+                assessmentStrategyVersion: bridge.strategyVersion), expectedLibraryVersion: nil,
+                at: clock.now.addingTimeInterval(-Double(index + 1)))
+        }
+        let report = TreasureRecallReport(mode: .preferReplay)
+        let caps = TreasureRecallTrial.preferReplay.makeCapabilities(
+            strategyVersion: bridge.strategyVersion, clock: clock, nextSelectionSample: { 0 })
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+                                       requiresModelRecall: true, configurePlayback: { $0.recallReport = report }) {
+            session, tts, collector, _ in
+            try await speak("讲个故事", response: "新故事。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences == ["新故事。"])
+            #expect(try db.treasureSnapshot().deliveries.isEmpty)
+            #expect(report.lines.first?.contains("未收到点播信号") == true)
+            try await speak("讲个故事", response: "<cmd:treasure>新故事。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences == ["新故事。", stories[2]])
+            #expect(report.lines.first?.contains("短故事") == true)
+            #expect(report.lines.first?.contains("可用 3") == true)
+            #expect(report.lines.first?.contains("复述完成") == true)
+            clock.advance(by: 1)
+            try await speak("讲个故事", response: "<cmd:treasure>换新。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences.last == "换新。")
+            #expect(report.lines.first?.contains("强制换新") == true)
+            #expect(report.lines.count == 3)
+            let diagnostics = report.lines.joined()
+            for secret in stories + ["合成标题", "讲个故事", "新故事。", fixedUUID(3).uuidString] {
+                #expect(!diagnostics.contains(secret))
+            }
+        }
+    }
+
+    enum RecallSignalOrder: CaseIterable, Sendable { case tagFirst, tagLast, toolFirst, toolLast }
+
+    @Test(arguments: RecallSignalOrder.allCases, ["", " \t\n　"])
+    func phase5aEmptyFinalCannotAuthorizeRecall(order: RecallSignalOrder, blank: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let old = try seedJokeItem(in: db, id: fixedUUID(226), body: "企鹅走钢丝。",
+                                   assessmentStrategyVersion: Self.samplingVersion, at: clock.now)
+        let caps = TreasureRecallTrial.preferReplay.makeCapabilities(strategyVersion: Self.samplingVersion,
+                                                                    clock: clock)
+        let report = TreasureRecallReport(mode: .preferReplay)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, requiresModelRecall: true,
+                                       configurePlayback: { $0.recallReport = report }) {
+            session, tts, collector, engine in
+            for turn in 1...2 {
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                try #require(await waitUntil { collector.events.filter { $0 == .userSpeechStarted }.count == turn })
+                let id = try #require(await engine.activeTurnIDForTesting())
+                let generation = await engine.currentTreasureTurnGenerationForTesting()
+                let signal = TreasureToolSignal(turnID: id, generation: generation,
+                    intent: .recall(.ordinary(kind: .joke, forceFresh: false)), receivedAt: clock.now)
+                if order == .tagFirst { session.emit(.textDelta("<cmd:treasure>")) }
+                if order == .toolFirst { await engine.deliverTreasureToolSignalForTesting(signal) }
+                session.emit(.userTranscript(blank, isFinal: true))
+                try #require(await waitUntil {
+                    collector.events.filter { $0 == .userTranscript(blank, isFinal: true) }.count == turn
+                })
+                if order == .tagLast { session.emit(.textDelta("<cmd:treasure>")) }
+                if order == .toolLast { await engine.deliverTreasureToolSignalForTesting(signal) }
+                if turn == 2 { session.emit(.userTranscript("讲个笑话", isFinal: true)) }
+                session.emit(.textDelta("正常直答。"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { collector.speechEndedCount == turn })
+                let line = try #require(report.result(for: id))
+                let tagged = order == .tagFirst || order == .tagLast
+                #expect(line.contains(tagged ? "标记已收到" : "未收到标记"))
+                #expect(line.contains("工具已收到") == !tagged)
+                if turn == 1 {
+                    #expect(line.contains("缺有效终稿"))
+                    #expect(tts.synthesizedSentences == ["正常直答。"])
+                    #expect(try db.treasureSnapshot().deliveries.isEmpty)
+                } else {
+                    #expect(tts.synthesizedSentences == ["正常直答。", old.body])
+                    #expect(try db.treasureSnapshot().deliveries.map(\.primaryTreasureID) == [old.id])
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func phase5aSamplingWithoutCollectionRequiresModelSignal(hasBridge: Bool) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        let old = try seedJokeItem(in: db, id: fixedUUID(225), body: "企鹅走钢丝。",
+                                   assessmentStrategyVersion: bridge.strategyVersion,
+                                   at: clock.now.addingTimeInterval(-10))
+        let caps = TreasureRecallTrial.preferReplay.makeCapabilities(strategyVersion: bridge.strategyVersion,
+                                                                    clock: clock)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps,
+                                       finalBridge: hasBridge ? bridge : nil, requiresModelRecall: true) {
+            session, tts, collector, _ in
+            try await speak("讲个笑话", response: "正常直答。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences == ["正常直答。"])
+            #expect(try db.treasureSnapshot().deliveries.isEmpty)
+            try await speak("讲个笑话", response: "<cmd:treasure>别播直答。", session: session, collector: collector)
+            #expect(tts.synthesizedSentences == ["正常直答。", old.body])
+            let snapshot = try db.treasureSnapshot()
+            try #require(snapshot.deliveries.count == 1)
+            let played = try #require(snapshot.deliveries.first)
+            #expect(played.primaryTreasureID == old.id && played.completed)
+            #expect(played.startedAt == clock.now)
+            #expect(snapshot.items.first?.lastUsedAt == clock.now)
+        }
+    }
+    #endif
 
     private func samplingCapabilities(
         clock: TreasureTestClock, version: String, calls: OSAllocatedUnfairLock<Int>

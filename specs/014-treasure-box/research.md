@@ -2,11 +2,13 @@
 
 ## 按问题查证据
 
+**5A 真机反馈与回归。** 用户在优先复述档说「给我讲个故事」，百宝箱报告“未收到点播信号”，该轮未进入抽样。右下角入口保留一轮却显示“未转写轮次”。历史核对确认：842cd55、862ab08 的普通转写可见，d656fda 起只要装配倾听回调就清空通用诊断快照的双向文字与命令，e55a9ca 的日常 Debug 也受影响。截图不能确认模型原文是否包含标记。按[补充执行单](../../docs/handoffs/014-phase5a-treasure-signal-handoff.md)分开核对本机识别文字、模型原文、解析标记与选播。新版 Debug 提示以旧版可选标记为对照，将“短故事”表述为“故事”，明确正反例和输出位置。两处修改一起试用，不将结果单独归因于去掉“短”字。用户随后确认新版 Debug 有重温成功案例，另一次普通故事点播的模型原文和标签可见，报告显示上次同类已复述，故强制换新。2026-12-16 确认 5A 个人版收口。没有完整分母，模型遵循率待独立实测。
+
 从[任务清单](tasks.md)选任务，按[现行架构决策](contracts/capabilities.md#现行架构决策)解释下表。历史方案、替身测试、真机个案和正式放行各自记录。默认读结论即可，需要复算时再查[阶段索引](experiments/experiment-progress.md)或[逐次研究索引](experiments/research-history.md)。
 
 | 问题 | 可复用的结论与证据 |
 |---|---|
-| T030 是否已有选择器 | [T005d](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md) 验证替换与拒绝越权，[Phase 3](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已有受控播放和近期来源窗口。[默认 App 选择器](plan.md#phase-5-接线现状)仍只选新作。不要把探针通过视为普通点播已能随机重温。 |
+| T030 是否已有选择器 | [T005d](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md) 验证替换与拒绝越权，[Phase 3](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已有受控播放和近期来源窗口。[Phase 5 基础抽样](../../docs/handoffs/014-phase5-treasure-sampling-handoff.md)已通过合成快照和引擎测试。5A 只在个人 Debug 注入，真实跨会话完整验收留 T033。不要把探针通过视为普通点播已能随机重温。 |
 | 普通点播能否只等工具调用 | [RT-1](experiments/rt1-results.md) 的普通点播 24 次均直答，明确回忆独立合规 16/24。[路由新题](experiments/route-bg-results.md) 普通点播 75/96。两项条件不同，均不能替代 [C1](contracts/conversation.md#c1-路由与播放所有权) 的无工具信号、迟到和播出权验证。 |
 | 点名、缺失版本与猜谜 | [RT-2](experiments/rt2-results.md) 指定版本缺失时正确判空 28/60。[RT-3](experiments/rt3-results.md) 提供正确素材时复述关键词 18/18，未测真实找回或听感。按 [R7](#分支启用与集成验收参考) 和 [W3](quickstart.md#w3--首版端到端必测) 验证，不能拼接相似版本或提前泄露谜底。 |
 | 语义检索可否直接复用 | [Phase 0B](../../docs/handoffs/014-phase0b-treasure-retrieval-handoff.md) 与[人工字段实验](experiments/retrieval-results.md)未放行。R9 旧冻结失效，T005c 暂缓。[全量提示探索](../../docs/handoffs/014-llm-retrieval-probe-handoff.md)和[排序复核](experiments/llm-combined-v3-replay.md)只供研究。实验 P5 与产品 Phase 5 是两套编号。[R9–R11](#r9r11-检索与时序)只约束相应分支。 |

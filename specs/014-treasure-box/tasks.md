@@ -2,13 +2,13 @@
 
 ## 当前工作
 
-**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，下一步 5A 真机试用。** 开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
+**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，5A 个人版已验收，下一步 5B 空闲自动整理与收藏。** 开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
 
 ### Phase 4 个人 Debug 已收口
 
 2026-12-16 用户确认 P01、[P07 接话](../../docs/handoffs/014-phase4d-interrupted-final-handoff.md#p07-验收结论)和[同场取消后继续分享](../../docs/handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)通过。[P02 重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)未通过，按已知问题暂缓。
 
-T025–T029 按个人版实际交付范围验收。完整 Q2、Q4/R4 分别保留为[正式验收待办](#正式验收待办) T028a 和 T029a。两项不阻塞 T030，T033 仍须等待 T029a。Release 自动收藏保持关闭。
+T025–T029 按个人版实际交付范围验收。完整 Q2、Q4/R4 分别保留为[正式验收待办](#正式验收待办) T028a 和 T029a。两项不阻塞 T030，T033 仍须等待 T029a。4D 期间 Release 自动收藏保持关闭。5A 个人版见下文。
 
 ### 4C-2 既有范围
 
@@ -118,7 +118,7 @@ T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身�
 
 ## Phase 5 · US3 重温与挑战（FR-07–09，依赖 T013，先用合成快照，启用前核 R7）
 
-**[T030 与 T031 基础抽样](../../docs/handoffs/014-phase5-treasure-sampling-handoff.md)已通过合成快照和引擎测试，待 5A 真机试用。** 首版的[普通点播随机重温、点名找回、猜谜挑战](spec.md#us3--你还记得那个鸡蛋吗p1)分别验收。核对 [C2 选择与查重](contracts/conversation.md#c2-选择与查重)和 [K3 权限表](contracts/capabilities.md#k3-收藏和使用分权)。这里的 C2 是播放规则，4D 的 C2 是收藏发现提示，40 分只决定是否值得进一步提取。
+**[T030 与 T031 基础抽样](../../docs/handoffs/014-phase5-treasure-sampling-handoff.md)已通过合成快照和引擎测试，5A 个人版已收口。** 首版的[普通点播随机重温、点名找回、猜谜挑战](spec.md#us3--你还记得那个鸡蛋吗p1)分别验收。核对 [C2 选择与查重](contracts/conversation.md#c2-选择与查重)和 [K3 权限表](contracts/capabilities.md#k3-收藏和使用分权)。这里的 C2 是播放规则，4D 的 C2 是收藏发现提示，40 分只决定是否值得进一步提取。
 
 先读[现行架构决策](contracts/capabilities.md#现行架构决策)。在具备实测合格的端侧 AI 前，不用本地词表、正则或句式推断语义。模型能力必须可替换，宿主负责权限、来源、版本、取消和播出权。依赖模型的新设计先核对[宪章 III](../../.specify/memory/constitution.md#iii-度量先于假设)和[证据索引](research.md#按问题查证据)。历史报告中的“下一步”仅代表当时的建议。
 
@@ -128,7 +128,8 @@ T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身�
 | T030a、T030b → T031 检索注入 | [R9–R11](contracts/retrieval.md) 分别约束检索、提示和本轮生效。R9 未通过，旧冻结不复用。按对应任务依赖推进，不自动重跑历史实验。 |
 | T032 和 T033 | 题面、提示和揭晓见 [C3](contracts/conversation.md#c3-互动规则)。实际启用前核 [R7](research.md#分支启用与集成验收参考)。T033 依赖 T023、T029a、T031、T032，按 [Q3 与 W3](quickstart.md#q3--us3)验证真实入库后新会话的普通点播。点名复述、手工传入正确 ID 或只验证选择器均不能替代该路径。 |
 
-[接线与代码入口](plan.md#phase-5-接线现状)列出了默认选择器、策略版本和已覆盖的分支。
+- [x] 5A 个人版[持久化收藏偏好和普通重温](../../docs/handoffs/014-phase5a-treasure-device-handoff.md)、[点播标记与本机预览](../../docs/handoffs/014-phase5a-treasure-signal-handoff.md)。用户确认重温有成功案例，连续同类强制换新符合预期。保留 T031 找回与 T033 完整验收。
+- [ ] 5B 兑现[空闲自动整理](../../docs/handoffs/014-phase4-shared-library-handoff.md#p01)。留在形象页即可整理和收藏，无需点齿轮。手动触发限 Debug。验证长停顿续讲、跨批撤回、重复请求和普通记忆成本。
 
 - [x] T030 在 MMConversationTests 穷举 C2 桶边界、权限、缺池、近期两次、跨会话冷却、重听和停用。换选择实现强返已过滤 ID，宿主必须拒绝。
 - [ ] T030a [依赖 T019、T030、R9] 在 MMMemoryTests 先测 S3 失效与零候选，再实现已选索引、查询和排序。复用探针验证过的纯算法，不链接 MMProbeCore 到 App。

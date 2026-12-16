@@ -462,13 +462,16 @@ public enum TreasureStructureKey {
 
 public struct TreasureSettingsSnapshot: Sendable, Equatable {
     public var isEnabled: Bool
+    public var allowsOnlineCollection: Bool
 
-    public init(isEnabled: Bool = false) {
+    public init(isEnabled: Bool = false, allowsOnlineCollection: Bool = true) {
         self.isEnabled = isEnabled
+        self.allowsOnlineCollection = allowsOnlineCollection
     }
 }
 
 public protocol TreasureSettingsStore: Sendable {
     func load() -> TreasureSettingsSnapshot
     func setEnabled(_ enabled: Bool)
+    func setOnlineCollectionAllowed(_ allowed: Bool)
 }

@@ -64,19 +64,61 @@ struct TreasureBoxView: View {
         List {
             if let bridge = composition.finalBridge {
                 Section("会话末收藏 · 使用日常库") {
-                    Toggle("本次启动允许在线整理时收藏", isOn: Binding(
-                        get: { composition.finalCollectionEnabled },
-                        set: { composition.setFinalCollectionEnabled($0) }
+                    Toggle("允许在线整理时收藏", isOn: Binding(
+                        get: { composition.treasureSettings.allowsOnlineCollection },
+                        set: { composition.setOnlineCollectionAllowed($0) }
                     ))
-                    .disabled(!canUseStore || !composition.isTreasureBoxEnabled || !composition.finalCollectionReady)
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        Text(!canUseStore ? "记忆存储不可用" : !composition.finalCollectionReady ?
-                             "记忆整理未就绪" : bridge.status)
+                    if !composition.isTreasureBoxEnabled {
+                        Text("百宝箱已关闭，暂不收藏。")
+                    } else if !composition.treasureSettings.allowsOnlineCollection {
+                        Text("在线收藏已关闭。")
+                    } else if !canUseStore || !composition.finalCollectionReady {
+                        Text(!canUseStore ? "记忆存储不可用" : "记忆整理未就绪")
+                    } else {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text(bridge.status)
+                        }
                     }
                     LabeledContent("有效经历关联", value: String(eventCount))
-                    Text("仅对开启后的新会话生效。普通记忆整理后，可能将本次获准的用户原话（含闲聊）再发给同一记忆模型提取作品，最多增加一次请求，可能产生额外费用。「别记这个」「取消收藏」等权限指令也会交给同一模型判断，所指的合格作品仍保存为停用，可在详情恢复或删除。模型可能误判指代。关闭本授权或百宝箱总开关可停止后续收藏请求。已发请求无法收回。取消不影响普通记录或记忆。分享经历可能随摘要备份导出。重启后需重新授权。")
+                    #if DEBUG
+                    Text("仅对开启后的新会话生效。普通记忆整理后，可能将本次获准的用户原话（含闲聊）再发给同一记忆模型提取作品，最多增加一次请求，可能产生额外费用。「别记这个」「取消收藏」等权限指令也会交给同一模型判断，所指的合格作品仍保存为停用，可在详情恢复或删除。模型可能误判指代。关闭在线收藏或百宝箱总开关可停止后续收藏请求。已发请求无法收回。取消不影响普通记录或记忆。分享经历可能随摘要备份导出。重启后保留你的选择。")
                         .font(.footnote)
+                    #else
+                    Text("为收藏你分享的作品，可能会把本次对话中的原话再发给同一记忆模型一次，可能产生额外费用。")
+                        .font(.footnote)
+                    #endif
                 }
+                #if DEBUG
+                Section {
+                    Picker("普通点播试用", selection: Binding(
+                        get: { composition.treasureRecallTrial },
+                        set: { composition.treasureRecallTrial = $0 }
+                    )) {
+                        Text("正常抽样").tag(TreasureRecallTrial.normal)
+                        Text("随机抽样（跳过冷却）").tag(TreasureRecallTrial.skipCooldown)
+                        Text("优先复述（跳过冷却）").tag(TreasureRecallTrial.preferReplay)
+                    }
+                    if let report = composition.treasureRecallReport {
+                        let mode = switch report.mode {
+                        case .normal: "正常抽样"
+                        case .skipCooldown: "随机抽样（跳过冷却）"
+                        case .preferReplay: "优先复述（跳过冷却）"
+                        }
+                        LabeledContent("上一会话实际档位", value: mode)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("最近三轮 · 最新在前").foregroundStyle(.secondary)
+                            let lines = report.lines
+                            if lines.isEmpty { Text("没有可显示的在线轮次") }
+                            ForEach(lines.indices, id: \.self) { index in
+                                Text(lines[index])
+                            }
+                        }
+                        .font(.footnote)
+                    }
+                } footer: {
+                    Text("返回小瓜页面后生效，重启后恢复正常抽样。优先复述需要收到点播信号，仍会排除小瓜最近两次同类点播用过的作品。上次同类点播已复述时，这次会换新。")
+                }
+                #endif
             } else {
                 Text("当前未开放自动收藏。")
             }

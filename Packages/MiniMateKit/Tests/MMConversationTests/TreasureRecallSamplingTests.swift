@@ -95,6 +95,137 @@ private func evaluate(
 }
 
 struct TreasureRecallSamplingTests {
+    #if DEBUG
+    @Test func phase5aStoppedTurnDoesNotMasqueradeAsMissingTranscript() {
+        let preview = ConversationTurnPreview()
+        let id = UUID()
+        func display(active: Bool = true) -> ConversationTurnPreview.Presentation {
+            ConversationTurnPreview.presentation(for: id, preview: preview, active: active)
+        }
+        preview.begin(id, limit: 1)
+        #expect(display().title == "尚未收到转写")
+        preview.transcribe(id, text: "  ", final: true)
+        #expect(display().title == "转写终稿为空")
+        preview.transcribe(id, text: "给我讲个故事", final: true)
+        #expect(display().local?.transcript == "给我讲个故事")
+        #expect(display().title == "已转写 · 展开查看")
+        // 面板已停止，异步清理尚未到达引擎。
+        #expect(display(active: false).local == nil)
+        #expect(display(active: false).title == "本轮原文不可查看")
+        preview.clear()
+        #expect(display().title == "本轮原文不可查看")
+        #expect(display().local == nil)
+        let cleared = ConversationTurnPreview.presentation(for: id, preview: nil, active: true)
+        #expect(cleared.title == "本轮原文不可查看")
+    }
+
+    @Test func phase5aDebugStoryPromptHasOneExplicitRule() throws {
+        func assemble(_ base: String?, daily: Bool = true, enabled: Bool = true) -> String? {
+            TreasureInstructions.appending(to: base, enabled: enabled, daily: daily, isolated: false)
+        }
+        #expect(assemble("原内容", enabled: false) == "原内容")
+        #expect(assemble(nil, daily: false) == TreasureInstructions.text)
+        let prompt = try #require(assemble("原内容"))
+        #expect(assemble(prompt) == prompt)
+        #expect(prompt.components(separatedBy: "8. ").count == 2)
+        #expect(prompt.contains("笑话、故事、脑筋急转弯或谜语"))
+        #expect(prompt.contains("给我讲个故事"))
+        #expect(prompt.contains("我给你讲个故事"))
+        #expect(prompt.contains("必须") && prompt.contains("不要"))
+        #expect(prompt.contains("<user:calm><cmd:treasure><emo:gentle>"))
+        #expect(prompt.contains(TreasureInstructions.listening))
+        #expect(!prompt.contains(TreasureInstructions.text))
+    }
+
+    @Test func phase5aLocalTurnEvictionAndSignalHistory() {
+        let preview = ConversationTurnPreview()
+        let a = UUID(), b = UUID()
+        preview.begin(a, limit: 1)
+        preview.transcribe(a, text: "累积", final: false)
+        preview.transcribe(a, text: "累积终稿", final: true)
+        preview.transcribe(a, text: "迟到", final: false)
+        #expect(preview.turn(a)?.transcript == "累积终稿")
+        preview.begin(b, limit: 1)
+        #expect(preview.turn(a) == nil)
+        preview.clear()
+        preview.transcribe(b, text: "迟到", final: true)
+        #expect(preview.isEmpty)
+        let report = TreasureRecallReport(mode: .normal)
+        report.begin(a)
+        report.update(a) { $0.final = true; $0.tool = true }
+        #expect(report.signalLines.first?.contains("未收到标记") == true)
+        #expect(report.signalLines.first?.contains("工具已收到") == true)
+        report.begin(b)
+        report.update(b) { $0.parsedTag = true; $0.stage = .late }
+        let next = TreasureRecallReport(mode: .normal, previous: report)
+        #expect(next.previousLines.first?.contains("点播信号迟到") == true)
+        #expect(next.previousLines.first?.contains("标记已收到") == true)
+        report.update(b) { $0.stage = .completed }
+        #expect(next.previousLines.first?.contains("点播信号迟到") == true)
+    }
+
+    @Test func phase5aStoryTrialShowsWhyAnEmptyPoolWasRejected() {
+        let report = TreasureRecallReport(mode: .preferReplay)
+        let turn = UUID()
+        report.begin(turn)
+        let request = TreasureRecallRequest.ordinary(kind: .story, forceFresh: false)
+        let empty = TreasureHostRecallResult(decision: .fresh, allowedKeys: [])
+        let story = item(1, kind: .story)
+        let recent = [delivery(1, kind: .story), delivery(2, kind: .story, primary: 1)]
+        for (snapshot, reason) in [
+            (state([item(1)]), "没有同类候选"),
+            (state([item(1, kind: .story, strategy: "old")]), "策略版本不符"),
+            (state([item(1, kind: .story, policy: .explicitOnly)]), "权限或来源不符"),
+            (state([story], history: recent), "近期已播")
+        ] {
+            report.decision(empty, request: request, snapshot: snapshot.snapshot,
+                            strategyVersion: version, readFailed: false, turn: turn)
+            #expect(report.lines.first?.contains(reason) == true)
+        }
+    }
+
+    @Test func phase5aTrialModesUseRealHostAndOnlyAdvanceCooldown() async {
+        let clock = TreasureTestClock(start: now.timeIntervalSince1970)
+        let pool = state([item(1, age: 1), item(2, age: 2)])
+        func sample(_ mode: TreasureRecallTrial, bucket: Int, ticket: Int = 0,
+                    snapshot: TreasureRecallSnapshotState) async -> TreasureHostRecallResult {
+            let caps = mode.makeCapabilities(strategyVersion: version, clock: clock,
+                                             nextBucketSample: { bucket }, nextSelectionSample: { ticket })
+            return await TreasurePolicyHost.evaluateRecall(request: ordinary, snapshotReader: { _ in snapshot },
+                                                            capabilities: caps)
+        }
+        let normal = await sample(.normal, bucket: 80, snapshot: pool)
+        #expect(normal.allowedKeys.isEmpty && normal.decision == .fresh)
+        for bucket in [79, 80, 94, 95] {
+            let random = await sample(.skipCooldown, bucket: bucket, ticket: 1, snapshot: pool)
+            #expect(random.allowedKeys == [key(1), key(2)])
+            #expect(random.decision == ((80...94).contains(bucket) ? .replay(key(1)) : .fresh))
+            let forced = await sample(.preferReplay, bucket: bucket, snapshot: pool)
+            #expect(forced.decision == .replay(key(2)))
+            let aged = await sample(.normal, bucket: bucket, snapshot: state([item(1)]))
+            #expect(aged.decision == ((80...94).contains(bucket) ? .replay(key(1)) : .fresh))
+        }
+        let restricted = state([item(1, policy: .disabled), item(2, policy: .explicitOnly),
+                                item(3, strategy: "outdated"), item(4), item(5, evidence: false)],
+                               history: [delivery(1), delivery(2, primary: 4)])
+        for mode in [TreasureRecallTrial.skipCooldown, .preferReplay] {
+            let rejected = await sample(mode, bucket: 80, snapshot: restricted)
+            #expect(rejected.decision == .fresh && rejected.allowedKeys.isEmpty)
+            let lastStored = state([item(1, age: 1)], history: [delivery(1, primary: 2)])
+            let result = await sample(mode, bucket: 80, snapshot: lastStored)
+            #expect(result.allowedKeys == [key(1)] && result.decision == .fresh)
+            // 预读没有触发 forceFresh，正式快照才看到上一次复述。
+            let report = TreasureRecallReport(mode: mode)
+            let turn = UUID()
+            report.begin(turn)
+            report.decision(result, request: ordinary, snapshot: lastStored.snapshot,
+                            strategyVersion: version, readFailed: false, turn: turn)
+            #expect(report.lines == ["笑话 · 可用 1 · 上次同类已复述，强制换新"])
+        }
+        #expect(clock.now == now)
+    }
+    #endif
+
     @Test(arguments: [-11, -10, -5, 0, 5, 10, 11])
     func allBuckets(bias: Int) async {
         let initial = state([item(1)], adaptation: true)

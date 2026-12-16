@@ -58,13 +58,19 @@ public final class TreasureFinalBridge: Sendable {
     }
     private let strategy: Strategy
     public init(strategy: Strategy = .inline) { self.strategy = strategy }
-    private var version: String {
+    public var strategyVersion: String {
         switch strategy {
         case .inline: Self.strategy
         case .independent(let threshold): "final-c2-x-v1-\(threshold)"
         }
     }
     public var status: String { state.withLock { $0.status } }
+
+    public func applySettings(_ settings: TreasureSettingsSnapshot, storeAvailable: Bool, providerReady: Bool) -> Bool {
+        let enabled = settings.isEnabled && settings.allowsOnlineCollection && storeAvailable && providerReady
+        setEnabled(enabled)
+        return enabled
+    }
 
     public var cancellableSession: UUID? {
         state.withLock { s in
@@ -179,7 +185,7 @@ public final class TreasureFinalBridge: Sendable {
             case .sessionStarted(let id, _):
                 s.generation &+= 1
                 s.sessions[id] = Session(stamp: .init(sessionOrBatchID: UUID(), operationGeneration: s.generation,
-                    libraryVersion: library, strategyVersion: version))
+                    libraryVersion: library, strategyVersion: strategyVersion))
                 s.status = "等待会话结束"
             case .turnFinished(let id, let turn):
                 s.sessions[id]?.hasOrdinaryTurn = true

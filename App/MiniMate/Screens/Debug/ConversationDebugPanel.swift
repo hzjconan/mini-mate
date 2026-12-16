@@ -9,6 +9,8 @@ struct ConversationDebugPanel: View {
     let scene: AvatarScene
 
     #if DEBUG
+    @Environment(AppComposition.self) private var composition: AppComposition?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var savedMemory: MemoryPreview?
     @State private var memoryTableCounts: MemoryTableCounts?
     @State private var memoryReadFailed = false
@@ -92,6 +94,15 @@ struct ConversationDebugPanel: View {
                 Divider()
                 DebugSubsectionHeader("最近对话轮次（最新在前）")
                 recentTurnsRows
+                #if DEBUG
+                if let previous = composition?.treasureRecallReport?.previousLines, !previous.isEmpty {
+                    Divider()
+                    DebugSubsectionHeader("上次有记录的会话 · 仅点播诊断")
+                    ForEach(previous.indices, id: \.self) { index in
+                        Text(previous[index]).font(.footnote)
+                    }
+                }
+                #endif
             }
 
             #if DEBUG
@@ -681,30 +692,84 @@ struct ConversationDebugPanel: View {
         .controlSize(.small)
     }
 
+    #if DEBUG
+    private func preview(for turn: TurnDebugRecord) -> ConversationTurnPreview.Presentation? {
+        guard let composition, composition.finalBridge != nil else { return nil }
+        return ConversationTurnPreview.presentation(
+            for: turn.id, preview: composition.turnPreview,
+            active: scenePhase == .active && scene.isConversationRunning
+        )
+    }
+
+    @ViewBuilder
+    private func turnTextRows(_ turn: TurnDebugRecord, preview: ConversationTurnPreview.Presentation?) -> some View {
+        if let local = preview?.local {
+            Group {
+                detailRow(local.isFinal ? "用户转写" : "用户转写（临时）", local.transcript, fallback: "—")
+                detailRow("模型原文", local.modelOutput, fallback: "—")
+            }
+            .privacySensitive()
+            detailRow("cmd 标签", local.commands.map(\.rawValue).joined(separator: ", "), fallback: "—")
+            detailRow("点播标记", local.commands.contains(.treasure) ? "已收到 <cmd:treasure>" : "未收到")
+        } else if preview != nil {
+            Text("原文仅在当前会话进行时可查看。停止或清理后只保留脱敏信息。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            snapshotTextRows(turn)
+        }
+        if let outcome = composition?.treasureRecallReport?.result(for: turn.id) {
+            detailRow("点播处理", outcome)
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private func snapshotTextRows(_ turn: TurnDebugRecord) -> some View {
+        detailRow("用户转写", turn.userTranscript, fallback: "—")
+        detailRow("助手文字", turn.assistantText, fallback: "—")
+        if !turn.rawAssistantText.isEmpty, turn.rawAssistantText != turn.assistantText {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("模型原文")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(turn.rawAssistantText)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        detailRow("cmd 标签", turn.commandTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
+    }
+
     @ViewBuilder
     private var recentTurnsRows: some View {
         if scene.conversationDiagnostics.recentTurns.isEmpty {
+            #if DEBUG
+            Text("当前会话暂无对话轮次")
+                .foregroundStyle(.secondary)
+            #else
             Text("暂无对话轮次")
                 .foregroundStyle(.secondary)
+            #endif
         } else {
             ForEach(scene.conversationDiagnostics.recentTurns) { turn in
+                let fallback = turn.userTranscript.isEmpty ? "未转写轮次" : turn.userTranscript
+                #if DEBUG
+                let presentation = preview(for: turn)
+                let title = presentation?.title ?? fallback
+                #else
+                let title = fallback
+                #endif
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 7) {
-                        detailRow("用户转写", turn.userTranscript.isEmpty ? "—" : turn.userTranscript)
+                        #if DEBUG
+                        turnTextRows(turn, preview: presentation)
+                        #else
+                        snapshotTextRows(turn)
+                        #endif
                         detailRow("用户情绪", turn.userEmotion?.rawValue ?? "—")
-                        detailRow("助手文字", turn.assistantText.isEmpty ? "—" : turn.assistantText)
-                        if !turn.rawAssistantText.isEmpty, turn.rawAssistantText != turn.assistantText {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("模型原文")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                Text(turn.rawAssistantText)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
                         if !turn.tagWarnings.isEmpty {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("标签警告")
@@ -719,7 +784,6 @@ struct ConversationDebugPanel: View {
                         }
                         detailRow("emo 标签", turn.emotionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
                         detailRow("act 标签", turn.actionTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
-                        detailRow("cmd 标签", turn.commandTags.map(\.rawValue).joined(separator: ", "), fallback: "—")
                         detailRow("跳过句数", "\(turn.skippedSentenceCount)")
                         if let fillerID = turn.fillerPhraseID {
                             detailRow("垫场短句", fillerID)
@@ -744,7 +808,7 @@ struct ConversationDebugPanel: View {
                     .padding(.vertical, 4)
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(turn.userTranscript.isEmpty ? "未转写轮次" : turn.userTranscript)
+                        Text(title)
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         Text(turnSubtitle(turn))

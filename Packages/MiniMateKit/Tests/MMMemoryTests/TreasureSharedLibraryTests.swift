@@ -6,6 +6,62 @@ import Testing
 
 @MainActor
 struct TreasureSharedLibraryTests {
+    @Test func phase5aCollectionChoicePersistsIndependentlyOfMasterSwitch() throws {
+        let suite = "tests.treasure.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = UserDefaultsTreasureSettingsStore(suiteName: suite)
+        #expect(!first.load().isEnabled)
+        #expect(first.load().allowsOnlineCollection)
+        first.setEnabled(true)
+        #expect(first.load().allowsOnlineCollection)
+        first.setOnlineCollectionAllowed(false)
+        let restarted = UserDefaultsTreasureSettingsStore(suiteName: suite)
+        #expect(restarted.load().isEnabled)
+        #expect(!restarted.load().allowsOnlineCollection)
+        restarted.setEnabled(false)
+        restarted.setEnabled(true)
+        #expect(!restarted.load().allowsOnlineCollection)
+        restarted.setOnlineCollectionAllowed(true)
+        #expect(UserDefaultsTreasureSettingsStore(suiteName: suite).load().allowsOnlineCollection)
+    }
+
+    @Test func phase5aCollectionReadinessAndRevocation() {
+        let store = InMemoryTreasureSettingsStore()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        #expect(bridge.strategyVersion == "final-c2-x-v1-40")
+        func apply(available: Bool = true, ready: Bool = true) -> Bool {
+            bridge.applySettings(store.load(), storeAvailable: available, providerReady: ready)
+        }
+        #expect(!apply())
+        store.setEnabled(true)
+        #expect(!apply(available: false))
+        #expect(!apply(ready: false))
+        #expect(apply())
+        let session = UUID()
+        bridge.record(.sessionStarted(session, fixtureDate), library: 0)
+        #expect(bridge.isActive(session: session))
+        #expect(!apply(ready: false))
+        #expect(!bridge.isActive(session: session))
+        #expect(apply())
+        bridge.record(.sessionStarted(session, fixtureDate), library: 0)
+        #expect(!bridge.isActive(session: session))
+        let next = UUID()
+        bridge.record(.sessionStarted(next, fixtureDate), library: 0)
+        #expect(bridge.isActive(session: next))
+        store.setOnlineCollectionAllowed(false)
+        #expect(!apply())
+        #expect(!bridge.isActive(session: next))
+        store.setEnabled(false)
+        #expect(!apply())
+        store.setEnabled(true)
+        #expect(!apply())
+        #expect(!store.load().allowsOnlineCollection)
+        store.setOnlineCollectionAllowed(true)
+        #expect(apply())
+        #expect(!bridge.isActive(session: next))
+    }
+
     private enum Failure: Error { case injected }
     private struct Clock: MMCore.Clock {
         let now: Date

@@ -69,8 +69,20 @@ final class AppComposition {
     @ObservationIgnored let treasureSettingsStore: any TreasureSettingsStore
     @ObservationIgnored let treasureCapabilities: TreasureCapabilities
     @ObservationIgnored let finalBridge: TreasureFinalBridge?
+    private(set) var treasureSettings = TreasureSettingsSnapshot()
     private(set) var finalCollectionEnabled = false
     private(set) var finalCollectionReady = false
+    #if DEBUG
+    var treasureRecallTrial: TreasureRecallTrial = .normal
+    private(set) var treasureRecallReport: TreasureRecallReport?
+    private(set) var turnPreview: ConversationTurnPreview?
+
+    private func clearTurnPreviewAndRecallReport() {
+        turnPreview?.clear()
+        turnPreview = nil
+        treasureRecallReport = nil
+    }
+    #endif
 
     @ObservationIgnored private let isolatedCollectionTimeout: Duration?
     @ObservationIgnored private var activeCollections: [WeakCollection] = []
@@ -170,7 +182,7 @@ final class AppComposition {
     private var failedMemoryWriters: Set<UUID> = []
     private(set) var memoryRevision: UInt64 = 0
     private(set) var treasureRevision: UInt64 = 0
-    private(set) var isTreasureBoxEnabled: Bool = false
+    var isTreasureBoxEnabled: Bool { treasureSettings.isEnabled }
     private(set) var memoryProviderSummary = "未配置"
     private(set) var memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
     private(set) var memoryPersonaDiagnostic = ""
@@ -295,12 +307,19 @@ final class AppComposition {
     }
 
     @MainActor
-    func setFinalCollectionEnabled(_ enabled: Bool) {
+    func setOnlineCollectionAllowed(_ allowed: Bool) {
+        guard finalBridge != nil, treasureSettings.allowsOnlineCollection != allowed else { return }
+        treasureSettingsStore.setOnlineCollectionAllowed(allowed)
+        treasureSettings.allowsOnlineCollection = allowed
+        applyFinalCollectionSettings()
+    }
+
+    private func applyFinalCollectionSettings() {
         guard let finalBridge else { return }
-        let allowed = enabled && isTreasureBoxEnabled && memoryStore != nil && finalCollectionReady
-        finalCollectionEnabled = allowed
-        invalidateActiveTreasureGates(reason: allowed ? "final_on" : "final_off")
-        finalBridge.setEnabled(allowed)
+        invalidateActiveTreasureGates(reason: "final_settings_changed")
+        finalCollectionEnabled = finalBridge.applySettings(
+            treasureSettings, storeAvailable: memoryStore != nil, providerReady: finalCollectionReady
+        )
     }
 
     @MainActor
@@ -310,12 +329,16 @@ final class AppComposition {
 
     @MainActor
     func setTreasureBoxEnabled(_ enabled: Bool) {
+        guard isTreasureBoxEnabled != enabled else { return }
         treasureSettingsStore.setEnabled(enabled)
-        isTreasureBoxEnabled = enabled
+        treasureSettings.isEnabled = enabled
         let epoch = treasureControlGuard.setEnabled(enabled)
+        applyFinalCollectionSettings()
         if !enabled {
-            if finalBridge != nil { setFinalCollectionEnabled(false) }
-            else { invalidateActiveTreasureGates(reason: "treasure_disabled") }
+            #if DEBUG
+            clearTurnPreviewAndRecallReport()
+            #endif
+            if finalBridge == nil { invalidateActiveTreasureGates(reason: "treasure_disabled") }
             invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
             let coordinator = treasureControlCoordinator
             Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
@@ -421,6 +444,9 @@ final class AppComposition {
     @MainActor
     func clearTreasureBox() throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        #if DEBUG
+        clearTurnPreviewAndRecallReport()
+        #endif
         let epoch = treasureControlGuard.invalidateAll()
         invalidateActiveTreasureGates(reason: "clear_treasure_box")
         let coordinator = treasureControlCoordinator
@@ -539,6 +565,9 @@ final class AppComposition {
     @MainActor
     func clearAllMemory() throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        #if DEBUG
+        clearTurnPreviewAndRecallReport()
+        #endif
         defer {
             memoryRevision &+= 1
             treasureRevision &+= 1
@@ -613,23 +642,19 @@ final class AppComposition {
         self.clock = clock
         self.credentialStore = credentialStore
         self.providerRegistry = providerRegistry
-        #if DEBUG
         self.finalBridge = offerFinalCollection && treasureCapabilities == nil ? TreasureFinalBridge(strategy: .independent(threshold: 40)) : nil
-        #else
-        self.finalBridge = nil
-        #endif
         self.treasureSettingsStore = treasureSettingsStore
         self.isolatedCollectionTimeout = memoryStore != nil && treasureCapabilities != nil ? isolatedCollectionTimeout : nil
         self.treasureCapabilities = treasureCapabilities ?? .disabledBaseline(clock: clock)
-        let initialTreasureEnabled = treasureSettingsStore.load().isEnabled
-        let controlGuard = TreasureControlBridgeGuard(isEnabled: initialTreasureEnabled)
+        let initialSettings = treasureSettingsStore.load()
+        let controlGuard = TreasureControlBridgeGuard(isEnabled: initialSettings.isEnabled)
         self.treasureControlGuard = controlGuard
         let compositionRef = WeakCompositionRef()
         self.treasureControlCoordinator = TreasureControlCoordinator(
             hooks: Self.makeTreasureControlHooks(ref: compositionRef, bridgeGuard: controlGuard),
             bridgeGuard: controlGuard
         )
-        self.isTreasureBoxEnabled = initialTreasureEnabled
+        self.treasureSettings = initialSettings
         self.presetCacheStore = presetCacheStore ?? PresetCacheStore(catalog: Self.makeAppPresetCatalog())
         self.songBookStore = Self.makeDefaultSongBookStore()
         #if DEBUG
@@ -979,7 +1004,7 @@ final class AppComposition {
     @MainActor
     func reloadMemoryProvider() {
         finalCollectionReady = false
-        setFinalCollectionEnabled(false)
+        applyFinalCollectionSettings()
         memoryRecoveryTask?.cancel()
         memoryRecoveryTask = nil
         memoryRecoveryToken = nil
@@ -1046,6 +1071,7 @@ final class AppComposition {
             }
             memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
             finalCollectionReady = memoryMaintenance?.supportsFinalCollection == true
+            applyFinalCollectionSettings()
             memoryProviderSummary = "\(realtimeProfile.name) / \(memoryModel)"
             memoryMaintenanceStatus = "待机（\(memoryModel)）"
         } catch {
@@ -1212,14 +1238,8 @@ final class AppComposition {
 
     @MainActor
     private func appendTreasureInstructionsIfEnabled(_ base: String?) -> String? {
-        guard isTreasureBoxEnabled else { return base }
-        var result = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let rules = isolatedCollectionTimeout == nil && finalBridge == nil ? [TreasureInstructions.text] :
-            [TreasureInstructions.text, TreasureInstructions.listening]
-        for rule in rules where !result.contains(rule) {
-            result += (result.isEmpty ? "" : "\n\n") + rule
-        }
-        return result
+        TreasureInstructions.appending(to: base, enabled: isTreasureBoxEnabled,
+                                       daily: finalBridge != nil, isolated: isolatedCollectionTimeout != nil)
     }
 
     /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
@@ -1469,10 +1489,17 @@ final class AppComposition {
             let settingsStore = treasureSettingsStore
             let versionCache = cachedTreasureLibraryVersion
             let clock = self.clock
-            return TreasurePlaybackDependencies(
+            #if DEBUG
+            let trial = finalBridge.map {
+                treasureRecallTrial.makeCapabilities(strategyVersion: $0.strategyVersion, clock: clock)
+            }
+            #else
+            let trial: TreasureCapabilities? = nil
+            #endif
+            let playback = TreasurePlaybackDependencies(
                 isFeatureEnabled: { settingsStore.load().isEnabled },
                 currentLibraryVersion: { versionCache.withLock { $0 } },
-                capabilities: treasureCapabilities,
+                capabilities: trial ?? treasureCapabilities,
                 intentRecognizer: DefaultTreasureIntentRecognizer.recognize,
                 readSnapshot: {
                     let snapshot = try await MainActor.run { try store.treasureSnapshot() }
@@ -1518,12 +1545,27 @@ final class AppComposition {
                 controlCoordinator: controlCoordinator,
                 listening: listening,
                 finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
+                requiresModelRecall: trial != nil,
                 expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
                 restrictCollection: { session, limit in finalBridge?.restrict(session: session, limit: limit) == true },
                 markTurnIsolated: { turnID in
                     isolatedTreasureTurns.withLock { _ = $0.insert(turnID) }
                 }
             )
+            #if DEBUG
+            if trial != nil {
+                var instrumented = playback
+                let report = TreasureRecallReport(mode: treasureRecallTrial, previous: treasureRecallReport)
+                instrumented.recallReport = report
+                treasureRecallReport = report
+                turnPreview?.clear()
+                let preview = ConversationTurnPreview()
+                instrumented.turnPreview = preview
+                turnPreview = preview
+                return instrumented
+            }
+            #endif
+            return playback
         }
         let engine = OfflineConversationEngine(
             audioIO: audioIO,

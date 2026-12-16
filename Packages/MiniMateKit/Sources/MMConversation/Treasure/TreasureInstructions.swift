@@ -2,6 +2,30 @@ import Foundation
 
 /// 014 小瓜的百宝箱第 8 条 `<cmd:treasure>` 指令说明（单源维护，显式限定作用域）。
 public enum TreasureInstructions {
+    #if DEBUG
+    private static let trial = """
+    8. 用户明确点播笑话、故事、脑筋急转弯或谜语时，必须在 <user:情绪> 后、第一句的 <emo:情绪> 前输出一次 <cmd:treasure>，然后照常完整讲完。不要把标记念出来。
+       例如用户说“给我讲个故事”，回答以 <user:calm><cmd:treasure><emo:gentle> 开始，再接故事正文。情绪按实际情况选择。
+       用户说“我给你讲个故事”是在分享，绝对不要插入点播标记。闲聊、拒绝、引用、询问是否记得、指定找回某一件作品、明确要求现场原创或按素材创作时也不要插入。
+       明确要求把刚才的娱乐内容换一个或再讲一遍时，也按上述格式标记。
+    """
+    #endif
+
+    public static func appending(to base: String?, enabled: Bool, daily: Bool, isolated: Bool) -> String? {
+        guard enabled else { return base }
+        var result = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        #if DEBUG
+        let rule = daily ? trial : text
+        #else
+        let rule = text
+        #endif
+        let rules = daily || isolated ? [rule, listening] : [rule]
+        for rule in rules where !result.contains(rule) {
+            result += (result.isEmpty ? "" : "\n\n") + rule
+        }
+        return result
+    }
+
     /// 仅当百宝箱总开关开启时追加到会话 instructions。
     public static let text: String = """
     8. 只有当用户明确点播笑话、短故事、脑筋急转弯或谜语，或明确要求“再来一个”“换个新的”“再讲一遍”时，

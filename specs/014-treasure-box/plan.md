@@ -1,8 +1,14 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## Phase 5A 个人版试用
+
+[执行单](../../docs/handoffs/014-phase5a-treasure-device-handoff.md)按 1B 分开持久化收藏偏好和总开关。重载时撤销在途许可，仅向新会话应用当前设置。两种编译均接独立提取桥，只有 Debug 日常播放按桥的策略版本注入基础抽样，并单独要求同轮模型信号。试用时钟只影响候选冷却，首音使用真实时间。
+
+**Constitution Check**　按 III、IV、V、VII 核对[已有证据及局限](research.md#按问题查证据)。不增加模型判断、依赖或外发范围。个人版沿用 4D 独立提取和失败回退，改变偏好的初值和存续期。用合成快照、内存库、独立偏好域先测。R7 未正式放行，仅 Debug 试用直接原文，实际质量和公开发布仍须独立验收。
+
 ## Phase 5 接线现状
 
-以 2026-12-16 的 `main` 为起点。先看[任务依赖](tasks.md)和[现行架构决策](contracts/capabilities.md#现行架构决策)。以下是 T030 需要核对的真实边界。
+以 2026-12-16 的 `main` 为起点。先看[任务依赖](tasks.md)和[现行架构决策](contracts/capabilities.md#现行架构决策)。以下记录 T030 之前的基线。5A 以本页首节为准。
 
 | 位置 | 已有行为与缺口 |
 |---|---|
@@ -11,7 +17,7 @@
 | [实时引擎](../../Packages/MiniMateKit/Sources/MMConversation/RealtimeTextConversationEngine.swift) → [引擎测试](../../Packages/MiniMateKit/Tests/MMConversationTests/TreasurePlaybackEngineTests.swift) | 从 `resolveTreasureRecall` 追到 `recordTreasureFirstAudibleDeliveryIfNeeded`。区分请求未到、候选被过滤、抽中新作、播放被取消。首音登记与完整交付分别验证，保留无双播、迟到退让和在播撤销。 |
 | [存储与关联](contracts/storage.md#共同经历与作品) | 作品 ID、修订、来源和权限是事实依据。4D 独立提取不建立新的摘要关联，不能要求每件可重温作品都带关联。P02 不同 ID 的同梗仍可能绕过近期窗口。 |
 
-### 4D 个人 Debug 试用
+### 4D 个人 Debug 试用（历史）
 
 引擎在隔离前登记权限指令，桥接层配对终稿后按序插入独立提取输入。权限行不参与普通整理或证据引用。复用 K2 的授权与证据检查，通过后在原事务内逐件收紧保存权限。用合成回放核对前后置限制和同会话后续作品。
 
@@ -98,7 +104,7 @@ iOS 26+ iPhone，Swift 6 严格并发、SwiftUI、SwiftData、Swift Testing。�
 
 [4D 发现与授权证据](research.md#4d-实验结论与下一步)覆盖了已见样本上的评分、候选发送范围与受控回包去向。C2 仅作发现候选，个人版[独立提取输入范围](contracts/capabilities.md#现行架构决策)已确认。混合对话中的正文定位、禁存与撤回保护仍需验证。按 III、IV、V、VII，个人 Debug 在明确授权后复用既有开发证据、同一服务和合成测试，发送前后及保存前重验限制。未做新模型实验，真实混合对话质量待核。
 
-按原则 III 复核，[4D-1S 拆分提取](research.md#phase-4d-1s-拆分提取)只在已筛选正例上观察到提取改善，完整路径的发现能力不足。片段定位、作品去重、最终答案识别与重温权限判断仍缺独立新题证据。[评估草案与历史证据](research.md#phase-4d-2-评估草案)仅支持开展隔离对照。新方案不得作为正式依赖。保留现有 Debug 验收路径，Release 自动收藏继续关闭。失败或证据不足时不得用手写语义规则补判。
+按原则 III 复核，[4D-1S 拆分提取](research.md#phase-4d-1s-拆分提取)只在已筛选正例上观察到提取改善，完整路径的发现能力不足。片段定位、作品去重、最终答案识别与重温权限判断仍缺独立新题证据。[评估草案与历史证据](research.md#phase-4d-2-评估草案)仅支持开展隔离对照。新方案不得作为正式依赖。该阶段 Release 未启用自动收藏，5A 个人版见本页首节。失败或证据不足时不得用手写语义规则补判。
 
 P5 通过 III–VII 检查。逐轮记录质量、费用代理指标和分路径 p50/p90。只依赖既有文本协议，先以假时钟、假服务验证。无新依赖，手动授权隔离测试，发送和使用前均校验全部合成材料的权限，禁用时原问也不发送。无 App 改动。
 

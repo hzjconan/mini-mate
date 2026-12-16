@@ -896,6 +896,9 @@ private actor EngineActor {
     }
 
     func stop() async {
+        #if DEBUG
+        treasurePlayback?.turnPreview?.clear()
+        #endif
         if isStopping {
             await withCheckedContinuation { stopWaiters.append($0) }
             return
@@ -3810,6 +3813,9 @@ private actor EngineActor {
 
         case .userTranscript(let transcript, let isFinal):
             guard let turnID = turnCoordinator.activeTurnID else { return }
+            #if DEBUG
+            treasurePlayback?.turnPreview?.transcribe(turnID, text: transcript, final: isFinal)
+            #endif
             if isFinal, let old = recordingTurns[turnID], old.hasFinalTranscript,
                !transcript.hasPrefix(old.userText), !old.userText.hasPrefix(transcript) {
                 // Without a remote turn key two unrelated finals cannot safely be merged.
@@ -3872,6 +3878,9 @@ private actor EngineActor {
                 }
             }
             guard var runtime = runtimes[turnID] else { return }
+            #if DEBUG
+            treasurePlayback?.turnPreview?.append(delta, to: turnID)
+            #endif
             let segments = runtime.parser.feed(delta)
             let warningTags = runtime.parser.warnings.map(\.rawTag)
             let treasureActive = isTreasureActiveForOnlineTurn(turnID)
@@ -4047,6 +4056,12 @@ private actor EngineActor {
                 }
 
             case .command(let command):
+                #if DEBUG
+                treasurePlayback?.turnPreview?.parsed(command, in: turnID)
+                if command == .treasure {
+                    treasurePlayback?.recallReport?.update(turnID) { $0.parsedTag = true }
+                }
+                #endif
                 if !isCloudVoiceSuspended && runtimes[turnID]?.suppressedByHold != true {
                     emit(.assistantCommand(command))
                 }
@@ -4304,8 +4319,15 @@ private actor EngineActor {
                 runtime.listeningExclusive = isExclusive
                 runtime.listeningConnection = sessionGeneration
                 let optedIn = recordingSessionID.map { treasurePlayback?.finalCollectionActive?($0) == true } ?? false
+                #if DEBUG
+                treasurePlayback?.turnPreview?.begin(turnID, limit: config.maxRecentTurns)
+                if !isExclusive, let deps = treasurePlayback, deps.isFeatureEnabled() {
+                    deps.recallReport?.begin(turnID)
+                }
+                #endif
+                // 普通库存抽样独立于在线收藏，关闭收藏不能让转写单独触发重温。
                 treasureRouter.beginTurn(turnID: turnID, generation: gen, isExclusiveFlowActive: isExclusive,
-                                         requireModelRecall: optedIn)
+                                         requireModelRecall: optedIn || treasurePlayback?.requiresModelRecall == true)
             }
             let queue = runtime.queue
             runtime.playbackTask = Task { [weak self] in
@@ -7044,9 +7066,14 @@ private extension EngineActor {
     }
 
     private func handleTreasureFinalTranscript(_ text: String, turnID: UUID) async {
+        // 缺失文本也可能带有 final 标志，不能据此消费待配对的标签或工具信号。
         guard isTreasureActiveForOnlineTurn(turnID),
+              text.contains(where: { !$0.isWhitespace }),
               let gen = runtimes[turnID]?.treasureGeneration, gen > 0
         else { return }
+        #if DEBUG
+        treasurePlayback?.recallReport?.update(turnID) { $0.final = true }
+        #endif
         let action = treasureRouter.receiveFinalTranscript(
             text,
             at: clock.now,
@@ -7075,6 +7102,11 @@ private extension EngineActor {
 
     func receiveTreasureToolSignal(_ signal: TreasureToolSignal) async {
         guard runtimes[signal.turnID]?.listeningShare != true, isTreasureActiveForOnlineTurn(signal.turnID) else { return }
+        #if DEBUG
+        if signal.generation == runtimes[signal.turnID]?.treasureGeneration, signal.intent != .none {
+            treasurePlayback?.recallReport?.update(signal.turnID) { $0.tool = true }
+        }
+        #endif
         let action = treasureRouter.receiveToolSignal(
             signal,
             context: makeTreasureRouteContext(turnID: signal.turnID)
@@ -7113,6 +7145,16 @@ private extension EngineActor {
         turnID: UUID,
         generation: UInt64
     ) async {
+        #if DEBUG
+        treasurePlayback?.recallReport?.update(turnID) { row in
+            switch action {
+            case .ignore, .releaseProvisionalRecall: break
+            case .discardLateEntertainment: row.stage = .late
+            case .evaluateRecall: row.stage = .evaluating
+            case .executeRepeatLast, .executeControl, .executeLateControl: row.stage = .other
+            }
+        }
+        #endif
         switch action {
         case .ignore, .discardLateEntertainment:
             return
@@ -7241,6 +7283,9 @@ private extension EngineActor {
         }
 
         let latestSnapshotBox = OSAllocatedUnfairLock(initialState: TreasureSnapshot.empty)
+        #if DEBUG
+        let readFailed = OSAllocatedUnfairLock(initialState: false)
+        #endif
         let effectiveRequestBox = OSAllocatedUnfairLock(initialState: request)
         let coordinator = deps.controlCoordinator
         let strategyVersion = deps.capabilities.strategyVersion
@@ -7267,7 +7312,11 @@ private extension EngineActor {
                 request: resolvedRequest,
                 snapshotReader: { _ in
                     let enabled = deps.isFeatureEnabled()
-                    let rawSnapshot = (try? await deps.readSnapshot()) ?? .empty
+                    let snapshot = try? await deps.readSnapshot()
+                    #if DEBUG
+                    if snapshot == nil { readFailed.withLock { $0 = true } }
+                    #endif
+                    let rawSnapshot = snapshot ?? .empty
                     let filteredItems: [TreasureItemSnapshot]
                     if let coordinator {
                         var kept: [TreasureItemSnapshot] = []
@@ -7321,6 +7370,10 @@ private extension EngineActor {
         }
 
         let snapshot = latestSnapshotBox.withLock { $0 }
+        #if DEBUG
+        deps.recallReport?.decision(evalResult, request: effectiveRequest, snapshot: snapshot,
+            strategyVersion: strategyVersion, readFailed: readFailed.withLock { $0 }, turn: turnID)
+        #endif
 
         if let hostResult = evalResult,
            case .replay(let key) = hostResult.decision,
@@ -7752,6 +7805,11 @@ private extension EngineActor {
         )
         do {
             let written = try await deps.recordDelivery(input)
+            #if DEBUG
+            deps.recallReport?.update(turnID) {
+                if $0.stage == .selected { $0.stage = .started }
+            }
+            #endif
             runtimes[turnID]?.hasPlayedTreasureContentAudio = true
             runtimes[turnID]?.treasureReservation?.hasRegisteredAudibleDelivery = true
             runtimes[turnID]?.treasureReservation?.expectedLibraryVersion = written.libraryVersion
@@ -7801,6 +7859,11 @@ private extension EngineActor {
             expectedLibraryVersion: reservation.expectedLibraryVersion
         )
         guard let completed = try? await deps.completeDelivery(completion) else { return }
+        #if DEBUG
+        deps.recallReport?.update(turnID) {
+            if $0.stage == .started { $0.stage = .completed }
+        }
+        #endif
         runtimes[turnID]?.treasureReservation?.expectedLibraryVersion = completed.libraryVersion
 
         if reservation.source == .fresh {
