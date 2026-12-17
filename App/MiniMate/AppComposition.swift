@@ -69,6 +69,7 @@ final class AppComposition {
     @ObservationIgnored let treasureSettingsStore: any TreasureSettingsStore
     @ObservationIgnored let treasureCapabilities: TreasureCapabilities
     @ObservationIgnored let finalBridge: TreasureFinalBridge?
+    private static let memoryIdleSeconds: TimeInterval = 15
     private(set) var treasureSettings = TreasureSettingsSnapshot()
     private(set) var finalCollectionEnabled = false
     private(set) var finalCollectionReady = false
@@ -573,6 +574,7 @@ final class AppComposition {
             treasureRevision &+= 1
         }
         memoryClearGeneration &+= 1
+        finalBridge?.clearFinalDeadlines()
 
         memoryRecoveryTask?.cancel()
         memoryRecoveryTask = nil
@@ -741,6 +743,10 @@ final class AppComposition {
         compositionRef.value = self
         reloadMemoryProvider()
         syncTreasureLibraryVersionCache()
+        // 只取冷启动修复后已存在的待整理记录，普通前台恢复不能扩大此次范围。
+        if memoryStore == nil, finalCollectionEnabled, let store = self.memoryStore {
+            finalBridge?.registerColdStart((try? store.pendingMemorySessionIDs()) ?? [])
+        }
         if retentionFailedOnLaunch {
             memoryMaintenanceStatus = "\(memoryMaintenanceStatus)（启动清理失败，下次整理重试）"
         }
@@ -1003,8 +1009,11 @@ final class AppComposition {
 
     @MainActor
     func reloadMemoryProvider() {
+        finalBridge?.transferDeferredFinals()
         finalCollectionReady = false
         applyFinalCollectionSettings()
+        for task in memoryTasks.values { task.cancel() }
+        memoryTasks.removeAll()
         memoryRecoveryTask?.cancel()
         memoryRecoveryTask = nil
         memoryRecoveryToken = nil
@@ -1072,6 +1081,7 @@ final class AppComposition {
             memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
             finalCollectionReady = memoryMaintenance?.supportsFinalCollection == true
             applyFinalCollectionSettings()
+            finalBridge?.resumeTransferredFinals(in: memoryStore) { recoverMemory() }
             memoryProviderSummary = "\(realtimeProfile.name) / \(memoryModel)"
             memoryMaintenanceStatus = "待机（\(memoryModel)）"
         } catch {
@@ -1496,7 +1506,7 @@ final class AppComposition {
             #else
             let trial: TreasureCapabilities? = nil
             #endif
-            let playback = TreasurePlaybackDependencies(
+            var playback = TreasurePlaybackDependencies(
                 isFeatureEnabled: { settingsStore.load().isEnabled },
                 currentLibraryVersion: { versionCache.withLock { $0 } },
                 capabilities: trial ?? treasureCapabilities,
@@ -1552,17 +1562,27 @@ final class AppComposition {
                     isolatedTreasureTurns.withLock { _ = $0.insert(turnID) }
                 }
             )
+            playback.beginControlSession = { id in
+                let epoch = controlGuard.startSession(id)
+                Task { await controlCoordinator.startSession(id, expectedEpoch: epoch) }
+            }
+            if finalBridge != nil, memoryMaintenance != nil {
+                playback.recordingIdleInterval = Self.memoryIdleSeconds
+                #if !DEBUG
+                playback.deferRecordingFinal = { id, deadline in
+                    finalBridge?.deferFinal(id, until: deadline)
+                }
+                #endif
+            }
             #if DEBUG
             if trial != nil {
-                var instrumented = playback
                 let report = TreasureRecallReport(mode: treasureRecallTrial, previous: treasureRecallReport)
-                instrumented.recallReport = report
+                playback.recallReport = report
                 treasureRecallReport = report
                 turnPreview?.clear()
                 let preview = ConversationTurnPreview()
-                instrumented.turnPreview = preview
+                playback.turnPreview = preview
                 turnPreview = preview
-                return instrumented
             }
             #endif
             return playback
@@ -1584,10 +1604,8 @@ final class AppComposition {
                 mouthVoiceGateEnabled: mouthVoiceGateEnabled
             ),
             onRecordingEvent: { @Sendable event in
-                if case .sessionStarted(let sessionID, _) = event {
+                if case .sessionStarted = event {
                     isolatedTreasureTurns.withLock { $0.removeAll() }
-                    let epoch = controlGuard.startSession(sessionID)
-                    Task { await controlCoordinator.startSession(sessionID, expectedEpoch: epoch) }
                 }
                 treasureGate?.handle(event)
                 if case .sessionEnded = event {
@@ -1656,6 +1674,7 @@ final class AppComposition {
         let taskID = UUID()
         let startedAt = clock.now
         let expectedClearGeneration = memoryClearGeneration
+        let background = UIApplication.shared.applicationState == .background
         memoryMaintenanceStatus = "记忆整理中..."
         memoryTasks[taskID] = Task { @MainActor [weak self] in
             defer {
@@ -1670,8 +1689,12 @@ final class AppComposition {
                 }
             }
             do {
+                guard !Task.isCancelled, self?.memoryMaintenance === maintenance else {
+                    self?.finalBridge?.skip(session: sessionID)
+                    return
+                }
                 if let bridge = self?.finalBridge {
-                    _ = try await bridge.finish(session: sessionID, maintenance: maintenance)
+                    _ = try await bridge.finish(session: sessionID, maintenance: maintenance, background: background)
                 } else {
                     _ = try await maintenance.maintain(sessionID: sessionID, kind: "final", recorder: nil)
                 }
@@ -1717,13 +1740,15 @@ final class AppComposition {
                     }
                 }
             }
-            let summary = await maintenance.recoverPending()
+            let summary = await maintenance.recoverPending(collectionBridge: self?.finalBridge)
             guard let self,
                   self.memoryRecoveryToken == token,
                   self.memoryMaintenance === maintenance,
                   !Task.isCancelled
             else { return }
             if summary.committed > 0 {
+                self.syncTreasureLibraryVersionCache()
+                self.treasureRevision &+= 1
                 self.memoryMaintenanceStatus = "已补齐 \(summary.committed) 次会话记忆"
             } else if summary.stoppedEarlyDueToProviderFailure {
                 self.memoryMaintenanceStatus = "待下次前台重试（服务不可用）"

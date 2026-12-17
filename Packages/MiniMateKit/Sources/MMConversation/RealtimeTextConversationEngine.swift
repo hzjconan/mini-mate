@@ -555,7 +555,11 @@ private actor EngineActor {
     private var lastFillerTurnSequence: Int?
     private var cachedPresetCacheStatus: PresetCacheStatus?
     private var cachedPreloadedPresetCount: Int = 0
-    private var isDebugPresetInFlight = false
+    private var isDebugPresetInFlight = false {
+        didSet {
+            if isDebugPresetInFlight { cancelRecordingIdle() } else { scheduleRecordingIdle() }
+        }
+    }
     private var activeDebugPresetTurnID: UUID?
     private var switcher = EngineSwitcher()
     private var pathTask: Task<Void, Never>?
@@ -581,6 +585,12 @@ private actor EngineActor {
     private var lastRecoveryMilliseconds: Double?
     private var onlineCaptureBoundary: UInt64?
     private var recordingSessionID: UUID?
+    private var recordingIdleTask: Task<Void, Never>?
+    private var recordingIdleToken: UUID?
+    private var recordingIdleDeadline: Date?
+    // 保留已封口 ID，供下一轮开始前的断线、静音撤销仍在途的提取。
+    private var idleClosedSessionID: UUID?
+    private var hasRecordingContent = false
     private var recordingTurns: [UUID: RecordingTurn] = [:]
     private var completedRecordingTurns = 0
     private var lastRollingAttemptTurns = 0
@@ -651,7 +661,11 @@ private actor EngineActor {
     private var lastErrorMessage: String?
     private var consecutiveContentFilterCount = 0
     private var latencyRecorder = LatencyRecorder()
-    private var scriptedPerformanceInFlight = false
+    private var scriptedPerformanceInFlight = false {
+        didSet {
+            if scriptedPerformanceInFlight { cancelRecordingIdle() } else { scheduleRecordingIdle() }
+        }
+    }
     private var scriptedContextTracker = ScriptedContextTracker()
     private var greetingContextSyncStatus: GreetingContextSyncStatus = .notNeeded
     private var lastGreetingTrigger: GreetingTrigger?
@@ -906,6 +920,9 @@ private actor EngineActor {
         guard isStarted || startAttemptID != nil || session != nil else { return }
         isStopping = true
         isStarted = false
+        let idleDeadline = recordingIdleDeadline
+        cancelRecordingIdle()
+        idleClosedSessionID = nil
         startAttemptID = nil
         clearSongComposingCueIfActive()
         let adaptiveTasks = cancelAdaptiveLifecycle()
@@ -991,6 +1008,11 @@ private actor EngineActor {
         diagnosticsThrottle.reset()
         lastEmittedDiagnosticsKeyState = nil
         if let id = recordingSessionID {
+            if hasRecordingContent, let interval = treasurePlayback?.recordingIdleInterval,
+               interval.isFinite, interval > 0 {
+                // 离页时用实际的空闲期限。仍在说话或独占播放期间，停止后才开始计时。
+                treasurePlayback?.deferRecordingFinal?(id, idleDeadline ?? clock.now.addingTimeInterval(interval))
+            }
             onRecordingEvent?(.sessionEnded(id, clock.now))
         }
         recordingSessionID = nil
@@ -1076,6 +1098,7 @@ private actor EngineActor {
     func setCloudVoiceSuspended(_ suspended: Bool) async {
         guard isCloudVoiceSuspended != suspended else { return }
         isCloudVoiceSuspended = suspended
+        if suspended { cancelRecordingIdle() } else { scheduleRecordingIdle() }
         voiceGate.reset()
         bargeInDetector.reset()
         bargeInPreRoll.clear()
@@ -1176,6 +1199,7 @@ private actor EngineActor {
 
     func holdReplies() {
         repliesHeld = true
+        cancelRecordingIdle()
         if let activeID = turnCoordinator.activeTurnID {
             markTreasureExclusiveFlow(turnID: activeID)
         }
@@ -1184,6 +1208,7 @@ private actor EngineActor {
     func releaseReplies(discardingTurnsStartedBefore t: TimeInterval) async {
         guard repliesHeld else { return }
         repliesHeld = false
+        defer { scheduleRecordingIdle() }
         let pending = heldTurns
         heldTurns.removeAll()
         let qualifying = pending.filter { $0.userSpeechStartedAt >= t && !$0.sentences.isEmpty }
@@ -1472,6 +1497,7 @@ private actor EngineActor {
             guard isStarted, !isStopping, !isMuted, gazeDecision != .paused, !isInterruptedBySystem else { return }
             guard !isSongComposingCueActive else { return }
             isSongComposingCueActive = true
+            cancelRecordingIdle()
             emit(.assistantCue(AvatarCue(emotion: .neutral, action: .thinking, hold: true)))
             emitCurrentDiagnostics(force: true)
         } else {
@@ -1482,6 +1508,7 @@ private actor EngineActor {
     private func clearSongComposingCueIfActive() {
         guard isSongComposingCueActive else { return }
         isSongComposingCueActive = false
+        scheduleRecordingIdle()
         emit(.assistantCueEnded)
         emitCurrentDiagnostics(force: true)
     }
@@ -4267,6 +4294,11 @@ private actor EngineActor {
     ) {
         let isScripted = scriptedGreeting != nil || songID != nil || songNotice != nil
         let local = isOfflineTransport || cue != nil
+        cancelRecordingIdle()
+        if !local, !isScripted, idleClosedSessionID != nil {
+            idleClosedSessionID = nil
+            startRecordingSession(at: Date(timeIntervalSince1970: startedAt), continuingConversation: true)
+        }
         if !local, !isScripted, recordingSessionID != nil, recordingTurns[turnID] == nil {
             recordingTurns[turnID] = RecordingTurn(startedAt: Date(timeIntervalSince1970: startedAt))
         }
@@ -5375,6 +5407,7 @@ private actor EngineActor {
             scheduleReconnectLoop(reasonError: nil, closeExistingSession: true, immediateFirstAttempt: true,
                                   memoryReason: .rolling)
         }
+        scheduleRecordingIdle()
     }
 
     private func completeScriptedContextAfterFollowupTurnIfNeeded(turnID: UUID) {
@@ -5502,6 +5535,7 @@ private actor EngineActor {
     private func finishInputDiscard() {
         inputDiscardDepth -= 1
         guard inputDiscardDepth == 0 else { return }
+        scheduleRecordingIdle()
         let waiters = inputDiscardWaiters
         inputDiscardWaiters.removeAll()
         for waiter in waiters { waiter.resume() }
@@ -5564,6 +5598,7 @@ private actor EngineActor {
         guard startAttemptID == nil, !isReconnecting, !isOfflineTransport else { return }
         reconnectGeneration &+= 1
         let myReconnectGen = reconnectGeneration
+        cancelRecordingIdle()
         isReconnecting = true
         if !preservePendingWakeTurn {
             voiceGate.reset()
@@ -5593,6 +5628,7 @@ private actor EngineActor {
         defer {
             if reconnectGeneration == myReconnectGen {
                 isReconnecting = false
+                scheduleRecordingIdle()
             }
         }
 
@@ -6028,25 +6064,77 @@ private actor EngineActor {
         recordingTurns[turnID] = turn
     }
 
-    private func startRecordingSession(at date: Date) {
-        guard let onRecordingEvent, recordingSessionID == nil else { return }
+    private func cancelRecordingIdle() {
+        recordingIdleToken = nil
+        recordingIdleDeadline = nil
+        recordingIdleTask?.cancel()
+        recordingIdleTask = nil
+    }
+
+    private var canFinishIdleRecording: Bool {
+        isStarted && !isStopping && hasRecordingContent && recordingTurns.isEmpty && inputDiscardDepth == 0
+            && turnCoordinator.activeTurnID == nil && !playbackActive && !gateState.isUploading
+            && !isMuted && gazeDecision != .paused && !isInterruptedBySystem
+            && !isOfflineTransport && !isReconnecting && connectionState == .connected
+            && !isCloudVoiceSuspended && !repliesHeld && !isSongComposingCueActive
+            && !scriptedPerformanceInFlight && !isDebugPresetInFlight
+    }
+
+    private func scheduleRecordingIdle() {
+        guard recordingIdleTask == nil,
+              let seconds = treasurePlayback?.recordingIdleInterval, seconds.isFinite, seconds > 0,
+              let id = recordingSessionID, canFinishIdleRecording else { return }
+        let token = UUID(), connection = sessionGeneration
+        recordingIdleToken = token
+        let deadline = clock.now.addingTimeInterval(seconds)
+        recordingIdleDeadline = deadline
+        recordingIdleTask = Task { [weak self, clock] in
+            do {
+                try await clock.sleep(for: .seconds(max(0, deadline.timeIntervalSince(clock.now))))
+            } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.finishIdleRecording(id, token: token, connection: connection)
+        }
+    }
+
+    private func finishIdleRecording(_ id: UUID, token: UUID, connection: UInt64) {
+        guard recordingIdleToken == token else { return }
+        recordingIdleTask = nil
+        recordingIdleToken = nil
+        recordingIdleDeadline = nil
+        guard recordingSessionID == id, sessionGeneration == connection, canFinishIdleRecording else { return }
+        // 只结束记忆批次，不动实时连接、音频、重听缓存或当前会话的调试预览。
+        recordingSessionID = nil
+        idleClosedSessionID = id
+        hasRecordingContent = false
+        currentListeningBatch = nil
+        onRecordingEvent?(.sessionEnded(id, clock.now))
+    }
+
+    private func startRecordingSession(at date: Date, continuingConversation: Bool = false) {
+        guard let onRecordingEvent, recordingSessionID == nil, idleClosedSessionID == nil else { return }
         let id = UUID()
         recordingSessionID = id
+        hasRecordingContent = false
         currentListeningBatch = nil
         completedRecordingTurns = 0
         lastRollingAttemptTurns = 0
+        // 同一语音会话内更换记忆批次不能解除停用写库失败时的本地抑制。
+        if !continuingConversation { treasurePlayback?.beginControlSession?(id) }
         onRecordingEvent(.sessionStarted(id, date))
     }
 
     // An ordinary stop seals the session. Losing the transport instead invalidates
     // its final permit, even if no further transcript arrives before stop.
     private func invalidateFinalOnDisconnect() {
-        guard !isStopping, let id = recordingSessionID else { return }
+        cancelRecordingIdle()
+        guard !isStopping, let id = recordingSessionID ?? idleClosedSessionID else { return }
         _ = treasurePlayback?.restrictCollection?(id, .disabled)
     }
 
     private func disconnectListening() {
-        guard let sessionID = recordingSessionID, let receive = treasurePlayback?.listening else { return }
+        cancelRecordingIdle()
+        guard let sessionID = recordingSessionID ?? idleClosedSessionID, let receive = treasurePlayback?.listening else { return }
         _ = receive(.init(sessionID: sessionID, connection: sessionGeneration,
             turnID: turnCoordinator.activeTurnID ?? sessionID, generation: treasureTurnGeneration,
             time: clock.now, phase: .disconnected, interrupted: true, exclusive: true))
@@ -6096,6 +6184,9 @@ private actor EngineActor {
         } else if case .share(_, _, _, .some, _, _) = decision {
             completedRecordingTurns += 1
         }
+        if !isTreasureIsolated, !snapshot.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            hasRecordingContent = true
+        }
         onRecordingEvent?(.turnFinished(sessionID, RecordedTurn(
             id: turnID,
             startedAt: snapshot.startedAt,
@@ -6110,6 +6201,8 @@ private actor EngineActor {
     }
 
     private func archiveTurnIfNeeded(_ turnID: UUID) {
+        // 正常结束、被打断和丢弃的轮次都会到这里。只有重新空闲且有内容才会计时。
+        scheduleRecordingIdle()
         if wakeReplayTurnID == turnID {
             wakeReplayTurnID = nil
         }
@@ -6545,6 +6638,7 @@ private extension EngineActor {
         if let adaptiveStartedAt { startRecordingSession(at: adaptiveStartedAt) }
         startOutputLoop(session: connected, generation: sessionGeneration)
         startStopPhraseSupport()
+        scheduleRecordingIdle()
         emitCurrentDiagnostics(force: true)
     }
 

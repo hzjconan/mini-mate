@@ -4,7 +4,7 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- [014 Phase 5A](handoffs/014-phase5a-treasure-signal-handoff.md) 个人版验收通过，真机有重温成功案例，连续同类旧作强制换新符合预期。两版均持久化在线收藏偏好，随机重温和当前会话原文预览仅 Debug。下一步 5B 处理[留在形象页空闲后自动整理](handoffs/014-phase4-shared-library-handoff.md#p01)，手动触发只留 Debug。T031 找回、T032 挑战、T033 正式验收仍待办，R9 未放行。
+- 014 [5A 普通重温](handoffs/014-phase5a-treasure-signal-handoff.md)和 [5B 空闲整理与重启补收](handoffs/014-phase5b-treasure-idle-handoff.md#真机验收)个人版已验收。空闲 15 秒只切记忆批次，语音连接及本地禁讲状态保留。冷启动补收最多仅点名。提前触发、随机重温与当前会话原文预览仅 Debug。长停顿续讲与请求成本待量化。T031 找回、T032 挑战、T033 正式验收仍待办，R9 未放行。
 
 - `[014 Phase 4]` 个人 Debug 倾听与收藏已收口。[按作品停用](handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)在同一会话取消 A 后继续收藏 B，用户复测通过。[P02](issues/007-treasure-retelling-duplicates.md) 同义重讲可能生成独立副本，停用状态不会自动覆盖其他 ID。正式 Q2 和 Q4/R4 见[独立待办 T028a、T029a](../specs/014-treasure-box/tasks.md#正式验收待办)。
 

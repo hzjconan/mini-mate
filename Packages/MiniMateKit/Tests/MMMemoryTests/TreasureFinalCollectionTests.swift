@@ -426,6 +426,112 @@ extension TreasureFinalCollectionTests {
 extension TreasureFinalCollectionTests {
     private static let one = #"[{"kind":"joke","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"月亮打卡太阳请假"}],"hint":[],"answer":[]}]"#
 
+    @Test func phase5bColdStartFromRollingUsesStoredTurnsOnlyOnce() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "cold.store")
+        let id = UUID(), turn = fixtureTurn(0, text: "月亮打卡太阳请假")
+        do {
+            let db = try MemoryStore(url: url)
+            try db.start(id, at: fixtureDate, vendor: "fixture", mode: "online")
+            try db.append(turn, to: id)
+            _ = try db.commitMemory(sessionID: id, kind: "rolling", coveredTurns: 1,
+                extraction: .init(summary: "滚动摘要哨兵", facts: [], obsolete: []), at: fixtureDate)
+        }
+        let db = try MemoryStore(url: url)
+        #expect(try db.recoverOpenSessions() == 1)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.registerColdStart(try db.pendingMemorySessionIDs())
+        // 新实时会话可以先于恢复任务开始，不能顶掉独立的冷启动许可。
+        bridge.record(.sessionStarted(UUID(), fixtureDate), library: try db.treasureLibraryVersion())
+        let provider = SplitProvider(share: Self.one)
+        let service = MemoryMaintenance(store: db, provider: provider)
+        #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
+        #expect(await service.recoverPending(collectionBridge: bridge).attempted == 0)
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        #expect(calls[0].0.contains("treasureProbability"))
+        #expect(!calls[1].1.contains(turn.assistantText))
+        #expect(!calls[1].1.contains("滚动摘要哨兵"))
+        let snapshot = try db.treasureSnapshot()
+        try #require(snapshot.items.count == 1)
+        let item = snapshot.items[0]
+        #expect(item.recallPolicy == .explicitOnly)
+        #expect(item.sourceSessionID == id && item.sourceTurnIDs == [turn.id])
+        #expect(item.body == turn.userText)
+        #expect(!item.isEligibleForAutomaticRecall(currentStrategyVersion: bridge.strategyVersion))
+    }
+
+    @Test(arguments: ["masterOff", "off", "reopen", "late", "low", "interrupted", "tooMany",
+                      "revoked", "unsafe", "disabled", "stale", "wrongQuote", "cleared"])
+    func phase5bColdRecoveryBoundaries(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        if scenario == "disabled" {
+            let initial = try Fixture(["月亮打卡太阳请假"], store: db)
+            #expect(try await split(initial, SplitProvider(share: Self.one)) == .created)
+            let old = try #require(db.treasureSnapshot().items.first)
+            _ = try db.updateTreasureRecallPolicy(id: old.id, policy: .disabled,
+                                                  expectedLibraryVersion: nil, at: fixtureDate)
+        }
+        let f = try Fixture(Array(repeating: "月亮打卡太阳请假", count: scenario == "tooMany" ? 13 : 1),
+                            store: db, interrupted: scenario == "interrupted")
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        _ = bridge.applySettings(.init(isEnabled: scenario != "masterOff", allowsOnlineCollection: scenario != "off"),
+                                 storeAvailable: true, providerReady: true)
+        bridge.registerColdStart(scenario == "late" ? [] : [f.session])
+        if scenario == "reopen" {
+            bridge.setEnabled(false)
+            bridge.setEnabled(true)
+        }
+        let proposal = switch scenario {
+        case "unsafe": Self.one.replacingOccurrences(of: "safe", with: "unsafe")
+        case "wrongQuote": Self.one.replacingOccurrences(of: "月亮", with: "月球")
+        default: Self.one
+        }
+        let provider = SplitProvider(scenario == "low" ? "39" : "40", share: proposal) {
+            if scenario == "revoked" {
+                bridge.setEnabled(false)
+                bridge.setEnabled(true)
+            } else if scenario == "stale" {
+                _ = try db.saveTreasureInvitationState(.init(isAllowed: false), expectedLibraryVersion: nil)
+            } else if scenario == "cleared" {
+                bridge.invalidate()
+                try db.clearTreasureBox()
+            }
+        }
+        let service = MemoryMaintenance(store: db, provider: provider)
+        #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
+        #expect(try db.memorySession(id: f.session)?.isSummarized == true)
+        let calls = await provider.calls
+        let second = ["unsafe", "revoked", "disabled", "stale", "wrongQuote", "cleared"].contains(scenario)
+        #expect(calls.count == (second ? 2 : 1))
+        #expect(calls.first?.0.contains("treasureProbability") == (second || scenario == "low"))
+        let items = try db.treasureSnapshot().items
+        #expect(items.map(\.recallPolicy) == (scenario == "disabled" ? [.disabled] : []))
+    }
+
+    @Test func phase5bRecoverySkipsImportedAndCompletedSessions() async throws {
+        let db = try MemoryStore(inMemory: true)
+        let old = try Fixture(["月亮打卡太阳请假"], store: db)
+        _ = try db.commitMemory(sessionID: old.session, kind: "final", coveredTurns: 1,
+                                extraction: .init(summary: "已完成", facts: [], obsolete: []), at: fixtureDate)
+        let id = UUID()
+        try db.start(id, at: fixtureDate, vendor: "fixture", mode: "imported")
+        try db.append(fixtureTurn(1, text: "月亮打卡太阳请假"), to: id)
+        try db.end(id, at: fixtureDate)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.registerColdStart([id, old.session])
+        let provider = SplitProvider(share: Self.one)
+        let result = await MemoryMaintenance(store: db, provider: provider).recoverPending(collectionBridge: bridge)
+        #expect(result.attempted == 1)
+        let calls = await provider.calls
+        #expect(calls.count == 1 && calls.first?.2 == nil)
+        #expect(try db.treasureSnapshot().items.isEmpty)
+    }
+
     @Test func independentScoreAndRevocation() async throws {
         for score in ["39", "-1", "101", "true", "null", "40.5", #""40""#, #"40,"treasureProbability":100"#] {
             let f = try Fixture()

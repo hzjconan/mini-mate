@@ -140,8 +140,16 @@ public final class MemoryMaintenance {
         }
     }
 
+    func waitForFinal(until deadline: Date) async throws {
+        let epoch = generation
+        let remaining = deadline.timeIntervalSince(clock.now)
+        if remaining > 0 { try await clock.sleep(for: .seconds(remaining)) }
+        try Task.checkCancellation()
+        guard generation == epoch else { throw CancellationError() }
+    }
+
     @discardableResult
-    public func recoverPending() async -> MemoryRecoverySummary {
+    public func recoverPending(collectionBridge: TreasureFinalBridge? = nil) async -> MemoryRecoverySummary {
         guard let ids = try? store.pendingMemorySessionIDs() else {
             return MemoryRecoverySummary(
                 attempted: 0,
@@ -160,9 +168,18 @@ public final class MemoryMaintenance {
 
         for id in ids {
             guard current == generation, !Task.isCancelled else { break }
+            // 未到期的离页任务仍拥有本次 Final，前台补偿不能抢先提交。
+            if collectionBridge?.hasDeferredFinal(id) == true { continue }
             attempted += 1
             do {
-                let result = try await maintain(sessionID: id, kind: "final", recorder: nil)
+                try await collectionBridge?.waitForTransferredFinal(id, maintenance: self)
+                try checkGeneration(current)
+                let result: MaintenanceResult
+                if let collectionBridge, supportsFinalCollection {
+                    result = try await collectionBridge.recover(id, maintenance: self, store: store, clock: clock)
+                } else {
+                    result = try await maintain(sessionID: id, kind: "final", recorder: nil)
+                }
                 if result.committed {
                     committed += 1
                 } else {

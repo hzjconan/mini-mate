@@ -2,7 +2,7 @@
 
 ## 当前工作
 
-**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，5A 个人版已验收，下一步 5B 空闲自动整理与收藏。** 开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
+**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，5A、5B 个人版已验收。** T031 找回、T032 挑战和 T033 集成验收仍待完成，检索注入须先核对 R9–R11。开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
 
 ### Phase 4 个人 Debug 已收口
 
@@ -129,7 +129,7 @@ T021 的无工具路径仍需模型意图信号。按 C1 核对，转写本身�
 | T032 和 T033 | 题面、提示和揭晓见 [C3](contracts/conversation.md#c3-互动规则)。实际启用前核 [R7](research.md#分支启用与集成验收参考)。T033 依赖 T023、T029a、T031、T032，按 [Q3 与 W3](quickstart.md#q3--us3)验证真实入库后新会话的普通点播。点名复述、手工传入正确 ID 或只验证选择器均不能替代该路径。 |
 
 - [x] 5A 个人版[持久化收藏偏好和普通重温](../../docs/handoffs/014-phase5a-treasure-device-handoff.md)、[点播标记与本机预览](../../docs/handoffs/014-phase5a-treasure-signal-handoff.md)。用户确认重温有成功案例，连续同类强制换新符合预期。保留 T031 找回与 T033 完整验收。
-- [ ] 5B 兑现[空闲自动整理](../../docs/handoffs/014-phase4-shared-library-handoff.md#p01)。留在形象页即可整理和收藏，无需点齿轮。手动触发限 Debug。验证长停顿续讲、跨批撤回、重复请求和普通记忆成本。
+- [x] 5B [空闲自动整理与冷启动补收](../../docs/handoffs/014-phase5b-treasure-idle-handoff.md#真机验收)。用户确认留在形象页自动收藏、杀掉 App 后重启两项真机场景通过。补收最多仅点名，关闭时只做普通记忆。手动提前触发限 Debug。
 
 - [x] T030 在 MMConversationTests 穷举 C2 桶边界、权限、缺池、近期两次、跨会话冷却、重听和停用。换选择实现强返已过滤 ID，宿主必须拒绝。
 - [ ] T030a [依赖 T019、T030、R9] 在 MMMemoryTests 先测 S3 失效与零候选，再实现已选索引、查询和排序。复用探针验证过的纯算法，不链接 MMProbeCore 到 App。

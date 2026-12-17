@@ -19,6 +19,7 @@ package final class TreasureFinalCollection {
     private(set) var matchedDisabled = false
     private let session: UUID
     private let approved: [TreasureListeningEvent]
+    private let coldStart: Bool
     private let state: TreasureCollectionGuardState
     let deadline: Date
     nonisolated let extraction: TreasureExtractionSignal
@@ -29,7 +30,9 @@ package final class TreasureFinalCollection {
 
     package init(session: UUID, approved: [TreasureListeningEvent], state: TreasureCollectionGuardState,
                  deadline: Date, strategy: TreasureFinalBridge.Strategy = .inline,
-                 extraction: TreasureExtractionSignal = .init(), current: @escaping @MainActor () -> TreasureCollectionGuardState?) {
+                 extraction: TreasureExtractionSignal = .init(), coldStart: Bool = false,
+                 current: @escaping @MainActor () -> TreasureCollectionGuardState?) {
+        self.coldStart = coldStart
         self.extraction = extraction
         self.strategy = strategy
         self.session = session
@@ -123,8 +126,26 @@ package final class TreasureFinalCollection {
         let stamp = state.versionStamp
         guard active(store, clock, version: stamp.libraryVersion), snapshot.id == session, !snapshot.isSummarized,
               let mode = try? store.session(session)?.mode, mode != "imported",
-              let first = approved.first, approved.count <= 12,
+              approved.count <= 12,
               Set(snapshot.turns.map(\.id)).count == snapshot.turns.count else { return nil }
+        if coldStart {
+            // 重启没有实时终稿事件，直接绑定本次普通 Final 的不可变快照。
+            guard mode == "online", snapshot.endedAt != nil, case .independent = strategy,
+                  state.userLimit == .explicitOnly, approved.isEmpty, permissions.isEmpty else { return nil }
+            let turns = snapshot.turns.filter {
+                !$0.wasInterrupted && !$0.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            let fragments = turns.enumerated().map { index, turn in
+                TreasureTurnFragment(sessionID: session, turnID: turn.id, turnNumber: index + 1,
+                                     userFinalText: turn.userText, recordedAt: turn.endedAt)
+            }
+            let batch = TreasureCollectionBatch(batchID: stamp.sessionOrBatchID, sessionID: session,
+                                                versionStamp: stamp, fragments: fragments)
+            guard TreasurePolicyHost.validateBatchInput(batch) else { return nil }
+            stage = .skipped
+            return Prepared(strategy: strategy, snapshot: snapshot, batch: batch, numbers: [])
+        }
+        guard let first = approved.first else { return nil }
         var numbers: [Int] = []
         var fragments: [TreasureTurnFragment] = []
         var previous: UInt64 = 0
@@ -251,7 +272,8 @@ package final class TreasureFinalCollection {
             guard let score = TreasureIndependent.score(data, unique: uniqueKeys),
                   (0...100).contains(threshold) else { stage = .invalidScore; return }
             guard score >= threshold else { stage = .lowScore; return }
-            let scope = TreasureDiscovery.Scope(session: session, stamp: stamp, approved: approved.map(\.turnID))
+            let ids = coldStart ? input.batch.fragments.map(\.turnID) : approved.map(\.turnID)
+            let scope = TreasureDiscovery.Scope(session: session, stamp: stamp, approved: ids)
             let discovery = TreasureDiscovery { .complete($0, $0.approved) }
             guard let selection = discovery.select(.finalCommitted, scope: scope, finals: input.batch,
                 deadline: deadline, now: { clock.now }, current: { valid() ? state : nil }) else {

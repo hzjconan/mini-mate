@@ -41,6 +41,9 @@ public struct TreasureDeliveryRecordInput: Sendable, Equatable {
 
 /// 注入给 `RealtimeTextConversationEngine` / `OfflineConversationEngine` 的百宝箱受控播放依赖包。
 public struct TreasurePlaybackDependencies: Sendable {
+    public var recordingIdleInterval: TimeInterval?
+    public var deferRecordingFinal: (@Sendable (UUID, Date) -> Void)?
+    public var beginControlSession: (@Sendable (UUID) -> Void)?
     public let isFeatureEnabled: @Sendable () -> Bool
     public let currentLibraryVersion: @Sendable () -> Int64
     public let capabilities: TreasureCapabilities

@@ -63,7 +63,7 @@ struct TreasureBoxView: View {
     var body: some View {
         List {
             if let bridge = composition.finalBridge {
-                Section("会话末收藏 · 使用日常库") {
+                Section("自动收藏") {
                     Toggle("允许在线整理时收藏", isOn: Binding(
                         get: { composition.treasureSettings.allowsOnlineCollection },
                         set: { composition.setOnlineCollectionAllowed($0) }
@@ -81,10 +81,10 @@ struct TreasureBoxView: View {
                     }
                     LabeledContent("有效经历关联", value: String(eventCount))
                     #if DEBUG
-                    Text("仅对开启后的新会话生效。普通记忆整理后，可能将本次获准的用户原话（含闲聊）再发给同一记忆模型提取作品，最多增加一次请求，可能产生额外费用。「别记这个」「取消收藏」等权限指令也会交给同一模型判断，所指的合格作品仍保存为停用，可在详情恢复或删除。模型可能误判指代。关闭在线收藏或百宝箱总开关可停止后续收藏请求。已发请求无法收回。取消不影响普通记录或记忆。分享经历可能随摘要备份导出。重启后保留你的选择。")
+                    Text("空闲 15 秒后自动整理。Debug 也可点设置齿轮提前触发。每批可能将获准的用户原话（含闲聊）再发给同一记忆模型一次，可能产生额外费用。「别记这个」「取消收藏」等指令也会交给同一模型判断，所指的合格作品保存为停用。重启时未完成整理的对话也可能补收，先前未保存的口头限制无法恢复，补收作品最多仅点名时讲。关闭在线收藏或总开关可停止后续收藏请求，已发请求无法收回。普通记忆和摘要备份不受影响。")
                         .font(.footnote)
                     #else
-                    Text("为收藏你分享的作品，可能会把本次对话中的原话再发给同一记忆模型一次，可能产生额外费用。")
+                    Text("空闲 15 秒后自动整理，重启时也会整理未完成的对话。每批可能将你的原话再发给同一记忆模型一次，可能产生额外费用。重启后无法恢复未保存的口头限制，补收的作品仅点名时讲。")
                         .font(.footnote)
                     #endif
                 }

@@ -28,7 +28,19 @@ public final class TreasureFinalBridge: Sendable {
         var enabled = false
         var generation: UInt64 = 0
         var sessions: [UUID: Session] = [:]
+        // 独立于当前语音会话。新连接不能顶掉冷启动任务，硬撤权必须同时取消两者。
+        var coldStartIDs: Set<UUID>?
+        var recovering: [UUID: TreasureExtractionSignal] = [:]
+        // 普通 Final 的离页期限独立于收藏开关和临时提取许可。
+        var deferredFinals: [UUID: Date] = [:]
+        var transferredFinals: [UUID: Date] = [:]
         var status = "未开启"
+
+        mutating func cancelRecovery() {
+            coldStartIDs?.removeAll()
+            for signal in recovering.values { signal.cancel() }
+            recovering.removeAll()
+        }
 
         mutating func report(_ message: String, for id: UUID) {
             if sessions[id]?.stamp.operationGeneration == generation { status = message }
@@ -66,6 +78,89 @@ public final class TreasureFinalBridge: Sendable {
     }
     public var status: String { state.withLock { $0.status } }
 
+    public func deferFinal(_ id: UUID, until deadline: Date) {
+        state.withLock { $0.deferredFinals[id] = deadline }
+    }
+
+    /// 在取消旧服务前交出等待中的期限，不移交收藏许可。
+    public func transferDeferredFinals() {
+        state.withLock { s in
+            s.transferredFinals.merge(s.deferredFinals) { max($0, $1) }
+            s.deferredFinals.removeAll()
+        }
+    }
+
+    public func clearFinalDeadlines() {
+        state.withLock {
+            $0.deferredFinals.removeAll()
+            $0.transferredFinals.removeAll()
+        }
+    }
+
+    @MainActor
+    public func resumeTransferredFinals(in store: MemoryStore, startRecovery: () -> Void) {
+        // 由重载成功的组合根接手。未提交结束事件的轮次仍由记录器回调处理。
+        let ids = state.withLock { Array($0.transferredFinals.keys) }
+        var pending = false
+        for id in ids {
+            guard let session = try? store.session(id) else { continue }
+            if session.isSummarized {
+                state.withLock { $0.transferredFinals[id] = nil }
+            } else if session.endedAt != nil {
+                pending = true
+            }
+        }
+        if pending { startRecovery() }
+    }
+
+    @MainActor
+    func waitForTransferredFinal(_ id: UUID, maintenance: MemoryMaintenance) async throws {
+        guard let deadline = state.withLock({ $0.transferredFinals[id] }) else { return }
+        try await maintenance.waitForFinal(until: deadline)
+        state.withLock { $0.transferredFinals[id] = nil }
+    }
+
+    func hasDeferredFinal(_ id: UUID) -> Bool {
+        state.withLock { $0.deferredFinals[id] != nil }
+    }
+
+    /// 只在修复本机未结束记录后登记一次。前台恢复、重试和新会话不得增加 ID。
+    public func registerColdStart(_ ids: [UUID]) {
+        guard case .independent = strategy else { return }
+        state.withLock { s in
+            guard s.coldStartIDs == nil else { return }
+            s.coldStartIDs = s.enabled ? Set(ids).subtracting(s.started) : []
+        }
+    }
+
+    @MainActor
+    func recover(_ id: UUID, maintenance: MemoryMaintenance, store: MemoryStore,
+                 clock: any MMCore.Clock) async throws -> MaintenanceResult {
+        let signal = state.withLock { s -> TreasureExtractionSignal? in
+            guard s.enabled, s.coldStartIDs?.remove(id) != nil else { return nil }
+            let signal = TreasureExtractionSignal()
+            s.recovering[id] = signal
+            return signal
+        }
+        guard let signal else {
+            return try await maintenance.maintain(sessionID: id, kind: "final", recorder: nil)
+        }
+        defer { _ = state.withLock { $0.recovering.removeValue(forKey: id) } }
+        guard let version = try? store.treasureLibraryVersion() else {
+            return try await maintenance.maintain(sessionID: id, kind: "final", recorder: nil)
+        }
+        let stamp = TreasureVersionStamp(sessionOrBatchID: UUID(), operationGeneration: 1,
+                                         libraryVersion: version, strategyVersion: strategyVersion)
+        let guardState = TreasureCollectionGuardState(isFeatureEnabled: true, userLimit: .explicitOnly,
+                                                      versionStamp: stamp)
+        let permit = TreasureFinalCollection(session: id, approved: [], state: guardState,
+            deadline: clock.now.addingTimeInterval(30), strategy: strategy, extraction: signal,
+            coldStart: true) { [state] in
+                state.withLock { $0.enabled && $0.recovering[id] === signal ? guardState : nil }
+            }
+        return try await maintenance.maintainFinal(sessionID: id, recorder: nil, collection: permit)
+    }
+
     public func applySettings(_ settings: TreasureSettingsSnapshot, storeAvailable: Bool, providerReady: Bool) -> Bool {
         let enabled = settings.isEnabled && settings.allowsOnlineCollection && storeAvailable && providerReady
         setEnabled(enabled)
@@ -89,6 +184,7 @@ public final class TreasureFinalBridge: Sendable {
     public func setEnabled(_ enabled: Bool) {
         state.withLock {
             $0.enabled = enabled
+            $0.cancelRecovery()
             $0.clearSessions()
             $0.status = enabled ? "等待新会话" : "未开启"
         }
@@ -96,6 +192,7 @@ public final class TreasureFinalBridge: Sendable {
 
     public func invalidate() {
         state.withLock {
+            $0.cancelRecovery()
             $0.clearSessions()
             if $0.enabled { $0.status = "已取消，等待新会话" }
         }
@@ -104,7 +201,10 @@ public final class TreasureFinalBridge: Sendable {
     var retainedSessionCount: Int { state.withLock { $0.sessions.count } }
 
     public func skip(session: UUID) {
-        state.withLock { $0.end(session, status: "未进行会话整理") }
+        state.withLock {
+            $0.deferredFinals[session] = nil
+            $0.end(session, status: "未进行会话整理")
+        }
     }
 
     @discardableResult
@@ -186,7 +286,8 @@ public final class TreasureFinalBridge: Sendable {
                 s.generation &+= 1
                 s.sessions[id] = Session(stamp: .init(sessionOrBatchID: UUID(), operationGeneration: s.generation,
                     libraryVersion: library, strategyVersion: strategyVersion))
-                s.status = "等待会话结束"
+                if case .independent = strategy { s.status = "等待对话" }
+                else { s.status = "等待会话结束" }
             case .turnFinished(let id, let turn):
                 s.sessions[id]?.hasOrdinaryTurn = true
                 guard let event = s.sessions[id]?.pending.removeValue(forKey: turn.id),
@@ -203,7 +304,11 @@ public final class TreasureFinalBridge: Sendable {
                 s.sessions[id]?.characters += text.count
                 s.sessions[id]?.lastAccepted = event
                 s.sessions[id]?.approved.append(event)
-                s.report("等待会话结束 · \(session.approved.count + 1) 轮", for: id)
+                let status: String = switch strategy {
+                case .independent: "等待空闲整理"
+                case .inline: "等待会话结束"
+                }
+                s.report("\(status) · \(session.approved.count + 1) 轮", for: id)
             case .sessionEnded(let id, let end):
                 if s.sessions[id]?.expectedPermission != nil {
                     s.end(id, status: "缺少权限终稿")
@@ -221,7 +326,19 @@ public final class TreasureFinalBridge: Sendable {
 
     /// Call from TurnRecorder.onCommittedEvent for sessionEnded, never from recovery.
     @MainActor
-    public func finish(session id: UUID, maintenance: MemoryMaintenance) async throws -> MaintenanceResult {
+    public func finish(session id: UUID, maintenance: MemoryMaintenance,
+                       background: Bool = false) async throws -> MaintenanceResult {
+        // Release 提前离页不会缩短空闲期。等待结束才取许可，关停或新连接可使其失效。
+        defer { state.withLock { $0.deferredFinals[id] = nil } }
+        if background {
+            state.withLock { $0.transferredFinals[id] = nil }
+        } else if let deadline = state.withLock({ $0.deferredFinals[id] }) {
+            try await maintenance.waitForFinal(until: deadline)
+        } else {
+            // 换服务先于记录器提交时，新的提交回调也必须沿用原期限。
+            try await waitForTransferredFinal(id, maintenance: maintenance)
+        }
+        try Task.checkCancellation()
         let captured = state.withLock { s -> Session? in
             guard let session = s.sessions[id], session.endedAt != nil, !session.claimed else { return nil }
             s.sessions[id]?.claimed = true

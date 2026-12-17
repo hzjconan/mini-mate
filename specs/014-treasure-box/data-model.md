@@ -1,5 +1,9 @@
 # Data Model · 百宝箱
 
+### 5B 记录批次
+
+同一个实时连接可以依次对应多个 ConversationSession，只有真实语音会话的停止才清理本机预览。空闲计时、冷启动待恢复 ID 集合与在途许可都只保留在内存。冷启动从普通 Turn 恢复原文证据，不创建实时事件，不新增录音、逐轮权限表或正文副本。
+
 ### 4D 个人 Debug 试用
 
 权限指令只在内存保留文本和前序普通终稿数，发送时标记 permissionOnly，不分配 turn。每件作品的 limit 可为 automatic、explicitOnly、disabled。新停用项的 policyBeforeDisableRaw 为 explicitOnly，已有项保留合法的停用前范围。

@@ -3663,6 +3663,445 @@ private actor FinalEngineProvider: TreasureFinalProvider {
 }
 
 extension TreasurePlaybackEngineTests {
+    @Test(arguments: ["idle", "debugStop", "releaseStop", "releaseOff", "disabled", "muteAfterIdle", "resume", "preset",
+                      "releaseClosed", "releasePreset", "releaseRecovery", "releaseReload", "stopRace"])
+    func phase5bIdleRecordingAndCollection(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(scenario != "disabled" && scenario != "releaseClosed")
+        let texts = ["一朵云学会了飞翔。", "后来它飞到了山顶。"]
+        let provider = FinalEngineProvider(scope: .automatic, works: texts, emptyProposal: nil)
+        let maintenance = MemoryMaintenance(store: db, provider: provider, clock: clock)
+        let log = OSAllocatedUnfairLock(initialState: [ConversationRecordingEvent]())
+        var finals: [Task<MaintenanceResult, any Error>] = []
+        let delay: TimeInterval = scenario.hasPrefix("release") ? 15 : 0
+        let pausedFinal = scenario == "muteAfterIdle" || scenario == "resume"
+        let recorder = TurnRecorder(store: db, vendor: "fixture", onCommittedEvent: { event in
+            if case .sessionEnded(let id, _) = event, !pausedFinal {
+                finals.append(Task {
+                    try await bridge.finish(session: id, maintenance: maintenance)
+                })
+            }
+        })
+        let version = OSAllocatedUnfairLock(initialState: try db.treasureLibraryVersion())
+        let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { true },
+            currentLibraryVersion: { version.withLock { $0 } }, forwardToRecorder: { event in
+                bridge.record(event, library: version.withLock { $0 })
+                recorder.enqueue(event)
+            })
+        var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: version, capabilities: .disabledBaseline(clock: clock),
+            listening: { bridge.listen($0); return .ordinary },
+            finalCollectionActive: { bridge.isActive(session: $0) },
+            restrictCollection: { bridge.restrict(session: $0, limit: $1) })
+        deps.recordingIdleInterval = 15
+        if delay > 0 {
+            deps.deferRecordingFinal = { id, deadline in bridge.deferFinal(id, until: deadline) }
+        }
+        let session = TreasureScriptedSession()
+        let engine = RealtimeTextConversationEngine(
+            audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock), sessionFactory: { session },
+            ttsProvider: RecordingTTSProvider(), clock: clock, onRecordingEvent: { event in
+                log.withLock { $0.append(event) }
+                gate.handle(event)
+            }, presetPlayer: FakeFillerPresetPlayer(), treasurePlayback: deps)
+        let collector = EventCollector()
+        let listener = Task { for await event in engine.events { collector.append(event) } }
+        defer { listener.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        try await speak(texts[0], response: "后来呢？", session: session, collector: collector)
+        let stopping = scenario == "debugStop" || scenario.hasPrefix("release")
+        clock.advance(by: 5)
+        if stopping {
+            if scenario == "releasePreset" {
+                _ = await engine.playDebugPreset(category: "filler")
+                try #require(await waitUntil { clock.hasSleeper(after: 15) })
+                clock.advance(by: 5)
+            }
+            await engine.stop()
+            try await recorder.flush()
+            if delay > 0 {
+                try #require(await waitUntil { clock.hasSleeper(after: 10) })
+                #expect(await provider.requests == 0)
+                if scenario == "releaseOff" { bridge.setEnabled(false) }
+                if scenario == "releaseRecovery" {
+                    let result = await maintenance.recoverPending(collectionBridge: bridge)
+                    #expect(result.attempted == 0)
+                    #expect(await provider.requests == 0)
+                }
+                if scenario == "releaseReload" {
+                    bridge.invalidate()
+                    maintenance.cancel()
+                }
+                clock.advance(by: 10)
+            }
+            let final = try #require(finals.first)
+            if scenario == "releaseReload" {
+                do {
+                    _ = try await final.value
+                    Issue.record("Replaced service accepted a delayed job")
+                } catch is CancellationError {}
+                #expect(await provider.requests == 0)
+                let replacement = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+                let fresh = MemoryMaintenance(store: db, provider: replacement, clock: clock)
+                #expect(await fresh.recoverPending(collectionBridge: bridge).committed == 1)
+                #expect(await replacement.requests == 1)
+                return
+            }
+            #expect(try await final.value.committed)
+            #expect(await provider.requests == (["releaseOff", "releaseClosed"].contains(scenario) ? 1 : 2))
+            return
+        }
+        // 新语音抵达，会话仍在等回应时越过第一轮原有期限。
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.userTranscript(texts[1], isFinal: true))
+        try #require(await waitUntil { collector.events.contains(.userTranscript(texts[1], isFinal: true)) })
+        clock.advance(by: 20)
+        #expect(log.withLock { $0.count } == 2)
+        session.emit(.textDelta("真棒。"))
+        session.emit(.responseDone)
+        try #require(await waitUntil { collector.speechEndedCount == 2 })
+        try #require(await waitUntil { clock.hasSleeper(after: 15) })
+        if scenario == "preset" {
+            clock.advance(by: 5)
+            let playback = await engine.playDebugPreset(category: "filler")
+            try #require(playback != nil)
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+        }
+        clock.advance(by: 14.999)
+        #expect(log.withLock { $0.count } == 3)
+        #expect(await provider.requests == 0)
+        clock.advance(by: 0.001)
+        if scenario == "stopRace" {
+            await engine.stop()
+            try await recorder.flush()
+            try #require(finals.count == 1)
+            #expect(try await finals[0].value.committed)
+            #expect(log.withLock { $0.count } == 4)
+            #expect(await provider.requests == 2)
+            return
+        }
+        try #require(await waitUntil { log.withLock { $0.count } == 4 })
+        try #require(session.closeCount == 0)
+        if pausedFinal {
+            // 模拟记录已提交，但普通 final 尚未取得执行机会。
+            try await recorder.flush()
+            let old = try #require(bridge.cancellableSession)
+            if scenario == "muteAfterIdle" {
+                engine.setMuted(true)
+                try #require(await waitUntil { session.closeCount > 0 })
+                #expect(bridge.cancellableSession == nil)
+            } else {
+                try await speak("下一批", response: "好的。", session: session, collector: collector)
+                #expect(bridge.cancellableSession != nil && bridge.cancellableSession != old)
+            }
+            #expect(try await bridge.finish(session: old, maintenance: maintenance).committed)
+            #expect(await provider.requests == 1)
+            #expect(await provider.extensions == 0)
+            #expect(try db.treasureSnapshot().items.isEmpty)
+            await engine.stop()
+            #expect(log.withLock { $0.count } == (scenario == "resume" ? 7 : 4))
+            return
+        }
+        try #require(await waitUntil { finals.count == 1 })
+        let first = try #require(finals.first)
+        #expect(try await first.value.committed)
+        let before = await provider.requests
+        #expect(before == (scenario == "disabled" ? 1 : 2))
+        let snapshot = try db.treasureSnapshot()
+        #expect(snapshot.items.count == (scenario == "disabled" ? 0 : 2))
+        #expect(snapshot.items.allSatisfy { $0.recallPolicy == .automatic })
+        version.withLock { $0 = snapshot.libraryVersion }
+        clock.advance(by: 60)
+        #expect(log.withLock { $0.count } == 4)
+        #expect(await provider.requests == before)
+        try await speak("下一批", response: "好的。", session: session, collector: collector)
+        #expect(session.closeCount == 0)
+        await engine.stop()
+        try await recorder.flush()
+        let events = log.withLock { $0 }
+        try #require(events.count == 7)
+        guard case .sessionStarted(let a, _) = events[0], case .turnFinished(a, _) = events[1],
+              case .turnFinished(a, _) = events[2], case .sessionEnded(a, _) = events[3],
+              case .sessionStarted(let b, _) = events[4], case .turnFinished(b, _) = events[5],
+              case .sessionEnded(b, _) = events[6] else {
+            Issue.record("Unexpected recording boundaries")
+            return
+        }
+        #expect(a != b)
+        #expect(try db.memorySession(id: a)?.turns.map(\.userText) == texts)
+        #expect(try db.memorySession(id: b)?.turns.map(\.userText) == ["下一批"])
+        #expect(finals.count == 2)
+        for final in finals { _ = try await final.value }
+    }
+
+    @Test(arguments: [false, true])
+    func phase5bServiceSwapKeepsDeadline(oldFinishesFirst: Bool) async throws {
+        let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let turn = RecordedTurn(id: UUID(), startedAt: clock.now, endedAt: clock.now, userText: "合成",
+            userEmotion: nil, assistantText: "好", assistantEmotions: [], wasInterrupted: false, answerLatencyMs: nil)
+        let id = UUID()
+        let original = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+        let service = MemoryMaintenance(store: db, provider: original, clock: clock)
+        let replacement = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+        let fresh = MemoryMaintenance(store: db, provider: replacement, clock: clock)
+        let recorder = TurnRecorder(store: db, vendor: "fixture")
+        let deadline = clock.now.addingTimeInterval(15)
+        recorder.enqueue(.sessionStarted(id, clock.now))
+        recorder.enqueue(.turnFinished(id, turn))
+        clock.advance(by: 5)
+        bridge.deferFinal(id, until: deadline)
+        recorder.enqueue(.sessionEnded(id, clock.now))
+        try await recorder.flush()
+        let old = Task { try await bridge.finish(session: id, maintenance: service) }
+        try #require(await waitUntil { clock.hasSleeper(after: 10) })
+        clock.advance(by: 1)
+        bridge.invalidate()
+        bridge.transferDeferredFinals()
+        old.cancel()
+        service.cancel()
+        if oldFinishesFirst { _ = await old.result }
+        let recovery = Task { await fresh.recoverPending(collectionBridge: bridge) }
+        let waiting = await waitUntil { clock.hasSleeper(after: 9) }
+        #expect(waiting)
+        clock.advance(by: 8.999)
+        #expect(await original.requests == 0)
+        #expect(await replacement.requests == 0)
+        clock.advance(by: 0.001)
+        _ = await old.result
+        #expect(await recovery.value.committed == 1)
+        #expect(await original.requests == 0)
+        #expect(await replacement.requests == 1)
+        #expect(await replacement.extensions == 0)
+    }
+
+    @Test func phase5bLateRecorderCommitAfterServiceSwap() async throws {
+        let clock = TreasureTestClock(), db = try MemoryStore(inMemory: true)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        let id = UUID()
+        let provider = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+        let maintenance = MemoryMaintenance(store: db, provider: provider, clock: clock)
+        let recorder = TurnRecorder(store: db, vendor: "fixture")
+        recorder.enqueue(.sessionStarted(id, clock.now))
+        recorder.enqueue(.turnFinished(id, .init(id: UUID(), startedAt: clock.now, endedAt: clock.now,
+            userText: "输入", userEmotion: nil, assistantText: "回应", assistantEmotions: [],
+            wasInterrupted: false, answerLatencyMs: nil)))
+        bridge.deferFinal(id, until: clock.now.addingTimeInterval(15))
+        clock.advance(by: 6)
+        bridge.transferDeferredFinals()
+        // 原记录器在换服务后才成功提交结束事件。
+        recorder.enqueue(.sessionEnded(id, clock.now))
+        try await recorder.flush()
+        let task = Task { try await bridge.finish(session: id, maintenance: maintenance) }
+        #expect(await waitUntil { clock.hasSleeper(after: 9) })
+        #expect(await provider.requests == 0)
+        clock.advance(by: 9)
+        #expect(try await task.value.committed)
+        #expect(await provider.requests == 1)
+    }
+
+    @Test func phase5bReloadAloneResumesTransferredFinal() async throws {
+        let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        let old = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+        let service = MemoryMaintenance(store: db, provider: old, clock: clock)
+        let recorder = TurnRecorder(store: db, vendor: "fixture")
+        let id = UUID()
+        recorder.enqueue(.sessionStarted(id, clock.now))
+        recorder.enqueue(.turnFinished(id, .init(id: UUID(), startedAt: clock.now, endedAt: clock.now,
+            userText: "合成输入", userEmotion: nil, assistantText: "好", assistantEmotions: [],
+            wasInterrupted: false, answerLatencyMs: nil)))
+        bridge.deferFinal(id, until: clock.now.addingTimeInterval(15))
+        clock.advance(by: 5)
+        recorder.enqueue(.sessionEnded(id, clock.now))
+        try await recorder.flush()
+        let owner = Task { try await bridge.finish(session: id, maintenance: service) }
+        try #require(await waitUntil { clock.hasSleeper(after: 10) })
+        clock.advance(by: 1)
+        bridge.transferDeferredFinals()
+        bridge.invalidate()
+        owner.cancel()
+        service.cancel()
+        let replacement = FinalEngineProvider(scope: nil, works: [], emptyProposal: nil)
+        let fresh = MemoryMaintenance(store: db, provider: replacement, clock: clock)
+        var resumed: Task<MemoryRecoverySummary, Never>?
+        bridge.resumeTransferredFinals(in: db) {
+            resumed = Task { await fresh.recoverPending(collectionBridge: bridge) }
+        }
+        _ = await owner.result
+        let job = try #require(resumed)
+        try #require(await waitUntil { clock.hasSleeper(after: 9) })
+        clock.advance(by: 8.999)
+        #expect(await replacement.requests == 0)
+        clock.advance(by: 0.001)
+        #expect(await job.value.committed == 1)
+        #expect(await old.requests == 0)
+        #expect(await replacement.requests == 1)
+        #expect(await replacement.extensions == 0)
+        bridge.deferFinal(id, until: clock.now)
+        bridge.transferDeferredFinals()
+        bridge.resumeTransferredFinals(in: db) { Issue.record("Already committed") }
+    }
+
+    @Test func phase5bLocalSuppressionSurvivesRecordingBoundary() async throws {
+        let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
+        let item = try seedJokeItem(in: db, id: fixedUUID(243), at: clock.now.addingTimeInterval(-20 * 86_400))
+        let control = TreasureControlBridgeGuard(isEnabled: true)
+        let coordinator = TreasureControlCoordinator(hooks: .init(
+            readSnapshot: { try await MainActor.run { try db.treasureSnapshot() } },
+            revokeCreatedItem: { _, _, _ in },
+            setRecallPolicy: { _, _, _, _ in throw TextLLMError.unavailable },
+            disableFreshDelivery: { _, _, _, _ in throw TextLLMError.unavailable },
+            cancelPendingCollection: { _, _ in }, invalidateActivePlaybackAndContext: { _, _ in }
+        ), bridgeGuard: control)
+        let stream = TreasureScriptedSession()
+        let caps = TreasureCapabilities(strategyVersion: "phase3-v1", clock: clock, trigger: { _ in .skip },
+            extract: { _ in [] }, assess: { _ in nil }, select: TreasureRecentHistory.defaultPhase3Selector)
+        var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: .init(initialState: try db.treasureLibraryVersion()), capabilities: caps,
+            controlCoordinator: coordinator, requiresModelRecall: true)
+        deps.recordingIdleInterval = 15
+        deps.beginControlSession = { id in
+            let epoch = control.startSession(id)
+            Task { await coordinator.startSession(id, expectedEpoch: epoch) }
+        }
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        let tts = RecordingTTSProvider()
+        let engine = RealtimeTextConversationEngine(
+            audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock), sessionFactory: { stream },
+            ttsProvider: tts, clock: clock, onRecordingEvent: { event in
+                if case .sessionEnded = event { ended.withLock { $0 = true } }
+            }, treasurePlayback: deps)
+        let collector = EventCollector()
+        let listener = Task { for await event in engine.events { collector.append(event) } }
+        defer { listener.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        let initial = try #require(control.currentSessionID)
+        let outcome = await coordinator.handle(.stopTelling(cue: nil, explicitTargetID: item.id,
+                                                            freshPlayID: nil, safeShortTitle: nil))
+        guard case .failed(_, true) = outcome else { Issue.record("Expected local suppression"); return }
+        #expect(await coordinator.isSuppressed(treasureID: item.id))
+        try await speak("普通对话", response: "好。", session: stream, collector: collector)
+        try #require(await waitUntil { clock.hasSleeper(after: 15) })
+        clock.advance(by: 15)
+        try #require(await waitUntil { ended.withLock { $0 } })
+        try await speak("讲个笑话", response: "<cmd:treasure>新作。", session: stream, collector: collector)
+        #expect(control.currentSessionID == initial)
+        #expect(await coordinator.isSuppressed(treasureID: item.id))
+        #expect(tts.synthesizedSentences == ["好。", "新作。"])
+        await engine.stop()
+        await coordinator.startSession(UUID())
+        #expect(await coordinator.isSuppressed(treasureID: item.id) == false)
+    }
+
+    @Test func phase5bIdlePreservesAudioPreviewAndRepeat() async throws {
+        let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
+        let stream = TreasureScriptedSession()
+        let audio = FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock)
+        let tts = RecordingTTSProvider()
+        var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: .init(initialState: 0), capabilities: .disabledBaseline(clock: clock),
+            requiresModelRecall: true)
+        deps.recordingIdleInterval = 15
+        #if DEBUG
+        let preview = ConversationTurnPreview()
+        deps.turnPreview = preview
+        #endif
+        let ended = OSAllocatedUnfairLock(initialState: 0)
+        let engine = RealtimeTextConversationEngine(audioIO: audio, sessionFactory: { stream },
+            ttsProvider: tts, clock: clock, onRecordingEvent: { event in
+                if case .sessionEnded = event { ended.withLock { $0 += 1 } }
+            }, treasurePlayback: deps)
+        let collector = EventCollector()
+        let listener = Task { for await event in engine.events { collector.append(event) } }
+        defer { listener.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        try await speak("今天是晴天", response: "真好。", session: stream, collector: collector)
+        try await speak("讲个笑话", response: "<cmd:treasure>小猫骑车。", session: stream, collector: collector)
+        let last = try #require(await engine.currentDiagnostics().recentTurns.first)
+        try #require(await waitUntil { clock.hasSleeper(after: 15) })
+        clock.advance(by: 15)
+        try #require(await waitUntil { ended.withLock { $0 } == 1 })
+        #expect(audio.startCount == 1 && audio.stopCount == 0 && stream.closeCount == 0)
+        #if DEBUG
+        #expect(preview.turn(last.id)?.transcript == "讲个笑话")
+        #endif
+        try await speak("再讲一遍", session: stream, collector: collector)
+        #expect(tts.synthesizedSentences == ["真好。", "小猫骑车。", "小猫骑车。"])
+        // 新批只有隔离重听，不能自行再开一个整理任务。
+        #expect(!clock.hasSleeper(after: 15))
+        await engine.stop()
+    }
+
+    @Test(arguments: ["unmute", "interrupt", "rolling", "rollingFailure", "reconnect", "photo"])
+    func phase5bRearmsWhenQuietReturns(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
+        let stream = TreasureScriptedSession(), next = TreasureScriptedSession()
+        let sessions = OSAllocatedUnfairLock(initialState: [stream, next])
+        let log = OSAllocatedUnfairLock(initialState: [ConversationRecordingEvent]())
+        var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: .init(initialState: 0), capabilities: .disabledBaseline(clock: clock))
+        deps.recordingIdleInterval = 15
+        let refreshed = OSAllocatedUnfairLock(initialState: false)
+        let engine = RealtimeTextConversationEngine(
+            audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
+            sessionFactory: { sessions.withLock { $0.isEmpty ? next : $0.removeFirst() } },
+            ttsProvider: RecordingTTSProvider(), clock: clock,
+            config: .init(reconnectDelays: [.zero]),
+            onRecordingEvent: { event in log.withLock { $0.append(event) } },
+            refreshMemoryContext: { request in
+                refreshed.withLock { $0 = true }
+                if scenario == "rollingFailure" { throw TextLLMError.unavailable }
+                return nil
+            }, treasurePlayback: deps)
+        let collector = EventCollector()
+        let listener = Task { for await event in engine.events { collector.append(event) } }
+        defer { listener.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        let count = scenario.hasPrefix("rolling") ? 20 : 1
+        for _ in 0..<count {
+            try await speak("今天是晴天", response: "好的。", session: stream, collector: collector)
+        }
+        if count == 1 {
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+            clock.advance(by: 5)
+        }
+        switch scenario {
+        case "unmute":
+            engine.setMuted(true)
+            try #require(await waitUntil { stream.closeCount > 0 })
+            engine.setMuted(false)
+        case "interrupt", "photo":
+            stream.emit(.speechStarted)
+            stream.emit(.speechEnded)
+            stream.emit(.userTranscript("第二轮", isFinal: true))
+            try #require(await waitUntil { collector.events.contains(.userTranscript("第二轮", isFinal: true)) })
+            if scenario == "interrupt" {
+                engine.interrupt()
+            } else {
+                engine.holdReplies()
+                engine.releaseReplies(discardingTurnsStartedBefore: clock.now.timeIntervalSince1970 + 1)
+                try #require(await waitUntil { collector.events.contains(.assistantReplyDiscarded) })
+                stream.emit(.responseDone)
+            }
+        case "reconnect": await engine.reconnectNow()
+        default: try #require(await waitUntil { refreshed.withLock { $0 } })
+        }
+        let armed = await waitUntil { clock.hasSleeper(after: 15) }
+        #expect(armed)
+        clock.advance(by: 15)
+        let ended = await waitUntil {
+            log.withLock { events in events.contains { if case .sessionEnded = $0 { true } else { false } } }
+        }
+        #expect(ended)
+        await engine.stop()
+        #expect(log.withLock { events in events.filter { if case .sessionEnded = $0 { true } else { false } }.count } == 1)
+    }
+
     @Test func finalCollectionAfterEngineStop() async throws {
         enum Scenario: CaseIterable { case normal, withdraw, explicit, muted, reconnect, named, noMatch, ambiguous, readFailure
             case before, after, combined, scopeBefore, scopeAfter, bodyCollision, titleCollision, independentNamed, earlyTag

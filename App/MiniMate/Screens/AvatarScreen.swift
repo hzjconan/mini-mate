@@ -2855,7 +2855,7 @@ final class AvatarScene {
     }
 }
 
-/// Poll only this small Debug status label. The RealityView and scene
+/// Poll only this small status label. The RealityView and scene
 /// do not observe the diagnostic clock or any transcript content.
 private struct TreasureFinalProgress: View {
     let bridge: TreasureFinalBridge
@@ -2863,7 +2863,7 @@ private struct TreasureFinalProgress: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
             VStack(alignment: .leading, spacing: 3) {
-                Text("会话末收藏").font(.caption.bold())
+                Text("自动收藏").font(.caption.bold())
                 Text(bridge.status)
                     .font(.caption2.monospacedDigit())
                     .fixedSize(horizontal: false, vertical: true)
