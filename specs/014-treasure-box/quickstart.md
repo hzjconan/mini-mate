@@ -1,5 +1,17 @@
 # Quickstart · 独立验收清单
 
+## 5C 静态 K 与查询 Q 实验
+
+主体归一化实验走独立入口。运行 `bash scripts/agent-check.sh test --filter TreasureProbeNormalizationTests` 和 `swift run --package-path Packages/MiniMateKit -c release mm-probe treasure --suite kq-normalization --arms paired --mode fixture --split dev --seed 14`。固定夹具给所有样本同一主体以验证碰撞检测，不能当作模型成绩。切换 `--arms normalized` 只运行新提示。
+
+真实调用需当次单独授权，按照下方 live 方式执行。paired 按题交错运行原文截取与归一化提示，最多 60 次；normalized 单组最多 30 次。一次授权只运行所选方案，遇到传输失败即停，不补跑。报告仅输出合成题号、经校验的短字段、是否为原文片段、耗时和结果集合，缺省字段表示 null。详见[主体归一化对照](contracts/retrieval.md#5c-主体归一化对照)。
+
+### 首轮独立探针
+
+从仓根运行 `bash scripts/agent-check.sh test --filter TreasureProbeKQPilotTests`，再运行 `swift run --package-path Packages/MiniMateKit -c release mm-probe treasure --suite kq-pilot --mode fixture --split dev --seed 14`。固定夹具只验证管线和计分，真实调用数应为零。退出 0 表示完成，2 表示参数或运行受阻。按报告中的错选、漏选和无效输出评估质量。
+
+live 需当次授权。仅在隔离进程内向 `MM_TREASURE_KEY` 映射原记忆实验凭据，设置 `MM_TREASURE_TEXT_MODEL`，改为 `--mode live` 并追加 `--driver <获准驱动>`。每次运行最多 36 次独立文本调用，串行、零重试；传输故障立即停止。不得用旧授权重跑。详见[协议](contracts/retrieval.md#5c-静态-k-与查询-q)。
+
 ## 5B 自动整理与冷启动补收
 
 1. 打开百宝箱和在线收藏。分享一则完整新作品，小瓜说完后留在形象页，保持在线和人脸可见。空闲 15 秒应自动开始整理，完成后再看收藏。继续等候不得反复整理。再开口核对无重新连接、问候或补播。

@@ -5,7 +5,12 @@ import MMCore
 import os
 
 public struct TreasureProbeOptions: Sendable, Equatable {
-    public enum Suite: String, Sendable { case all, realtime, text, retrieval, llmRetrieval = "llm-retrieval" }
+    public enum Suite: String, Sendable {
+        case all, realtime, text, retrieval, llmRetrieval = "llm-retrieval", kqPilot = "kq-pilot"
+        case kqNormalization = "kq-normalization"
+
+        var usesRetrievalText: Bool { self == .llmRetrieval || self == .kqPilot || self == .kqNormalization }
+    }
     public enum Mode: String, Sendable { case fixture, live, local }
     public enum Split: String, Sendable { case dev, holdout }
     public let suite: Suite
@@ -13,28 +18,31 @@ public struct TreasureProbeOptions: Sendable, Equatable {
     public let split: Split
     public let seed: UInt64
     public let driverID: String?
+    var normalizationArms: String?
 
     static func parse(_ arguments: [String]) throws -> Self {
         let invalid = ProbeArgumentError.conflictingOptions("Invalid treasure arguments.")
         var values = [String: String]()
         var iterator = arguments.makeIterator()
         while let key = iterator.next() {
-            guard ["--suite", "--mode", "--split", "--seed", "--driver"].contains(key),
+            guard ["--suite", "--mode", "--split", "--seed", "--driver", "--arms"].contains(key),
                 values[key] == nil, let value = iterator.next(), !value.isEmpty,
                 !value.hasPrefix("-"), !value.contains(where: \.isWhitespace)
             else { throw invalid }
             values[key] = value
         }
         let driver = values["--driver"]
+        let arms = values["--arms"]
         guard let suite = Suite(rawValue: values["--suite"] ?? ""),
             let mode = Mode(rawValue: values["--mode"] ?? ""),
             let split = Split(rawValue: values["--split"] ?? ""),
             let digits = values["--seed"], digits.utf8.allSatisfy({ (48...57).contains($0) }),
             let seed = UInt64(digits), (driver != nil) == (mode == .live),
-            suite != .llmRetrieval || (split == .dev && seed == 14),
+            !suite.usesRetrievalText || (split == .dev && seed == 14),
+            suite == .kqNormalization ? (arms == "paired" || arms == "normalized") : arms == nil,
             mode == .fixture || (mode == .local ? suite == .retrieval : suite != .all && suite != .retrieval)
         else { throw invalid }
-        return Self(suite: suite, mode: mode, split: split, seed: seed, driverID: driver)
+        return Self(suite: suite, mode: mode, split: split, seed: seed, driverID: driver, normalizationArms: arms)
     }
 }
 

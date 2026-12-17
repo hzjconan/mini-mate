@@ -1,5 +1,17 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## Phase 5C 主体归一化对照
+
+延续[首轮小样本](experiments/kq-pilot.md)。在相同作品与问句上比较原文截取和主体归一化，沿用原本的三个检索字段、入库时间和精确匹配。见[协议](contracts/retrieval.md#5c-主体归一化对照)。先冻结合成题和金标，验证解析及计分，再按当次授权运行。
+
+**Constitution Check**　I 对歧义追问。II 合成文字，不涉及感知。III 仅验证开发假设，逐题记录失误，不以同题一次运行推断泛化。IV 复用 TextLLMProvider。V 先写 Swift Testing 回归。VI 不增加向量、别名字典或依赖。VII 仅保存合成样本的结构化字段，不接触日常库和私人配置。
+
+## Phase 5C 作品静态 K 与查询 Q 小样本实验
+
+先按[执行单](../../docs/handoffs/014-phase5c-treasure-kq-pilot-handoff.md)验证模型独立读作品和问句能否得到一致字段。沿用[派生检索数据](data-model.md#派生检索数据实验后按获选路线落地)，只在探针内存中加类型、单个主体、首次入库时间的投影。处理顺序为冻结样本、离线验算、两轮限额请求、同批离线计分。见[实验协议](contracts/retrieval.md#5c-静态-k-与查询-q)和[证据范围](research.md#按问题查证据)。
+
+**Constitution Check**　I 保留澄清和不命中。II 仅用合成文本。III 按[原检索结论](experiment-closeout.md#证据如何改变实现)做开发探索，按轮报告误选及缺失，不以本组数据放行检索、实时模型或生产提取。IV 复用 TextLLMProvider 隔离传输。V 先验证解析、查询与限额。VI 不引入依赖。VII 只读本次获准的探针环境键，不输出原始请求、回包、凭据。App 和真实库无变化。
+
 ## Phase 5B 空闲整理与冷启动恢复
 
 [执行单](../../docs/handoffs/014-phase5b-treasure-idle-handoff.md)。引擎只结束记录批次，下一在线轮才创建新批，保持语音和重听状态。普通 Final 仍由提交事件排队。冷启动使用一次性待整理 ID 集合和现有普通用户轮，复用独立提取与事务校验，收紧权限。

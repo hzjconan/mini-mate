@@ -2,6 +2,9 @@
 
 ## 当前工作
 
+- [x] 5C [静态 K 与查询 Q 小样本实验](../../docs/handoffs/014-phase5c-treasure-kq-pilot-handoff.md)。先验算字段隔离和规则，再用合成文本两轮实测。仅探针探索，T031 生产找回另行验证。
+- [x] 5C [主体归一化对照](contracts/retrieval.md#5c-主体归一化对照)。保留单主体，对照漏查、歧义和误合并，按合成字段逐题查错。用户接受[新提示 15/18](experiments/kq-normalization.md)，个人初版采用。
+
 **[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，5A、5B 个人版已验收。** T031 找回、T032 挑战和 T033 集成验收仍待完成，检索注入须先核对 R9–R11。开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
 
 ### Phase 4 个人 Debug 已收口

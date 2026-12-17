@@ -132,7 +132,8 @@ public struct ProbeRunner: Sendable {
     static func treasureProfile(
         suite: TreasureProbeOptions.Suite, driverID: String, model: String?
     ) throws -> ProviderProfile {
-        let endpoint = suite == .llmRetrieval ? TreasureLLMRetrieval.serviceBase(driverID: driverID) : nil
+        let endpoint = suite.usesRetrievalText
+            ? TreasureLLMRetrieval.serviceBase(driverID: driverID) : nil
         return try ProviderProfile(role: .realtimeBrain, name: "treasure", driverID: driverID,
                                    customEndpoint: endpoint, memoryModelName: model).validatedAndNormalized()
     }
@@ -158,7 +159,7 @@ public struct ProbeRunner: Sendable {
             do {
                 let (credentials, _) = try resolveCredentials(descriptor: descriptor, keyEnv: primary,
                                                               secondaryEnv: secondary, environment: environment)
-                let requiresText = options.suite == .text || options.suite == .llmRetrieval
+                let requiresText = options.suite == .text || options.suite.usesRetrievalText
                 let model = requiresText
                     ? lookup("MM_TREASURE_TEXT_MODEL")?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                 guard !requiresText || model?.isEmpty == false else {
@@ -193,6 +194,12 @@ public struct ProbeRunner: Sendable {
         }
         if options.suite == .llmRetrieval {
             return await TreasureLLMRetrieval.run(options: options, dependencies: dependencies)
+        }
+        if options.suite == .kqPilot {
+            return await TreasureKQPilot.run(options: options, dependencies: dependencies)
+        }
+        if options.suite == .kqNormalization {
+            return await TreasureKQNormalization.run(options: options, dependencies: dependencies)
         }
         return await TreasureProbe.run(options: options, dependencies: dependencies)
     }
