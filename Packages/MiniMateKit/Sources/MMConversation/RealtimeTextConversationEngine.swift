@@ -4154,7 +4154,7 @@ private actor EngineActor {
                 case .treasure:
                     await dispatchDeferredRepeat(turnID)
                     if runtimes[turnID]?.lookupCommand == nil { await handleTreasureCommandTag(turnID: turnID) }
-                case .treasureMention, .treasureReplay, .treasureFollow:
+                case .treasureMention, .treasureReplay, .treasureFollow, .treasureShelf:
                     handleLookupTag(command, turnID: turnID)
                 }
 
@@ -7374,7 +7374,7 @@ private extension EngineActor {
         runtimes[turnID]?.lookupStarted = true
         runtimes[turnID]?.treasureDecisionTask?.cancel()
         let previous = runtime.previousReference
-        if command == .treasureMention || command == .treasureReplay {
+        if command == .treasureMention || command == .treasureReplay || command == .treasureShelf {
             requireControlTitleNextTurn = true
             // A new named request changes the conversational subject even if the
             // answer is interrupted or permission expires. Retire only implicit

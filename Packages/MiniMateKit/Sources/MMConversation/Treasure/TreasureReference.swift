@@ -27,9 +27,25 @@ struct TreasureReference: Sendable {
         return items
     }
 
+    // A model can echo an entire short work as its subject. Check both the
+    // subject and the formatted title, ignoring punctuation lost in speech.
+    private static func containsFullWork(_ cue: String, item: TreasureItemSnapshot) -> Bool {
+        func spoken(_ value: String) -> String {
+            value.filter { !$0.isWhitespace && !$0.isPunctuation }
+        }
+        let body = spoken(item.body)
+        return body.isEmpty || spoken(cue).contains(body)
+    }
+
+    static func subjectCue(_ item: TreasureItemSnapshot) -> String? {
+        guard !item.kind.requiresAnswer, let subject = item.lookupSubject,
+              !containsFullWork(subject, item: item) else { return nil }
+        return subject
+    }
+
     static func confirmation(_ item: TreasureItemSnapshot) -> String {
         let kind = item.kind == .story ? "故事" : "笑话"
-        if let subject = item.lookupSubject {
+        if let subject = subjectCue(item) {
             return "记得呀，是那个关于\(subject)的\(kind)，对吧？"
         }
         return "记得呀，我收藏着这个\(kind)。"
@@ -42,23 +58,28 @@ struct TreasureReference: Sendable {
         if pair[0].kind != pair[1].kind {
             return pair.map { $0.kind == .story ? "故事" : "笑话" }
         }
-        let subjects = pair.compactMap(\.lookupSubject)
+        let subjects = pair.compactMap(subjectCue)
         if subjects.count == 2, subjects[0] != subjects[1] { return subjects }
-        let openings = pair.compactMap { item -> String? in
-            // Format only the authorized title. No local topic classification or
-            // stripping of supposed introductions. Never read a whole short work.
-            let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
-            let title = item.title.trimmingCharacters(in: trim)
-            let body = item.body.trimmingCharacters(in: trim)
-            let opening = title.prefix(while: { !"。！？!?；;：:\n".contains($0) })
-            let limit = min(24, opening.count)
-            let length = limit >= body.count && title.hasPrefix(body) ? body.count * 2 / 3 : limit
-            let cue = String(opening.prefix(length)).trimmingCharacters(in: trim)
-            guard cue.count >= 2, !cue.contains(where: { "<>@".contains($0) }) else { return nil }
-            return cue
-        }
+        let openings = pair.compactMap(opening)
         guard openings.count == 2, openings[0] != openings[1] else { return nil }
         return openings
+    }
+
+    static func opening(_ item: TreasureItemSnapshot) -> String? {
+        guard !item.kind.requiresAnswer else { return nil }
+        // Format only the authorized title. No local topic classification or
+        // stripping of supposed introductions. Never read a whole short work.
+        let trim = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let title = item.title.trimmingCharacters(in: trim)
+        let body = item.body.trimmingCharacters(in: trim)
+        let opening = title.prefix(while: { !"。！？!?；;：:\n".contains($0) })
+        let limit = min(24, opening.count)
+        let prefix = String(opening.prefix(limit))
+        let length = containsFullWork(prefix, item: item) ? body.count * 2 / 3 : limit
+        let cue = String(prefix.prefix(length)).trimmingCharacters(in: trim)
+        guard cue.count >= 2, !cue.contains(where: { "<>@".contains($0) }),
+              !containsFullWork(cue, item: item) else { return nil }
+        return cue
     }
 
     static func selected(_ choice: TreasureLookup.FollowUp, from items: [TreasureItemSnapshot],

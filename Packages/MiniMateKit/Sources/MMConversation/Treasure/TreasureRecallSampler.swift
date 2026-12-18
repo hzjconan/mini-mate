@@ -131,16 +131,9 @@ public enum TreasureRecallTrial: Sendable, Hashable {
         nextSelectionSample: @escaping @Sendable () -> Int = { Int.random(in: 0..<2520) }
     ) -> TreasureCapabilities {
         let selectionClock: any MMCore.Clock = self == .normal ? clock : CooldownClock(base: clock)
-        return TreasureCapabilities(
-            strategyVersion: strategyVersion,
-            clock: selectionClock,
-            nextBucketSample: { self == .preferReplay ? 80 : nextBucketSample() },
-            nextSelectionSample: nextSelectionSample,
-            trigger: { _ in .skip },
-            extract: { _ in [] },
-            assess: { TreasurePolicyHost.conservativeAssess($0) },
-            select: { TreasureRecallSampler.select($0) }
-        )
+        return .dailyRecall(strategyVersion: strategyVersion, clock: selectionClock,
+                            nextBucketSample: { self == .preferReplay ? 80 : nextBucketSample() },
+                            nextSelectionSample: nextSelectionSample)
     }
 
     private struct CooldownClock: MMCore.Clock {
@@ -185,5 +178,19 @@ enum TreasureRecallSampler {
         }
         let key = tickets[input.selectionSample % tickets.count]
         return adapting ? .adaptation(key) : .replay(key)
+    }
+}
+
+extension TreasureCapabilities {
+    public static func dailyRecall(
+        strategyVersion: String, clock: any MMCore.Clock,
+        nextBucketSample: @escaping @Sendable () -> Int = { Int.random(in: 0...99) },
+        nextSelectionSample: @escaping @Sendable () -> Int = { Int.random(in: 0..<2520) }
+    ) -> TreasureCapabilities {
+        TreasureCapabilities(strategyVersion: strategyVersion, clock: clock,
+            nextBucketSample: nextBucketSample, nextSelectionSample: nextSelectionSample,
+            trigger: { _ in .skip }, extract: { _ in [] },
+            assess: { TreasurePolicyHost.conservativeAssess($0) },
+            select: { TreasureRecallSampler.select($0) })
     }
 }

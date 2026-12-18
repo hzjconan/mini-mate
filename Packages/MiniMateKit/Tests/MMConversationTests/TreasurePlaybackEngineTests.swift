@@ -2404,6 +2404,114 @@ struct TreasurePlaybackEngineTests {
         }
     }
 
+    @Test(arguments: ["list", "all", "one", "second", "source", "sourceAll", "empty", "puzzle", "unknown",
+                      "stale", "revoked", "disabled", "late", "untagged"])
+    func phase5eShelf(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let works: [(TreasureKind, String)] = [
+            (.story, "蜗牛去了海边。它捡到一枚贝壳。"),
+            (.story, "月亮掉进池塘。小鱼接住了它。"),
+            (.story, "小熊遇到了大雨。它躲在树下。"),
+            (.joke, "鸡蛋怕听笑话。因为会笑裂。"),
+            (.riddle, "猜猜这个东西。"),
+            (.story, "不能透露的旧作。它已经停用。")
+        ]
+        for (i, work) in works.enumerated() where scenario != "empty" {
+            if scenario == "one" && i != 0 { continue }
+            let id = fixedUUID(UInt8(i + 1))
+            _ = try db.saveTreasure(.init(id: id, kind: work.0,
+                title: work.0.requiresAnswer ? "谜底哨兵" : work.1, body: work.1,
+                answer: work.0.requiresAnswer ? "谜底哨兵" : nil,
+                hint: work.0.requiresAnswer ? "提示哨兵" : nil,
+                recallPolicy: i == 5 ? .automatic : .explicitOnly,
+                sourceSessionID: fixedUUID(240), sourceTurnIDs: [id], sourceExcerpt: work.1,
+                assessmentStrategyVersion: bridge.strategyVersion), expectedLibraryVersion: nil,
+                at: clock.now.addingTimeInterval(-Double(i)))
+            if i == 5 || scenario == "disabled" && i == 3 {
+                _ = try db.updateTreasureRecallPolicy(id: id, policy: .disabled, expectedLibraryVersion: nil, at: clock.now)
+            }
+        }
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock,
+                                                    nextBucketSample: { 0 }, nextSelectionSample: { 0 })
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps,
+            finalBridge: bridge, requiresModelRecall: true, configurePlayback: { deps in
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.lookup = { _, _ in Issue.record("不应再次查询 K"); return nil }
+                deps.followUp = { _, _ in .second }
+                deps.shelf = { _, text in
+                    calls.withLock { $0.append(text) }
+                    switch scenario {
+                    case "all": return .list(nil)
+                    case "source", "disabled": return .play(.joke)
+                    case "sourceAll": return .play(nil)
+                    case "unknown": return nil
+                    case "puzzle": return .list(.riddle)
+                    case "revoked": bridge.setEnabled(false); return .play(.story)
+                    default: return .list(.story)
+                    }
+                }
+            }) { session, tts, collector, _ in
+            let line: String = switch scenario {
+            case "source", "disabled": "讲一个我教你的笑话"
+            case "sourceAll": "讲个我教你的"
+            case "all": "我分享过哪些作品"
+            case "puzzle": "我以前讲过哪些谜语"
+            default: "我讲过哪些故事"
+            }
+            let marker = "<cmd:treasureShelf>"
+            if scenario == "all" {
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.textDelta("<cmd:treas"))
+                session.emit(.textDelta("ureShelf>"))
+                session.emit(.userTranscript(line, isFinal: true))
+                session.emit(.textDelta("模型占位。"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { collector.speechEndedCount == 1 })
+            } else {
+                let response = scenario == "untagged" ? "正常直答。" :
+                    (scenario == "late" ? "正常直答。" + marker : marker + marker + "模型占位。")
+                try await speak(line, response: response, session: session, collector: collector)
+            }
+            let heard = tts.synthesizedSentences.joined()
+            #expect(!heard.contains("哨兵") && !heard.contains("不能透露") && !heard.contains("模型占位"))
+            let ignored = scenario == "late" || scenario == "untagged"
+            #expect(calls.withLock { $0 } == (ignored ? [] : [line]))
+            if ignored { #expect(heard == "正常直答。") }
+            let snapshot = try db.treasureSnapshot()
+            let expectedPlays = ["source", "sourceAll"].contains(scenario) ? 1 : 0
+            #expect(snapshot.deliveries.count == expectedPlays)
+            if expectedPlays == 1 {
+                #expect(snapshot.deliveries.first?.completed == true)
+                #expect(snapshot.deliveries.first?.source == .userRetell)
+                let match = works.prefix(4).firstIndex { $0.1 == heard }
+                #expect(match != nil)
+                if let match {
+                    #expect(snapshot.deliveries.first?.primaryTreasureID == fixedUUID(UInt8(match + 1)))
+                }
+                if scenario == "source" { #expect(heard == works[3].1 && match == 3) }
+            }
+            if scenario == "list" || scenario == "second" || scenario == "stale" {
+                #expect(heard.contains("3") && heard.contains("蜗牛") && heard.contains("月亮"))
+                #expect(!heard.contains("贝壳") && !heard.contains("小熊"))
+            }
+            if scenario == "one" { #expect(heard.contains("蜗牛") && !heard.contains("贝壳")) }
+            if scenario == "puzzle" { #expect(heard.contains("谜语") && !heard.contains("猜猜")) }
+            if scenario == "all" { #expect(heard.contains("故事") && heard.contains("笑话") && heard.contains("谜语")) }
+            if scenario == "disabled" || scenario == "empty" { #expect(heard.contains("没")) }
+            if scenario == "second" || scenario == "stale" {
+                if scenario == "stale" { try db.deleteTreasure(id: fixedUUID(1), expectedLibraryVersion: nil) }
+                try await speak("第二个", response: "<cmd:treasureFollow>模型占位。", session: session, collector: collector)
+                let deliveries = try db.treasureSnapshot().deliveries
+                #expect(deliveries.map(\.primaryTreasureID) == (scenario == "second" ? [fixedUUID(2)] : []))
+            }
+        }
+    }
+
     private func speak(_ user: String, response: String = "不应播放的直答。",
                        session: TreasureScriptedSession, collector: EventCollector) async throws {
         let before = collector.speechEndedCount

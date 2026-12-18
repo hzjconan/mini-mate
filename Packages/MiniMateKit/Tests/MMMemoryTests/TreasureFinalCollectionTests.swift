@@ -1399,3 +1399,21 @@ extension TreasureFinalCollectionTests {
     }
 }
 #endif
+
+extension TreasureFinalCollectionTests {
+    @Test func phase5eOnlyCurrentShelfQuestion() async throws {
+        let f = try Fixture()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0)
+        let provider = InlineProvider(envelope: { _ in #"{"action":"list","kind":"story"}"# })
+        let service = MemoryMaintenance(store: f.store, provider: provider, enableLookup: true)
+        let question = "我讲过哪些故事？"
+        #expect(await service.treasureShelf(question, session: f.session, bridge: bridge) == .list(.story))
+        bridge.invalidate()
+        #expect(await service.treasureShelf(question, session: f.session, bridge: bridge) == nil)
+        let calls = await provider.calls
+        #expect(calls.map { $0.1 } == [question])
+        #expect(calls.first?.2?.name == "treasure_shelf_v1" && calls.first?.2?.strict == true)
+    }
+}

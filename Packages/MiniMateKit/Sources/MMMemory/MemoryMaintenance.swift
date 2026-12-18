@@ -74,6 +74,12 @@ public final class MemoryMaintenance {
         return data.flatMap { TreasureLookup.followUp($0, text: text) }
     }
 
+    public func treasureShelf(_ text: String, session: UUID, bridge: TreasureFinalBridge) async -> TreasureLookup.Shelf? {
+        let data = await requestLookup(text, session: session, bridge: bridge,
+                                       prompt: TreasureLookup.shelfPrompt, schema: TreasureLookup.shelfSchema)
+        return data.flatMap(TreasureLookup.shelf)
+    }
+
     public func lookupTreasure(_ text: String, session: UUID, bridge: TreasureFinalBridge) async -> TreasureLookup? {
         let data = await requestLookup(text, session: session, bridge: bridge,
                                        prompt: TreasureLookup.queryPrompt, schema: TreasureLookup.querySchema)

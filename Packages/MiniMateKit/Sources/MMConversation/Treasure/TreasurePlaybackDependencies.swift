@@ -43,6 +43,7 @@ public struct TreasureDeliveryRecordInput: Sendable, Equatable {
 public struct TreasurePlaybackDependencies: Sendable {
     public var lookup: (@Sendable (UUID, String) async -> TreasureLookup?)?
     public var followUp: (@Sendable (UUID, String) async -> TreasureLookup.FollowUp?)?
+    public var shelf: (@Sendable (UUID, String) async -> TreasureLookup.Shelf?)?
     public var lookupEpoch: @Sendable () -> UInt64 = { 0 }
     public var recordingCharacterLimit: (@Sendable () -> Int)?
     public var reachedRecordingLimit: (@Sendable (UUID, Int) -> Void)?
@@ -114,7 +115,7 @@ extension TreasurePlaybackDependencies {
         case replay(TreasureItemSnapshot, Int64)
     }
 
-    /// Each turn can use one of the two question formats, never both.
+    /// Exactly one question format per turn. No candidate text leaves the device.
     func lookupAnswer(session: UUID, text: String, command: AssistantCommand, previous: TreasureReference?,
                       generation: UInt64, clock: any MMCore.Clock) async -> LookupAnswer? {
         let epoch = lookupEpoch()
@@ -125,12 +126,19 @@ extension TreasurePlaybackDependencies {
         let clarify = LookupAnswer.reply("你想听的是哪一个呀？可以再说说名字吗？")
         guard active() else { return nil }
         let query: TreasureLookup?
-        if follow {
+        let request: TreasureLookup.Shelf?
+        if command == .treasureShelf {
+            guard let resolved = await shelf?(session, text) else { return clarify }
+            request = resolved
+            query = nil
+        } else if follow {
+            request = nil
             guard let previous, previous.epoch == epoch, previous.library == currentLibraryVersion(),
                   followUp != nil else { return clarify }
             query = nil
         } else {
             guard let q = await lookup?(session, text) else { return nil }
+            request = nil
             query = q
         }
         guard active(), let snapshot = try? await readSnapshot(), active() else { return nil }
@@ -138,12 +146,23 @@ extension TreasurePlaybackDependencies {
         let allowed = TreasurePolicyHost.filterAllowedCandidates(request: .userShared(kind: nil),
             snapshot: snapshot, strategyVersion: capabilities.strategyVersion, now: now)
         var permitted: [TreasureItemSnapshot] = []
-        for item in allowed where !item.kind.requiresAnswer {
+        for item in allowed where request != nil || !item.kind.requiresAnswer {
             if await controlCoordinator?.isSuppressed(treasureID: item.id) != true { permitted.append(item) }
         }
         guard active(), snapshot.libraryVersion == currentLibraryVersion() else { return nil }
         let item: TreasureItemSnapshot
-        if let query {
+        if let request {
+            let shelf = TreasureShelf(items: permitted, library: snapshot.libraryVersion, epoch: epoch)
+            switch request {
+            case .list(let kind):
+                return shelf.list(kind: kind)
+            case .play(let kind):
+                guard kind?.requiresAnswer != true else { return shelf.list(kind: kind) }
+                guard let chosen = shelf.pick(kind: kind, now: now, history: snapshot.deliveries)
+                else { return .reply("我还没找到你分享过的这类作品。") }
+                item = chosen
+            }
+        } else if let query {
             let hits = query.candidates(in: permitted, now: now)
             guard let first = hits.first else { return .reply("我没找到这件收藏，可以再给我一点线索吗？") }
             if hits.count > 1 {

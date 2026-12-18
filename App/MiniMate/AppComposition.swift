@@ -1535,16 +1535,18 @@ final class AppComposition {
             let versionCache = cachedTreasureLibraryVersion
             let clock = self.clock
             #if DEBUG
-            let trial = finalBridge.map {
+            let dailyRecall = finalBridge.map {
                 treasureRecallTrial.makeCapabilities(strategyVersion: $0.strategyVersion, clock: clock)
             }
             #else
-            let trial: TreasureCapabilities? = nil
+            let dailyRecall = finalBridge.map {
+                TreasureCapabilities.dailyRecall(strategyVersion: $0.strategyVersion, clock: clock)
+            }
             #endif
             var playback = TreasurePlaybackDependencies(
                 isFeatureEnabled: { settingsStore.load().isEnabled },
                 currentLibraryVersion: { versionCache.withLock { $0 } },
-                capabilities: trial ?? treasureCapabilities,
+                capabilities: dailyRecall ?? treasureCapabilities,
                 intentRecognizer: DefaultTreasureIntentRecognizer.recognize,
                 readSnapshot: {
                     let snapshot = try await MainActor.run { try store.treasureSnapshot() }
@@ -1590,7 +1592,7 @@ final class AppComposition {
                 controlCoordinator: controlCoordinator,
                 listening: listening,
                 finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
-                requiresModelRecall: trial != nil,
+                requiresModelRecall: dailyRecall != nil,
                 expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
                 restrictCollection: { session, limit in
                     #if DEBUG
@@ -1604,6 +1606,10 @@ final class AppComposition {
             )
             if let finalBridge, isolatedCollectionTimeout == nil {
                 playback.lookupEpoch = { finalBridge.lookupEpoch }
+                playback.shelf = { [weak self] session, text in
+                    guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
+                    return await service.treasureShelf(text, session: session, bridge: finalBridge)
+                }
                 playback.followUp = { [weak self] session, text in
                     guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
                     return await service.followTreasure(text, session: session, bridge: finalBridge)
@@ -1630,7 +1636,7 @@ final class AppComposition {
                 #endif
             }
             #if DEBUG
-            if trial != nil {
+            if dailyRecall != nil {
                 let report = TreasureRecallReport(mode: treasureRecallTrial, previous: treasureRecallReport)
                 playback.recallReport = report
                 treasureRecallReport = report

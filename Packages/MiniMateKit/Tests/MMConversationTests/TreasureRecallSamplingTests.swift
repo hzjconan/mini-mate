@@ -16,13 +16,14 @@ private func item(
     _ id: UInt8, revision: Int = 1, kind: TreasureKind = .joke, policy: RecallPolicy = .automatic,
     strategy: String = version, evidence: Bool = true, age: TimeInterval = 2_000_000,
     used: TimeInterval? = nil, original: Bool = false, liked: Bool = false,
-    cherished: Bool = false, shared: Bool = false, subject: String? = nil, title: String = "合成作品"
+    cherished: Bool = false, shared: Bool = false, subject: String? = nil, title: String = "合成作品",
+    body: String = "合成正文"
 ) -> TreasureItemSnapshot {
     let created = now.addingTimeInterval(-age)
     let sessions = shared ? [fixedUUID(201), fixedUUID(202)] : []
     return TreasureItemSnapshot(
         id: fixedUUID(id), revision: revision, kind: kind, origin: .userShared,
-        isExplicitlyUserOriginal: original, title: title, body: "合成正文", answer: nil,
+        isExplicitlyUserOriginal: original, title: title, body: body, answer: nil,
         hint: nil, structureKey: "fixture", createdAt: created, updatedAt: created,
         lastUsedAt: used.map { now.addingTimeInterval(-$0) }, recallPolicy: policy,
         policyBeforeDisable: nil, sourceSessionID: fixedUUID(200),
@@ -95,6 +96,63 @@ private func evaluate(
 }
 
 struct TreasureRecallSamplingTests {
+    @Test func phase5eNeverListTheWholeWork() throws {
+        let egg = item(1, policy: .explicitOnly, subject: "鸡蛋笑裂了", title: "鸡蛋笑裂了。", body: "鸡蛋，笑裂了。")
+        let duck = item(2, subject: "鸭子", title: "鸭子去散步。", body: "鸭子去散步。")
+        let prefixed = item(3, title: "题目是鸡蛋笑裂了。", body: "鸡蛋笑裂了。")
+        for items in [[egg], [egg, duck], [prefixed]] {
+            let shelf = TreasureShelf(items: items, library: 9, epoch: 1)
+            guard case .reference(let text, let reference) = shelf.list(kind: .joke) else {
+                Issue.record("可区分的收藏应保留指代")
+                return
+            }
+            #expect(!text.contains("鸡蛋笑裂了"))
+            let resolved = try #require(reference.resolve(in: Array(items.reversed())))
+            if items.count == 2 {
+                #expect(TreasureReference.selected(.first, from: resolved, text: "第一个")?.id == egg.id)
+                #expect(TreasureReference.selected(.quote("笑裂了"), from: resolved, text: "笑裂了那个") == nil)
+            }
+        }
+        #expect(!TreasureReference.confirmation(egg).contains("鸡蛋笑裂了"))
+    }
+
+    @Test func phase5eExplicitSourcePrefersRestedAndUnused() {
+        let lookup = TreasureShelf(items: [
+            item(1, policy: .explicitOnly, age: 60),
+            item(2, age: 5_000_000, used: 1_400_000),
+            item(3, policy: .explicitOnly, age: 2_000_000),
+            item(4, kind: .riddle, age: 5_000_000)
+        ], library: 1, epoch: 0)
+        #expect(lookup.pick(kind: .joke, now: now, history: [])?.id == fixedUUID(3))
+        #expect(lookup.pick(kind: nil, now: now, history: [delivery(5, primary: 3)])?.id == fixedUUID(2))
+        #expect(lookup.pick(kind: .story, now: now, history: []) == nil)
+        #expect(lookup.pick(kind: .riddle, now: now, history: []) == nil)
+    }
+
+    @Test func phase5eProductionRecallAndPrompt() async {
+        let clock = TreasureTestClock(start: now.timeIntervalSince1970)
+        let initial = state([item(1, age: 14 * 86400), item(2, policy: .explicitOnly), item(3, age: 1)])
+        for bucket in [79, 80, 94, 95] {
+            let caps = TreasureCapabilities.dailyRecall(strategyVersion: version, clock: clock,
+                nextBucketSample: { bucket }, nextSelectionSample: { 0 })
+            let result = await TreasurePolicyHost.evaluateRecall(request: ordinary, snapshotReader: { _ in initial },
+                                                                 capabilities: caps)
+            #expect(result.decision == ((80...94).contains(bucket) ? .replay(key(1)) : .fresh))
+        }
+        let prompt = TreasureInstructions.appending(to: nil, enabled: true, daily: true, isolated: false,
+                                                     lookupEnabled: true) ?? ""
+        #expect(prompt.contains("<cmd:treasureShelf>"))
+        #expect(prompt.contains("我讲过哪些故事") && prompt.contains("讲一个我教你的笑话"))
+        #expect(prompt.contains("<user:calm><cmd:treasure><emo:gentle>"))
+        #expect(!prompt.contains(TreasureInstructions.text))
+        for args in [(false, true, false, true), (true, false, false, true),
+                     (true, true, true, true), (true, true, false, false)] {
+            let off = TreasureInstructions.appending(to: nil, enabled: args.0, daily: args.1,
+                isolated: args.2, lookupEnabled: args.3) ?? ""
+            #expect(!off.contains("treasureShelf"))
+        }
+    }
+
     @Test func phase5dSpokenOrderAndEvidence() throws {
         let egg = item(1, subject: "鸡蛋")
         let duck = item(2, subject: "鸭子")

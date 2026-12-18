@@ -1,5 +1,9 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## 5E 列举和来源点播
+
+按[执行单](../../docs/handoffs/014-phase5e-treasure-shelf-handoff.md)先验证查询字段和列表排序、来源及权限，再接入语音标记和 Release 正常抽样。Constitution Check 通过个人试用范围。III 见[证据边界](research.md#5e-列举和来源点播)，无标记保留普通聊天，指定来源失败不虚构。IV–VII 沿用单次问句、服务边界及检索约束，不引入依赖或外发历史。
+
 ## 整理链路预览
 
 按[执行单](../../docs/handoffs/014-phase5-memory-request-preview-handoff.md)仅在 Debug 接入每个实际请求，先测隐私、顺序和失败分支，再接界面。Constitution Check 通过。复用现有服务、脱敏和原文验证，无新模型依赖、无音频和感知数据、无新外发，不改提取结果。
