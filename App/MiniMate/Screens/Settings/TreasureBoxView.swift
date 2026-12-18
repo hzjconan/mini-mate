@@ -80,6 +80,8 @@ struct TreasureBoxView: View {
                         }
                     }
                     LabeledContent("有效经历关联", value: String(eventCount))
+                    Text("开启百宝箱和在线收藏后，为了按名称找回故事和笑话，每件新收藏的正文、每次找回的问句都可能额外发给同一记忆模型一次，可能产生费用。已有收藏不会补发，可按类型或收藏时间查找。")
+                        .font(.footnote)
                     #if DEBUG
                     Text("空闲 15 秒后自动整理。Debug 也可点设置齿轮提前触发。每批可能将获准的用户原话（含闲聊）再发给同一记忆模型一次，可能产生额外费用。「别记这个」「取消收藏」等指令也会交给同一模型判断，所指的合格作品保存为停用。重启时未完成整理的对话也可能补收，先前未保存的口头限制无法恢复，补收作品最多仅点名时讲。关闭在线收藏或总开关可停止后续收藏请求，已发请求无法收回。普通记忆和摘要备份不受影响。")
                         .font(.footnote)
@@ -405,6 +407,19 @@ private struct TreasureDetailView: View {
                 }
                 LabeledContent("策略版本", value: item.assessmentStrategyVersion.isEmpty ? "待复评" : item.assessmentStrategyVersion)
             }
+
+            #if DEBUG
+            Section("检索线索 K") {
+                if item.kind.requiresAnswer {
+                    Text("谜语和脑筋急转弯暂不生成检索线索。")
+                        .foregroundStyle(.secondary)
+                } else {
+                    LabeledContent("主体", value: item.lookupSubject ?? "未记录")
+                    LabeledContent("类型", value: item.kind.rawValue)
+                    LabeledContent("首次收藏", value: item.createdAt.formatted(date: .numeric, time: .standard))
+                }
+            }
+            #endif
 
             Section("内容") {
                 Text(item.body)

@@ -367,6 +367,15 @@ extension TreasureFinalCollectionTests {
         }
         func completeJSON(system: String, user: String, responseSchema: TextLLMJSONSchema?, timeout: Duration) async throws -> Data {
             calls.append((system, user, responseSchema))
+            if responseSchema?.name == "kq_subject_v1" {
+                try await hook()
+                return Data(#"{"subject":"鸡蛋"}"#.utf8)
+            }
+            // The former two-field request classified the same punchline as a joke.
+            if responseSchema?.name == "kq_key_v1" {
+                try await hook()
+                return Data(#"{"kind":"joke","subject":"鸡蛋"}"#.utf8)
+            }
             if calls.count == 1 || responseSchema == nil {
                 return Data(#"{"summary":"一次分享","facts":[],"obsolete":[],"treasureProbability":\#(score)}"#.utf8)
             }
@@ -386,6 +395,125 @@ extension TreasureFinalCollectionTests {
     }
 
     private static let egg = #"[{"kind":"joke","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":4,"quote":"为什么鸡蛋不能听笑话？"},{"turn":5,"quote":"因为会笑裂。"}],"hint":[],"answer":[]}]"#
+
+    @Test(arguments: ["failure", "revoked", "deleted", "disabled"])
+    func phase5cIndexFailure(_ reason: String) async throws {
+        let f = try Fixture(["月亮打卡太阳请假"])
+        let share = reason == "disabled" ? Self.one.replacingOccurrences(of: "false", with: "true") : Self.one
+        let provider = SplitProvider(share: share) {
+            guard try !f.store.treasureSnapshot().items.isEmpty else { return }
+            switch reason {
+            case "failure": throw TextLLMError.timedOut
+            case "revoked": f.state = nil
+            case "deleted": try f.store.clearTreasureBox()
+            default: Issue.record("sent disabled work")
+            }
+        }
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        let result = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        #expect(result.committed)
+        #expect(await provider.calls.count == (reason == "disabled" ? 2 : 3))
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.count == (reason == "deleted" ? 0 : 1))
+        #expect(items.first?.lookupSubject == nil)
+    }
+
+    @Test func phase5dFollowQueryScope() async throws {
+        let f = try Fixture()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0)
+        let epoch = bridge.lookupEpoch
+        let provider = InlineProvider(envelope: { _ in #"{"choice":"quote","quote":"迷路"}"# })
+        let service = MemoryMaintenance(store: f.store, provider: provider, enableLookup: true)
+        let text = "迷路的那个"
+        #expect(await service.followTreasure(text, session: f.session, bridge: bridge) == .quote("迷路"))
+        let next = UUID()
+        bridge.record(.sessionStarted(next, fixtureDate), library: 0)
+        #expect(bridge.lookupEpoch == epoch)
+        #expect(await service.followTreasure(text, session: f.session, bridge: bridge) == nil)
+        bridge.setEnabled(false)
+        bridge.setEnabled(true)
+        #expect(bridge.lookupEpoch != epoch)
+        #expect(await service.followTreasure(text, session: next, bridge: bridge) == nil)
+        let calls = await provider.calls
+        #expect(calls.map { $0.1 } == [text])
+        #expect(calls.first?.2?.name == "treasure_follow_v1")
+        #expect(calls.first?.2?.strict == true)
+    }
+
+    @Test func phase5cQueryPermit() async throws {
+        let f = try Fixture()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0)
+        let provider = InlineProvider(envelope: { _ in
+            #"{"query":{"kind":"story","subject":"企鹅","time":null}}"#
+        })
+        let service = MemoryMaintenance(store: f.store, provider: provider, enableLookup: true)
+        let text = "记得企鹅的故事吗？"
+        #expect(await service.lookupTreasure(text, session: f.session, bridge: bridge)?.subject == "企鹅")
+        bridge.setEnabled(false)
+        bridge.setEnabled(true)
+        #expect(await service.lookupTreasure(text, session: f.session, bridge: bridge) == nil)
+        let calls = await provider.calls
+        #expect(calls.map { $0.1 } == [text])
+        #expect(calls.first?.2 == TreasureLookup.querySchema)
+    }
+
+    @Test func phase5cSubjectOnlyPreservesCollectedStory() async throws {
+        let body = "鸡蛋报名学游泳，结果在锅里变成了水煮蛋。"
+        let f = try Fixture([body])
+        let story = Self.one.replacingOccurrences(of: "月亮打卡太阳请假", with: body)
+            .replacingOccurrences(of: "joke", with: "story")
+        let provider = SplitProvider(share: story)
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        let result = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        #expect(result.committed && permit.stage == .created)
+        let calls = await provider.calls
+        try #require(calls.count == 3)
+        let (prompt, input, responseSchema) = calls[2]
+        #expect(input == body)
+        #expect(prompt.contains("subject") && !prompt.contains("kind"))
+        #expect(!prompt.contains("joke") && !prompt.contains("story"))
+        let schema = try #require(responseSchema)
+        #expect(schema.strict && schema.name == "kq_subject_v1")
+        let root = try #require(JSONSerialization.jsonObject(with: schema.schemaJSONData) as? [String: Any])
+        #expect(root["required"] as? [String] == ["subject"])
+        #expect(root["additionalProperties"] as? Bool == false)
+        let properties = try #require(root["properties"] as? [String: Any])
+        #expect(Set(properties.keys) == ["subject"])
+
+        let items = try f.store.treasureSnapshot().items
+        try #require(items.count == 1)
+        let item = items[0]
+        #expect(item.body == body && item.kind == .story && item.recallPolicy == .automatic)
+        #expect(item.createdAt == f.clock.now && item.revision == 1)
+        #expect(item.lookupSubject == "鸡蛋")
+        let query = try #require(TreasureLookup.query(Data(#"{"query":{"kind":"story","subject":"鸡蛋","time":null}}"#.utf8)))
+        #expect(query.candidates(in: items, now: f.clock.now).map(\.id) == [item.id])
+    }
+
+    @Test func phase5cIndexesOnlyNewWork() async throws {
+        let db = try MemoryStore(inMemory: true)
+        for pass in 0...1 {
+            let f = try Fixture(["闲聊","更多闲聊","听我说","为什么鸡蛋不能听笑话？","因为会笑裂。"], store: db)
+            let provider = SplitProvider(share: Self.egg)
+            let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+                deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+            let service = MemoryMaintenance(store: db, provider: provider, clock: f.clock, enableLookup: true)
+            _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+            let calls = await provider.calls
+            let item = try #require(db.treasureSnapshot().items.first)
+            #expect(item.lookupSubject == "鸡蛋")
+            #expect(calls.count == (pass == 0 ? 3 : 2))
+            if pass == 0 { #expect(calls.last?.1 == item.body) }
+        }
+    }
 
     @Test func independentMixedFinal() async throws {
         let history = try Fixture(["历史记录哨兵"])
@@ -426,7 +554,7 @@ extension TreasureFinalCollectionTests {
 extension TreasureFinalCollectionTests {
     private static let one = #"[{"kind":"joke","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"月亮打卡太阳请假"}],"hint":[],"answer":[]}]"#
 
-    @Test func phase5bColdStartFromRollingUsesStoredTurnsOnlyOnce() async throws {
+    @Test(arguments: [false, true]) func phase5bColdStartFromRollingUsesStoredTurnsOnlyOnce(index: Bool) async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -447,11 +575,12 @@ extension TreasureFinalCollectionTests {
         // 新实时会话可以先于恢复任务开始，不能顶掉独立的冷启动许可。
         bridge.record(.sessionStarted(UUID(), fixtureDate), library: try db.treasureLibraryVersion())
         let provider = SplitProvider(share: Self.one)
-        let service = MemoryMaintenance(store: db, provider: provider)
+        let service = MemoryMaintenance(store: db, provider: provider, enableLookup: index)
         #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
         #expect(await service.recoverPending(collectionBridge: bridge).attempted == 0)
         let calls = await provider.calls
-        try #require(calls.count == 2)
+        try #require(calls.count == (index ? 3 : 2))
+        if index { #expect(calls[2].1 == turn.userText) }
         #expect(calls[0].0.contains("treasureProbability"))
         #expect(!calls[1].1.contains(turn.assistantText))
         #expect(!calls[1].1.contains("滚动摘要哨兵"))
@@ -461,10 +590,11 @@ extension TreasureFinalCollectionTests {
         #expect(item.recallPolicy == .explicitOnly)
         #expect(item.sourceSessionID == id && item.sourceTurnIDs == [turn.id])
         #expect(item.body == turn.userText)
+        #expect(item.lookupSubject == (index ? "鸡蛋" : nil))
         #expect(!item.isEligibleForAutomaticRecall(currentStrategyVersion: bridge.strategyVersion))
     }
 
-    @Test(arguments: ["masterOff", "off", "reopen", "late", "low", "interrupted", "tooMany",
+    @Test(arguments: ["masterOff", "off", "reopen", "late", "low", "interrupted", "thirteen",
                       "revoked", "unsafe", "disabled", "stale", "wrongQuote", "cleared"])
     func phase5bColdRecoveryBoundaries(_ scenario: String) async throws {
         let db = try MemoryStore(inMemory: true)
@@ -475,7 +605,7 @@ extension TreasureFinalCollectionTests {
             _ = try db.updateTreasureRecallPolicy(id: old.id, policy: .disabled,
                                                   expectedLibraryVersion: nil, at: fixtureDate)
         }
-        let f = try Fixture(Array(repeating: "月亮打卡太阳请假", count: scenario == "tooMany" ? 13 : 1),
+        let f = try Fixture(Array(repeating: "月亮打卡太阳请假", count: scenario == "thirteen" ? 13 : 1),
                             store: db, interrupted: scenario == "interrupted")
         let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
         _ = bridge.applySettings(.init(isEnabled: scenario != "masterOff", allowsOnlineCollection: scenario != "off"),
@@ -505,11 +635,12 @@ extension TreasureFinalCollectionTests {
         #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
         #expect(try db.memorySession(id: f.session)?.isSummarized == true)
         let calls = await provider.calls
-        let second = ["unsafe", "revoked", "disabled", "stale", "wrongQuote", "cleared"].contains(scenario)
+        let second = ["unsafe", "revoked", "disabled", "stale", "wrongQuote", "cleared", "thirteen"].contains(scenario)
         #expect(calls.count == (second ? 2 : 1))
         #expect(calls.first?.0.contains("treasureProbability") == (second || scenario == "low"))
         let items = try db.treasureSnapshot().items
-        #expect(items.map(\.recallPolicy) == (scenario == "disabled" ? [.disabled] : []))
+        let policies: [RecallPolicy] = scenario == "thirteen" ? [.explicitOnly] : (scenario == "disabled" ? [.disabled] : [])
+        #expect(items.map(\.recallPolicy) == policies)
     }
 
     @Test func phase5bRecoverySkipsImportedAndCompletedSessions() async throws {
@@ -622,7 +753,7 @@ extension TreasureFinalCollectionTests {
             let f = try Fixture(["月亮打卡太阳请假。"])
             let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
             let turn = UUID()
-            let text = reason == .overLimit ? String(repeating: "字", count: 3000) : "别记这个"
+            let text = reason == .overLimit ? String(repeating: "字", count: 6000) : "别记这个"
             #expect(!bridge.expectPermission(session: f.session, turn: turn, text: text))
             bridge.setEnabled(true)
             try forward(f, to: bridge)
@@ -698,6 +829,22 @@ extension TreasureFinalCollectionTests {
 }
 
 extension TreasureFinalCollectionTests {
+    @Test func phase5cMixedNewAndDuplicate() async throws {
+        let first = try Fixture(["月亮打卡太阳请假。"])
+        #expect(try await split(first, SplitProvider(share: Self.one)) == .created)
+        let f = try Fixture(["月亮打卡太阳请假。再讲一个，星星迟到云朵代班。"], store: first.store)
+        let second = Self.one.replacingOccurrences(of: "月亮打卡太阳请假", with: "星星迟到云朵代班")
+        let provider = SplitProvider(share: String(Self.one.dropLast()) + "," + second.dropFirst())
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.count == 2)
+        #expect(items.filter { $0.lookupSubject != nil }.map(\.body) == ["星星迟到云朵代班。"])
+        #expect(await provider.calls.dropFirst(2).map { $0.1 } == ["星星迟到云朵代班。"])
+    }
+
     @Test func independentTwoWorksInOneTurn() async throws {
         let f = try Fixture(["月亮打卡太阳请假。再讲一个，星星迟到云朵代班。"])
         let second = Self.one.replacingOccurrences(of: "月亮打卡太阳请假", with: "星星迟到云朵代班")
@@ -941,3 +1088,314 @@ extension TreasureFinalCollectionTests {
         }
     }
 }
+
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["thirteen", "long", "cold", "single", "exact"])
+    func batchInputLimit(_ scenario: String) async throws {
+        let first = "月亮打卡太阳请假"
+        let lines: [String]
+        switch scenario {
+        case "thirteen": lines = [first] + Array(repeating: "我们接着聊。", count: 34)
+        case "single": lines = [first + String(repeating: "甲", count: 6000) + "尾部哨兵"]
+        case "exact": lines = [first, String(repeating: "甲", count: 6000 - first.count)]
+        default: lines = [first, String(repeating: "甲", count: 6000) + "尾部哨兵"]
+        }
+        let f = try Fixture(lines)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let provider = SplitProvider(share: Self.one)
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock)
+        if scenario == "cold" {
+            bridge.registerColdStart([f.session])
+            #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
+        } else {
+            try forward(f, to: bridge)
+            #expect(bridge.isActive(session: f.session))
+            bridge.record(.sessionEnded(f.session, f.clock.now), library: 0)
+            #expect(try await bridge.finish(session: f.session, maintenance: service).committed)
+        }
+        let calls = await provider.calls
+        #expect(!calls.contains { $0.1.contains("尾部哨兵") })
+        #expect(try f.store.memorySession(id: f.session)?.turns.map(\.userText) == lines)
+        try #require(calls.count == 2)
+        let sent = try #require(JSONSerialization.jsonObject(with: Data(calls[1].1.utf8)) as? [[String: Any]])
+        #expect(sent.compactMap { $0["text"] as? String }.joined() == String(lines.joined().prefix(6000)))
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.map(\.body) == (scenario == "single" ? [] : [first]))
+        if scenario == "cold" { #expect(items.first?.recallPolicy == .explicitOnly) }
+    }
+
+    @Test(arguments: ["firstAudio", "completed", "management", "gap"])
+    func batchAfterPlayback(_ scenario: String) async throws {
+        let f = try Fixture(["月亮打卡太阳请假"])
+        let db = f.store
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0, store: db)
+        let id = UUID()
+        if scenario == "gap" { try db.setTreasureInvitationsAllowed(false) }
+        let version = try db.treasureLibraryVersion()
+        _ = try db.recordTreasureDelivery(.init(playID: id, kind: .story, source: .fresh, primaryTreasureID: nil,
+            sourceRefs: [], structureKey: "", contentHash: "", startedAt: fixtureDate, completed: false),
+            expectedLibraryVersion: version, at: fixtureDate)
+        if scenario != "firstAudio" {
+            _ = try db.markTreasureDeliveryCompleted(playID: id, structureKey: nil, contentHash: nil,
+                expectedLibraryVersion: version + 1)
+        }
+        if scenario == "management" { try db.setTreasureInvitationsAllowed(false) }
+        let current = try db.treasureLibraryVersion()
+        let permitted = scenario == "firstAudio" || scenario == "completed"
+        bridge.listen(f.events[0])
+        bridge.record(.turnFinished(f.session, f.turns[0]), library: current, store: db)
+        #expect(bridge.isActive(session: f.session) == permitted)
+        bridge.record(.sessionEnded(f.session, f.clock.now), library: current, store: db)
+        let provider = SplitProvider(share: Self.one)
+        let service = MemoryMaintenance(store: db, provider: provider, clock: f.clock)
+        _ = try await bridge.finish(session: f.session, maintenance: service)
+        #expect(await provider.calls.count == (permitted ? 2 : 1))
+        #expect(try db.treasureSnapshot().items.count == (permitted ? 1 : 0))
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["same", "different", "revoke", "disconnect", "lateDisconnect", "permission", "afterSkip"])
+    func batchImmediateContinuation(_ scenario: String) async throws {
+        let f = try Fixture(["月亮打卡太阳请假"])
+        let next = try Fixture(["星星迟到云朵代班"], store: f.store)
+        let group = UUID()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0, conversationID: group)
+        bridge.listen(f.events[0])
+        bridge.record(.turnFinished(f.session, f.turns[0]), library: 0)
+        bridge.sealForLimit(session: f.session)
+        bridge.record(.sessionEnded(f.session, f.clock.now), library: 0)
+        bridge.record(.sessionStarted(next.session, fixtureDate), library: 0, conversationID: scenario == "different" ? UUID() : group)
+        if scenario == "revoke" { bridge.setEnabled(false) }
+        let disconnected = TreasureListeningEvent(sessionID: next.session, connection: 1, turnID: UUID(), generation: 5,
+            time: next.clock.now, phase: .disconnected, interrupted: true, exclusive: true)
+        if scenario == "afterSkip" { bridge.skip(session: next.session) }
+        if scenario == "disconnect" || scenario == "afterSkip" { bridge.listen(disconnected) }
+        if scenario == "permission" {
+            #expect(bridge.expectPermission(session: next.session, turn: UUID(), text: "别记这个"))
+        }
+        let provider = SplitProvider(share: Self.one) {
+            if scenario == "lateDisconnect" { bridge.listen(disconnected) }
+        }
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock)
+        _ = try await bridge.finish(session: f.session, maintenance: service)
+        #expect(await provider.calls.count == (scenario == "same" || scenario == "lateDisconnect" ? 2 : 1))
+        #expect(try f.store.treasureSnapshot().items.count == (scenario == "same" ? 1 : 0))
+        if scenario == "same" {
+            bridge.listen(next.events[0])
+            bridge.record(.turnFinished(next.session, next.turns[0]), library: try f.store.treasureLibraryVersion(), store: f.store)
+            #expect(bridge.isActive(session: next.session))
+            bridge.record(.sessionEnded(next.session, next.clock.now), library: try f.store.treasureLibraryVersion())
+            let other = SplitProvider(share: Self.one.replacingOccurrences(of: "月亮打卡太阳请假", with: next.turns[0].userText))
+            let second = MemoryMaintenance(store: f.store, provider: other, clock: next.clock)
+            _ = try await bridge.finish(session: next.session, maintenance: second)
+            #expect(try f.store.treasureSnapshot().items.count == 2)
+        }
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["rolling", "final"])
+    func batchOrdinaryPromptLimit(_ kind: String) async throws {
+        let prefix = String(repeating: "🍉", count: 500)
+        let f = try Fixture([prefix + "尾部哨兵", "下一句哨兵"])
+        let provider = InlineProvider(firstInvalid: true)
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, characterLimit: { 500 })
+        let result = try await service.maintain(sessionID: f.session, kind: kind, recorder: nil)
+        #expect(result.committed)
+        let calls = await provider.calls
+        #expect(calls.count == 2)
+        for call in calls {
+            #expect(call.1.contains(prefix))
+            #expect(!call.1.contains("哨兵") && !call.1.contains("是怕摔吗"))
+        }
+        #expect(try f.store.memorySession(id: f.session)?.turns == f.turns)
+    }
+
+    @Test(arguments: [false, true])
+    func batchClippedWorkAndPermission(_ restricted: Bool) async throws {
+        let first = "月亮打卡太阳请假"
+        let second = "星星迟到云朵代班"
+        let f = try Fixture([first, second + String(repeating: "字", count: 520) + "尾部哨兵"])
+        let permission = "上一件只在我点名时讲"
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: 0)
+        for (index, turn) in f.turns.enumerated() {
+            bridge.listen(Fixture.event(turn, session: f.session, generation: UInt64(index * 2 + 1)))
+            bridge.record(.turnFinished(f.session, turn), library: 0)
+            if restricted && index == 0 {
+                let id = UUID()
+                try #require(bridge.expectPermission(session: f.session, turn: id, text: permission))
+                bridge.listen(.init(sessionID: f.session, connection: 1, turnID: id, generation: 2,
+                    time: turn.endedAt, phase: .finished(permission, final: true), interrupted: false, exclusive: false))
+            }
+        }
+        bridge.record(.sessionEnded(f.session, f.clock.now), library: 0)
+        let extra = Self.one.replacingOccurrences(of: first, with: second).replacingOccurrences(of: #""turn":1"#, with: #""turn":2"#)
+        let primary = restricted ? Self.one.replacingOccurrences(of: "automatic", with: "explicitOnly") : Self.one
+        let provider = SplitProvider(share: String(primary.dropLast()) + "," + extra.dropFirst())
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, characterLimit: { 500 })
+        _ = try await bridge.finish(session: f.session, maintenance: service)
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        #expect(!calls[0].1.contains(permission))
+        #expect(!calls.contains { $0.1.contains("尾部哨兵") })
+        let lines = try #require(JSONSerialization.jsonObject(with: Data(calls[1].1.utf8)) as? [[String: Any]])
+        #expect(lines.compactMap { $0["text"] as? String }.joined().count == 500)
+        if restricted {
+            #expect(lines[1]["permissionOnly"] as? Bool == true)
+            #expect(lines[1]["text"] as? String == permission)
+        }
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.map(\.body) == [first])
+        #expect(items.first?.recallPolicy == (restricted ? .explicitOnly : .automatic))
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["spaces", "interrupted", "wider", "narrower"])
+    func batchSealedLimitAndFilteredTail(_ scenario: String) async throws {
+        let first = "月亮打卡太阳请假"
+        let tail = String(repeating: scenario == "spaces" ? " " : "末", count: 501) + "尾部哨兵"
+        let f = try Fixture([first, tail])
+        let provider = SplitProvider(share: Self.one)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock,
+                                        characterLimit: { scenario == "wider" ? 6000 : 500 })
+        if scenario == "interrupted" {
+            let db = try MemoryStore(inMemory: true)
+            let id = UUID()
+            try db.start(id, at: fixtureDate, vendor: "fixture", mode: "online")
+            try db.append(f.turns[0], to: id)
+            let t = f.turns[1]
+            try db.append(.init(id: t.id, startedAt: t.startedAt, endedAt: t.endedAt, userText: tail,
+                                userEmotion: nil, assistantText: "", assistantEmotions: [], wasInterrupted: true,
+                                answerLatencyMs: nil), to: id)
+            try db.end(id, at: f.clock.now)
+            bridge.registerColdStart([id])
+            let cold = MemoryMaintenance(store: db, provider: provider, clock: f.clock, characterLimit: { 500 })
+            #expect(await cold.recoverPending(collectionBridge: bridge).committed == 1)
+        } else {
+            try forward(f, to: bridge)
+            bridge.sealForLimit(session: f.session, limit: scenario == "narrower" ? 1000 : 500, store: f.store)
+            bridge.record(.sessionEnded(f.session, f.clock.now), library: 0)
+            _ = try await bridge.finish(session: f.session, maintenance: service)
+        }
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        #expect(!calls.contains { $0.1.contains("尾部哨兵") })
+        let containsClipped = scenario == "wider" || scenario == "narrower"
+        #expect(calls[1].0.contains("最后一个编号轮次已截断") == containsClipped)
+        let rows = try #require(JSONSerialization.jsonObject(with: Data(calls[1].1.utf8)) as? [[String: Any]])
+        #expect(rows.count == (containsClipped ? 2 : 1))
+    }
+}
+
+#if DEBUG
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["ok", "missing", "order", "turn", "badJSON", "threshold"])
+    func requestPreviewMixedBatch(_ scenario: String) async throws {
+        let lines = ["今天下雨。", "月亮打卡太阳请假。", "星星带着灯笼，送迷路的小猫回家。"]
+        let f = try Fixture(lines)
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        let joke = Self.one.replacingOccurrences(of: #""turn":1"#, with: #""turn":2"#)
+        let story = Self.one.replacingOccurrences(of: "月亮打卡太阳请假", with: scenario == "missing" ? "模型改写" : lines[2])
+            .replacingOccurrences(of: "joke", with: "story")
+            .replacingOccurrences(of: #""turn":1"#, with: scenario == "turn" ? #""turn":8"# : #""turn":3"#)
+        let pair = scenario == "order" ? [story, joke] : [joke, story]
+        let share = scenario == "badJSON" ? "?" : "[" + pair.map { String($0.dropFirst().dropLast()) }.joined(separator: ",") + "]"
+        let provider = SplitProvider(scenario == "threshold" ? "39" : "85", share: share)
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        service.attachPreview(preview, redact: { $0 })
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        let batch = try #require(preview.batches.first)
+        let calls = await provider.calls
+        #expect(batch.session == f.session && preview.batches.count == 1)
+        #expect(batch.steps.count == (scenario == "ok" ? 4 : scenario == "threshold" ? 1 : 2))
+        try #require(batch.steps.count == calls.count)
+        for (i, step) in batch.steps.enumerated() {
+            #expect(step.system == calls[i].0 && step.user == calls[i].1)
+            #expect(step.schema == calls[i].2.map { String(decoding: $0.schemaJSONData, as: UTF8.self) })
+        }
+        #expect(batch.steps[0].content?.contains("treasureProbability") == true)
+        if scenario == "threshold" {
+            #expect(batch.result.contains("低于"))
+            return
+        }
+        #expect(batch.steps[1].content == #"{"share":\#(share)}"#)
+        if scenario == "ok" {
+            #expect(batch.steps[2].user == lines[1] && batch.steps[3].user == lines[2])
+            #expect(batch.steps[2].content == #"{"subject":"鸡蛋"}"#)
+            #expect(batch.result.contains("已收藏"))
+        } else {
+            #expect(try f.store.treasureSnapshot().items.isEmpty)
+            #expect(batch.result.contains("证据不符"))
+            let reason = ["missing":"唯一", "order":"顺序", "turn":"第 8 轮", "badJSON":"JSON"][scenario]!
+            #expect(batch.result.contains(reason))
+            if scenario != "badJSON" { #expect(batch.result.contains("第 2 件")) }
+        }
+    }
+
+    @Test(arguments: ["count", "work", "reference", "clip"])
+    func requestPreviewRejectionDetails(_ scenario: String) async throws {
+        let phrase = "月亮打卡太阳请假"
+        let f = try Fixture([phrase + (scenario == "clip" ? String(repeating: "字", count: 500) + "尾段哨兵" : "")])
+        let share = switch scenario {
+        case "count": "[" + Array(repeating: String(Self.one.dropFirst().dropLast()), count: 13).joined(separator: ",") + "]"
+        case "work": Self.one.replacingOccurrences(of: #""kind":"joke""#, with: #""kind":"joke","extra":true"#)
+        case "reference": Self.one.replacingOccurrences(of: #""turn":1"#, with: #""turn":1,"extra":true"#)
+        default: Self.one
+        }
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        let service = MemoryMaintenance(store: f.store, provider: SplitProvider(share: share), clock: f.clock,
+                                        characterLimit: { 500 })
+        service.attachPreview(preview, redact: { $0 })
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        let batch = try #require(preview.batches.first)
+        try #require(batch.steps.count == 2)
+        #expect(batch.result.contains("证据不符"))
+        #expect(try f.store.treasureSnapshot().items.isEmpty)
+        #expect(!batch.steps.contains { $0.user.contains("尾段哨兵") })
+        switch scenario {
+        case "count": #expect(batch.result.contains("13 件") && batch.result.contains("12"))
+        case "work": #expect(batch.result.contains("第 1 件") && batch.result.contains("字段"))
+        default:
+            #expect(batch.result.contains("第 1 件") && batch.result.contains("body[0]") && batch.result.contains("第 1 轮"))
+            if scenario == "clip" { #expect(batch.result.contains("截断")) }
+        }
+    }
+
+    @Test func requestPreviewRetryAndRelease() async throws {
+        let f = try Fixture()
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        let provider = InlineProvider(firstInvalid: true)
+        let service = f.service(provider)
+        service.attachPreview(preview, redact: { $0 })
+        _ = try await service.maintain(sessionID: f.session, kind: "rolling", recorder: nil)
+        let batch = try #require(preview.batches.first)
+        try #require(batch.steps.count == 2)
+        #expect(batch.steps[0].content == "{}")
+        #expect(batch.steps[1].system.contains("上次输出不是合法 JSON"))
+        #expect(batch.steps[1].title.contains("重试"))
+        #expect(batch.steps[1].content?.contains("summary") == true)
+        preview.setEnabled(false)
+        _ = try await service.maintain(sessionID: f.session, kind: "final", recorder: nil)
+        #expect(preview.batches.isEmpty)
+        #expect(await provider.calls.count == 3)
+    }
+}
+#endif

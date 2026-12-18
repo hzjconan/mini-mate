@@ -1,5 +1,21 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## 整理链路预览
+
+按[执行单](../../docs/handoffs/014-phase5-memory-request-preview-handoff.md)仅在 Debug 接入每个实际请求，先测隐私、顺序和失败分支，再接界面。Constitution Check 通过。复用现有服务、脱敏和原文验证，无新模型依赖、无音频和感知数据、无新外发，不改提取结果。
+
+## 长对话整理与宪章检查
+
+按[执行单](../../docs/handoffs/014-phase5-memory-batch-limit-handoff.md)和[故障复现](research.md#长对话复现)先测用户原话预算与批次边界，再测播放回执、受控重建与撤权，最后接两种构建。Constitution Check 通过个人验证范围。无新增语义判定、依赖或外发对象。控制背景语音造成的单批原话规模，保留模型原文校验。长输入质量、耗时及请求总费用需另测。
+
+## 5D 跨轮指代与宪章检查
+
+按[执行单](../../docs/handoffs/014-phase5d-treasure-followup-handoff.md)先验证结构化选择、记录交接和撤权，再接入受控播放。Constitution Check 通过个人双构建试用范围。III 证据见[研究](research.md#5d-验证范围)，无可靠信号不使用旧候选。IV–VII 复用模型和播放边界、测试先行，无新依赖和凭据，无历史内容外发。
+
+## 5C 点名找回与宪章检查
+
+按[执行单](../../docs/handoffs/014-phase5c-treasure-lookup-handoff.md)的 1A，先验证本地匹配和按版本写回，再接同轮语音与受控播放。Constitution Check 通过个人验证范围。III 依据为[合成文本](research.md#5c-静态-k-与查询-q)和[独立主体提取对照](research.md#5c-独立主体提取)。保留三阶段，K 只生成主体，失败保留原作。语音标记和端到端尚待真机验证。模型不授予权限，无信号保留聊天，已受理失败则说明缺口。两种构建仅在现有授权下试用，保留关停路径，公开发布门槛不变。VII 不新增依赖或凭据存储，不记录检索明文。
+
 ## Phase 5C 主体归一化对照
 
 延续[首轮小样本](experiments/kq-pilot.md)。在相同作品与问句上比较原文截取和主体归一化，沿用原本的三个检索字段、入库时间和精确匹配。见[协议](contracts/retrieval.md#5c-主体归一化对照)。先冻结合成题和金标，验证解析及计分，再按当次授权运行。

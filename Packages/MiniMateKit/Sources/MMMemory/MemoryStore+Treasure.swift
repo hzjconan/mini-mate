@@ -324,10 +324,14 @@ extension MemoryStore {
         }
     }
 
-    func saveFinalTreasures(_ writes: [TreasureFinalCollection.Write], at now: Date) throws -> (created: Bool, disabled: Bool) {
+    func saveFinalTreasures(_ writes: [TreasureFinalCollection.Write], at now: Date) throws -> (created: [TreasureItemSnapshot], disabled: Bool) {
         guard let first = writes.first else { throw TreasureStoreError.missingSourceAssociation }
-        let original = first.draft.expectedLibraryVersion
-        var created = false, disabled = false
+        let original = try treasureLibraryVersion()
+        guard permitsCollectionAdvance(from: first.draft.expectedLibraryVersion, to: original) else {
+            throw TreasureStoreError.missingSourceAssociation
+        }
+        var created: [TreasureItemSnapshot] = []
+        var disabled = false
         try write(validateBeforeSave: {
             guard first.valid(original + Int64(writes.count)) else { throw TreasureStoreError.missingSourceAssociation }
         }) {
@@ -342,7 +346,7 @@ extension MemoryStore {
                 case .created(let item, _):
                     try linkEvent(proposal, item: item)
                     if !proposal.draft.candidate.quotes.isEmpty { siblings.insert(item.id) }
-                    created = true
+                    created.append(item)
                 case .deduplicated(let item, _):
                     try linkEvent(proposal, item: item)
                     if item.recallPolicy == .disabled { disabled = true }
@@ -350,7 +354,28 @@ extension MemoryStore {
                 }
             }
         }
+        // 连续切批时上一批可能在新批开始后才提交。只认可纯新增，不跨过去重收紧或修改。
+        if created.count == writes.count {
+            confirmCollectionSafeWrite(from: original, to: original + Int64(writes.count))
+        }
         return (created, disabled)
+    }
+
+    func canIndex(_ item: TreasureItemSnapshot) -> Bool {
+        guard !item.kind.requiresAnswer, item.recallPolicy != .disabled, item.hasValidSourceEvidence,
+              let record = try? findTreasure(item.id) else { return false }
+        return record.lookupSubject == nil && record.revision == item.revision &&
+            record.recallPolicyRaw != RecallPolicy.disabled.rawValue &&
+            record.kindRaw == item.kind.rawValue && record.body == item.body
+    }
+
+    // Derived metadata does not change the authoritative revision, date or playback permission.
+    func indexSubject(_ subject: String, for item: TreasureItemSnapshot,
+                      valid: @escaping @MainActor () -> Bool) throws {
+        guard valid(), canIndex(item), let record = try findTreasure(item.id) else { return }
+        try write(validateBeforeSave: {
+            guard valid() else { throw CancellationError() }
+        }) { record.lookupSubject = subject }
     }
 
     private func applyFinalTreasure(_ write: TreasureFinalCollection.Write, expected: Int64,
@@ -501,6 +526,7 @@ extension MemoryStore {
                 existing.structureKey = structureKey
                 try removeTreasureEvents { $0.treasureID == existing.id }
                 existing.revision += 1
+                existing.lookupSubject = nil
                 existing.updatedAt = now
                 if authorization != nil {
                     existing.sourceTurnIDs += request.sourceTurnIDs
@@ -834,8 +860,9 @@ extension MemoryStore {
         }
 
         var snapshot: TreasureDeliverySnapshot?
+        var priorVersion: Int64 = 0
         try write {
-            _ = try checkExpectedVersion(expectedLibraryVersion)
+            priorVersion = try checkExpectedVersion(expectedLibraryVersion)
             if try findDelivery(playID: request.playID) != nil {
                 throw TreasureStoreError.duplicatePlayID(request.playID)
             }
@@ -959,6 +986,8 @@ extension MemoryStore {
                 safeShortTitle: record.safeShortTitle
             )
         }
+        // 只有事务确实提交，才允许本次首音推进自动收藏的版本。
+        confirmCollectionSafeWrite(from: priorVersion, to: priorVersion + 1)
         return snapshot!
     }
 
@@ -996,7 +1025,9 @@ extension MemoryStore {
             let snapshot = deliverySnapshot(record, linksByDeliveryID: [deliveryID: links])
             result = (delivery: snapshot, libraryVersion: state.libraryVersion)
         }
-        return result!
+        let receipt = result!
+        confirmCollectionSafeWrite(from: receipt.libraryVersion - 1, to: receipt.libraryVersion)
+        return receipt
     }
 
     public func promoteFreshDeliveryToDisabledMarker(

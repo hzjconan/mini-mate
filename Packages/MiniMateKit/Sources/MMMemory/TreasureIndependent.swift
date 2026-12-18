@@ -155,6 +155,8 @@ package final class TreasureExtractionSignal: Sendable {
     }
 
     @MainActor func request(user: String, provider: any TextLLMProvider, clock: any MMCore.Clock,
+                            system: String = TreasureIndependent.prompt,
+                            schema: TextLLMJSONSchema = TreasureIndependent.schema,
                             deadline: Date, valid: @escaping @MainActor @Sendable () -> Bool) async throws -> Data {
         try Task.checkCancellation()
         let gate = Gate {
@@ -168,8 +170,8 @@ package final class TreasureExtractionSignal: Sendable {
                 guard timeout > .zero else { throw TextLLMError.timedOut }
                 // The unstructured sender does not inherit cancellation from the original waiter.
                 guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-                let data = try await provider.completeJSON(system: TreasureIndependent.prompt, user: user,
-                    responseSchema: TreasureIndependent.schema, timeout: timeout)
+                let data = try await provider.completeJSON(system: system, user: user,
+                    responseSchema: schema, timeout: timeout)
                 reply.yield(data)
                 reply.finish()
             } catch { reply.finish(throwing: error) }
@@ -202,13 +204,24 @@ extension TreasureFinalCollection {
                 lines.insert(X.Line(turn: nil, text: permission.text, permissionOnly: true), at: permission.after)
             }
             let user = String(decoding: try JSONEncoder().encode(lines), as: UTF8.self)
+            // 过滤未授权、打断或纯空白的末轮后，最后一个可见编号可能是完整作品。
+            let sendsClipped = clippedTurnID.map { request.fragments.last?.turnID == $0 } ?? false
+            let prompt = X.prompt + (sendsClipped ? "\n最后一个编号轮次已截断，只作上下文，不引用该轮，跨该轮的作品也不提取。" : "")
             let data = try await extraction.request(user: user, provider: provider, clock: clock,
-                                                    deadline: deadline, valid: valid)
+                                                    system: prompt, deadline: deadline, valid: valid)
             guard valid() else { stage = .invalidated; return [] }
             stage = .evidenceMismatch
+            #if DEBUG
+            evidenceIssue = "JSON 结构、字段类型或键名不符合要求"
+            #endif
             guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   root.count == 1, uniqueKeys(data, object: root),
-                  let response = try? JSONDecoder().decode(X.Response.self, from: data) else { return [] }
+                  let response = try? JSONDecoder().decode(X.Response.self, from: data) else {
+                #if DEBUG
+                if preview != nil { evidenceIssue = Self.formatIssue(data) }
+                #endif
+                return []
+            }
             if root["share"] is NSNull || response.share?.isEmpty == true {
                 emptyProposal = (lines.count(where: { $0.turn != nil }),
                                  lines.count(where: { $0.permissionOnly == true }), root["share"] is NSNull)
@@ -220,13 +233,100 @@ extension TreasureFinalCollection {
                       item.count == 10 && ["body","hint","answer"].allSatisfy { key in
                           (item[key] as? [[String: Any]])?.allSatisfy { $0.count == 2 } == true
                       }
-                  }) else { return [] }
-            proposalCount = shares.count
+                  }) else {
+                #if DEBUG
+                if preview != nil { evidenceIssue = Self.formatIssue(data) }
+                #endif
+                return []
+            }
+            // 截断仅限制发送，不能把半个作品当作完整收藏。仍然核验每一段原文和次序。
             var last: TreasureQuote?
-            return shares.compactMap { $0.resolve(request.fragments, after: &last) }
+            let resolved = shares.compactMap { $0.resolve(request.fragments, after: &last) }
+            guard resolved.count == shares.count else {
+                #if DEBUG
+                if preview != nil { evidenceIssue = Self.firstIssue(shares, in: request.fragments) }
+                #endif
+                return []
+            }
+            let complete = resolved.filter { candidate in
+                guard let clippedTurnID else { return true }
+                return !candidate.sourceTurnIDs.contains(clippedTurnID)
+            }
+            #if DEBUG
+            evidenceIssue = nil
+            if preview != nil, complete.isEmpty, let turn = request.fragments.last?.turnNumber, sendsClipped,
+               let first = shares.first {
+                for (key, refs) in [("body", first.body), ("hint", first.hint), ("answer", first.answer)] {
+                    if let offset = refs.firstIndex(where: { $0.turn == turn }) {
+                        evidenceIssue = "第 1 件 · \(key)[\(offset)] · 第 \(turn) 轮已截断"
+                        break
+                    }
+                }
+            }
+            #endif
+            proposalCount = complete.count
+            return complete
         } catch {
             stage = valid() ? .extractionFailed : .invalidated
             return []
         }
     }
 }
+
+#if DEBUG
+extension TreasureFinalCollection {
+    private static func formatIssue(_ data: Data) -> String {
+        let fallback = "JSON 结构、字段类型或键名不符合要求"
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let works = root["share"] as? [[String: Any]] else { return fallback }
+        if works.count > 12 { return "提案共 \(works.count) 件，超过单次 12 件上限" }
+        let required: Set<String> = ["source","kind","complete","risk","refused","withdrawn","limit","body","hint","answer"]
+        for (index, work) in works.enumerated() {
+            let label = "第 \(index + 1) 件"
+            guard Set(work.keys) == required else { return label + " · 作品字段缺失或多余" }
+            for key in ["body", "hint", "answer"] {
+                guard let refs = work[key] as? [[String: Any]] else { return "\(label) · \(key) 引用格式错误" }
+                for (offset, ref) in refs.enumerated() {
+                    let turn = ref["turn"] as? Int
+                    let location = turn.map { " · 第 \($0) 轮" } ?? ""
+                    if Set(ref.keys) != ["turn", "quote"] || turn == nil || !(ref["quote"] is String) {
+                        return "\(label) · \(key)[\(offset)]\(location) · 引用字段错误"
+                    }
+                }
+            }
+        }
+        return fallback
+    }
+
+    // Run only after rejection. Use exactly the same quote matcher and ordering
+    // rules as the validator, without changing which proposals are accepted.
+    private static func firstIssue(_ shares: [TreasureIndependent.Proposal],
+                                   in fragments: [TreasureTurnFragment]) -> String {
+        var last: TreasureQuote?
+        for (index, share) in shares.enumerated() {
+            let label = "第 \(index + 1) 件"
+            if share.source != "user" { return "\(label) · 来源不是用户" }
+            if share.risk != "safe" { return "\(label) · 风险状态未通过" }
+            if !share.complete { return "\(label) · 作品未完成" }
+            if share.body.isEmpty || share.hint.count > 1 ||
+                (share.kind.requiresAnswer ? share.answer.isEmpty : !share.answer.isEmpty || !share.hint.isEmpty) {
+                return "\(label) · 正文、提示或答案数量与类型不符"
+            }
+            for (part, refs) in [(TreasureQuote.Part.body, share.body), (.hint, share.hint), (.answer, share.answer)] {
+                for (offset, ref) in refs.enumerated() {
+                    let position = "\(label) · \(part)[\(offset)] · 第 \(ref.turn) 轮"
+                    guard let fragment = fragments.first(where: { $0.turnNumber == ref.turn }) else {
+                        return position + "不存在"
+                    }
+                    guard let slice = TreasureQuote(fragment: fragment, quote: ref.quote, part: part) else {
+                        return position + " · 引用无法在原话中唯一定位"
+                    }
+                    guard slice.follows(last) else { return position + " · 引用重叠或顺序错误" }
+                    last = slice
+                }
+            }
+        }
+        return "作品未通过原文校验"
+    }
+}
+#endif

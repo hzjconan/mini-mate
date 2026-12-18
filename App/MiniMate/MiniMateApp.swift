@@ -3,6 +3,9 @@ import SwiftUI
 @main
 struct MiniMateApp: App {
     @State private var composition: AppComposition
+    #if DEBUG
+    @Environment(\.scenePhase) private var phase
+    #endif
 
     init() {
         let process = ProcessInfo.processInfo
@@ -15,6 +18,11 @@ struct MiniMateApp: App {
         WindowGroup {
             HomeView()
                 .environment(composition)
+                #if DEBUG
+                .onChange(of: phase) { _, phase in
+                    if phase == .background { composition.memoryRequestPreview.setEnabled(false) }
+                }
+                #endif
         }
     }
 }

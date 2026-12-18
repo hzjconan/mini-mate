@@ -313,3 +313,75 @@ struct TreasureSharedLibraryTests {
         #expect(try db.treasureSnapshot().items.first?.recallPolicy == .disabled)
     }
 }
+
+// Freeze the stored properties from 5B, before the optional index existed.
+private enum BeforeLookup {
+    @Model final class TreasureRecord {
+        @Attribute(.unique) var id: UUID
+        var revision = 1
+        var kindRaw = "story"
+        var originRaw = "userShared"
+        var isExplicitlyUserOriginal = false
+        var title = "旧故事"
+        var body = "企鹅去了海边。"
+        var answer: String?
+        var hint: String?
+        var structureKey = "legacy"
+        var createdAt: Date
+        var updatedAt: Date
+        var lastUsedAt: Date?
+        var recallPolicyRaw = "explicitOnly"
+        var policyBeforeDisableRaw: String?
+        var sourceSessionID: UUID?
+        var sourceTurnIDs: [UUID]
+        var sourceExcerpt = "企鹅去了海边。"
+        var sourceVersion = 1
+        var assessmentStrategyVersion = "fixture"
+        var isUserLiked = false
+        var isCherished = false
+        var sharedReferenceCount = 0
+        var sharedReferenceSessionIDs: [UUID] = []
+        var lastSharedReferenceSessionID: UUID?
+        var mutualJoyfulInteractionCount = 0
+        var lastInteractionAt: Date?
+        var lastChallengeChallengerRaw: String?
+        var lastChallengeGuessedCorrectly: Bool?
+        var lastChallengeRecordedAt: Date?
+
+        init(id: UUID, date: Date) {
+            self.id = id
+            createdAt = date
+            updatedAt = date
+            sourceSessionID = UUID()
+            sourceTurnIDs = [UUID()]
+        }
+    }
+}
+
+extension TreasureSharedLibraryTests {
+    @Test func phase5cUpgradeWithoutLookupField() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "previous.store")
+        let id = UUID()
+        do {
+            let schema = Schema([ConversationSession.self, Turn.self, SessionSummary.self, MemoryFact.self,
+                TreasureLibraryState.self, BeforeLookup.TreasureRecord.self, TreasureDeliveryRecord.self,
+                TreasureDeliverySourceLink.self, TreasurePreferenceRecord.self, TreasureInvitationRecord.self,
+                TreasureEventLink.self])
+            let container = try ModelContainer(for: schema, configurations: [
+                ModelConfiguration(schema: schema, url: url, cloudKitDatabase: .none)])
+            let context = ModelContext(container)
+            context.insert(BeforeLookup.TreasureRecord(id: id, date: fixtureDate))
+            try context.save()
+        }
+        for _ in 0..<2 {
+            let store = try MemoryStore(url: url)
+            let item = try #require(store.treasureSnapshot().items.first)
+            #expect(item.id == id && item.revision == 1 && item.createdAt == fixtureDate)
+            #expect(item.body == "企鹅去了海边。" && item.recallPolicy == .explicitOnly)
+            #expect(item.lookupSubject == nil)
+        }
+    }
+}

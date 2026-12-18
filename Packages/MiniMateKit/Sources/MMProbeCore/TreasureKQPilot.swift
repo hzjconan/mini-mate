@@ -20,18 +20,12 @@ enum TreasureKQPilot {
     time：今天收藏填 today，昨天收藏填 yesterday，最近一次收藏填 latest，未指定填 null。
     用户正在分享、要求新作、闲聊，或没有任何可用条件时，返回 {"query":null}。
     """
+    // Historical experiments measure classification as well as subject extraction.
     static let keySchema = TextLLMJSONSchema(name: "kq_key_v1", schemaJSONData: Data(#"""
     {"type":"object","additionalProperties":false,"required":["kind","subject"],
      "properties":{"kind":{"type":"string","enum":["joke","story"]},"subject":{"type":"string","minLength":1}}}
     """#.utf8))
-    static let querySchema = TextLLMJSONSchema(name: "kq_query_v1", schemaJSONData: Data(#"""
-    {"type":"object","additionalProperties":false,"required":["query"],
-     "properties":{"query":{"type":["object","null"],"additionalProperties":false,
-       "required":["kind","subject","time"],"properties":{
-        "kind":{"type":["string","null"],"enum":["joke","story",null]},
-        "subject":{"type":["string","null"]},
-        "time":{"type":["string","null"],"enum":["today","yesterday","latest",null]}}}}}
-    """#.utf8))
+    static let querySchema = TreasureLookup.querySchema
 
     struct Fields: Equatable, Sendable {
         let kind: String?

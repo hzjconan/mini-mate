@@ -502,6 +502,15 @@ private actor EngineActor {
         var collectionAcknowledgment: String?
         var withdrawal: DefaultTreasureIntentRecognizer.WithdrawalTarget?
         var listeningConnection: UInt64 = 0
+        var requiresControlTitle = false
+        var previousReference: TreasureReference?
+        var offeredReference: TreasureReference?
+        var lookupSession: UUID?
+        var lookupCommand: AssistantCommand?
+        var lookupText: String?
+        var lookupStarted = false
+        var hasDirectText = false
+        var deferredRepeat: TreasureRouteAction?
         var treasureGeneration: UInt64 = 0
         var treasureReservation: TreasurePlayReservation?
         var hasPlayedTreasureContentAudio = false
@@ -592,6 +601,9 @@ private actor EngineActor {
     private var idleClosedSessionID: UUID?
     private var hasRecordingContent = false
     private var recordingTurns: [UUID: RecordingTurn] = [:]
+    private var recordingCharacters = 0
+    // 只为主动 rolling 重建保留原记录连接标识；传输层仍用真实代次丢弃晚到音频。
+    private var rollingRecordingConnection: UInt64?
     private var completedRecordingTurns = 0
     private var lastRollingAttemptTurns = 0
 
@@ -601,6 +613,7 @@ private actor EngineActor {
         let startedAt: Date
         var userText = ""
         var hasFinalTranscript = false
+        var receivedEmptyFinal = false
         var userEmotion: String?
         var assistantText = ""
         var assistantEmotions: [String] = []
@@ -743,6 +756,9 @@ private actor EngineActor {
     private let treasurePlayback: TreasurePlaybackDependencies?
     private var treasureRouter: TreasureTurnSignalRouter
     private var treasureHistory = TreasureRecentHistory()
+    private var nextReference: (connection: UInt64, reference: TreasureReference)?
+    // This one-turn restriction outlives revoked references. It contains no candidate or permission.
+    private var requireControlTitleNextTurn = false
     private var treasureTurnGeneration: UInt64 = 0
     private var lastDeliveredTreasureKind: TreasureKind?
     private var lastDeliveredTreasureWasStored = false
@@ -910,6 +926,8 @@ private actor EngineActor {
     }
 
     func stop() async {
+        nextReference = nil
+        requireControlTitleNextTurn = false
         #if DEBUG
         treasurePlayback?.turnPreview?.clear()
         #endif
@@ -3840,9 +3858,36 @@ private actor EngineActor {
 
         case .userTranscript(let transcript, let isFinal):
             guard let turnID = turnCoordinator.activeTurnID else { return }
+            if runtimes[turnID]?.lookupSession != nil, let recording = recordingTurns[turnID] {
+                // A blank final ends the draft without becoming evidence for a lookup.
+                // A later nonblank final may still replace it, but a partial may not.
+                if isFinal && !transcript.contains(where: { !$0.isWhitespace }) {
+                    if !recording.hasFinalTranscript {
+                        recordingTurns[turnID]?.userText = ""
+                        recordingTurns[turnID]?.receivedEmptyFinal = true
+                        debugRecords[turnID]?.userTranscript = ""
+                        #if DEBUG
+                        treasurePlayback?.turnPreview?.transcribe(turnID, text: "", final: true)
+                        #endif
+                    }
+                    emit(.userTranscript(transcript, isFinal: true))
+                    return
+                }
+                if !isFinal && (recording.receivedEmptyFinal || recording.hasFinalTranscript) {
+                    emit(.userTranscript(transcript, isFinal: false))
+                    return
+                }
+            }
             #if DEBUG
             treasurePlayback?.turnPreview?.transcribe(turnID, text: transcript, final: isFinal)
             #endif
+            if isFinal, let runtime = runtimes[turnID], runtime.lookupSession != nil {
+                // Once paired, even a prefix extension can change which work was requested.
+                // Keep processing the event so an explicit control can take priority.
+                if runtime.lookupStarted, runtime.lookupText != transcript {
+                    runtimes[turnID]?.listeningExclusive = true
+                }
+            }
             if isFinal, let old = recordingTurns[turnID], old.hasFinalTranscript,
                !transcript.hasPrefix(old.userText), !old.userText.hasPrefix(transcript) {
                 // Without a remote turn key two unrelated finals cannot safely be merged.
@@ -3889,6 +3934,13 @@ private actor EngineActor {
             }
             if isFinal, runtimes[turnID]?.listeningShare != true {
                 await handleTreasureFinalTranscript(transcript, turnID: turnID)
+                // Conflicting finals invalidate the evidence. A control may already
+                // have superseded the lookup and must keep its own response.
+                if turnCoordinator.isActive(turnID), let runtime = runtimes[turnID],
+                   runtime.lookupCommand != nil, runtime.listeningExclusive,
+                   runtime.suppressCloudDirectResponseForTreasure, !runtime.isTreasureControlTurn {
+                    await interruptActiveTurn(markPlaybackStopped: false)
+                }
             }
 
         case .textDelta(let delta):
@@ -3912,7 +3964,7 @@ private actor EngineActor {
             let warningTags = runtime.parser.warnings.map(\.rawTag)
             let treasureActive = isTreasureActiveForOnlineTurn(turnID)
             let hasTreasureCommand = treasureActive && segments.contains { segment in
-                if case .command(.treasure) = segment { return true }
+                if case .command(let command) = segment { return command.isTreasure }
                 return false
             }
             if hasTreasureCommand {
@@ -4085,7 +4137,7 @@ private actor EngineActor {
             case .command(let command):
                 #if DEBUG
                 treasurePlayback?.turnPreview?.parsed(command, in: turnID)
-                if command == .treasure {
+                if command.isTreasure {
                     treasurePlayback?.recallReport?.update(turnID) { $0.parsedTag = true }
                 }
                 #endif
@@ -4100,10 +4152,17 @@ private actor EngineActor {
                 case .photo, .photoReady, .photoCancel, .sing, .singAgain:
                     markTreasureExclusiveFlow(turnID: turnID)
                 case .treasure:
-                    await handleTreasureCommandTag(turnID: turnID)
+                    await dispatchDeferredRepeat(turnID)
+                    if runtimes[turnID]?.lookupCommand == nil { await handleTreasureCommandTag(turnID: turnID) }
+                case .treasureMention, .treasureReplay, .treasureFollow:
+                    handleLookupTag(command, turnID: turnID)
                 }
 
             case .text(let text):
+                if text.contains(where: { !$0.isWhitespace }) {
+                    runtimes[turnID]?.hasDirectText = true
+                    await dispatchDeferredRepeat(turnID)
+                }
                 if runtimes[turnID]?.suppressCloudDirectResponseForTreasure == true {
                     break
                 } else if runtimes[turnID]?.isAwaitingTreasureDecision == true {
@@ -4239,6 +4298,7 @@ private actor EngineActor {
         }
 
         guard turnCoordinator.isActive(turnID), runtimes[turnID] != nil else { return }
+        await dispatchDeferredRepeat(turnID)
         let finalSentences = runtimes[turnID]?.splitter.finish() ?? []
         let trailingActions = runtimes[turnID]?.splitter.trailingActions ?? []
         let queue = runtimes[turnID]?.queue
@@ -4333,7 +4393,11 @@ private actor EngineActor {
         }
 
         if runtimes[turnID] == nil {
+            let offered = nextReference
+            nextReference = nil // Any intervening turn consumes the opportunity.
             var runtime = TurnRuntime(turnID: turnID)
+            runtime.requiresControlTitle = requireControlTitleNextTurn
+            requireControlTitleNextTurn = false
             runtime.userSpeechStartedAt = startedAt
             runtime.localTurn = isScripted ? false : local
             runtime.cue = cue
@@ -4357,6 +4421,13 @@ private actor EngineActor {
                     deps.recallReport?.begin(turnID)
                 }
                 #endif
+                if optedIn, !isExclusive, treasurePlayback?.lookup != nil {
+                    runtime.lookupSession = recordingSessionID
+                    if let offered, offered.connection == sessionGeneration,
+                       offered.reference.epoch == treasurePlayback?.lookupEpoch() {
+                        runtime.previousReference = offered.reference
+                    }
+                }
                 // 普通库存抽样独立于在线收藏，关闭收藏不能让转写单独触发重温。
                 treasureRouter.beginTurn(turnID: turnID, generation: gen, isExclusiveFlowActive: isExclusive,
                                          requireModelRecall: optedIn || treasurePlayback?.requiresModelRecall == true)
@@ -4534,7 +4605,8 @@ private actor EngineActor {
                 followingSentenceTask.cancel()
                 prefetchTask.cancel()
                 await queue.finish()
-                if turnCoordinator.isActive(turnID), runtimes[turnID]?.treasureReservation != nil {
+                if turnCoordinator.isActive(turnID),
+                   runtimes[turnID]?.treasureReservation != nil || runtimes[turnID]?.lookupCommand != nil {
                     await abortTreasureTurnPlayback(turnID: turnID, flushAudio: true)
                 }
                 return
@@ -5368,6 +5440,20 @@ private actor EngineActor {
         await stopStopPhraseWindow()
         await completeTreasureDeliveryIfNeeded(turnID: turnID)
         if turnCoordinator.finishTurn(turnID) {
+            // Publish only a fully audible question. An interrupted or silent
+            // prompt must never make a subsequent "second one" actionable.
+            if let live = runtimes[turnID], let offer = live.offeredReference,
+               live.hasPlayedAudio, !live.hadIncompleteTreasureSentence,
+               !live.isTreasureControlTurn, !live.listeningExclusive, !live.suppressedByHold,
+               !isStopping, !isMuted, gazeDecision != .paused,
+               isTreasureReservationStillValid(turnID: turnID) {
+                nextReference = (live.listeningConnection, offer)
+                #if DEBUG
+                treasurePlayback?.recallReport?.update(turnID) { $0.stage = .reference }
+                #endif
+            }
+            runtimes[turnID]?.offeredReference = nil
+            runtimes[turnID]?.previousReference = nil
             // A mute or gaze pause can be reversed while the recognizer is stopping.
             // Read the current intent only when this turn actually ends.
             finishRecordingTurn(turnID, interrupted: isMuted || gazeDecision == .paused)
@@ -5400,7 +5486,8 @@ private actor EngineActor {
         resolveSongOutcome(turnID: turnID, outcome: .completed)
         archiveTurnIfNeeded(turnID)
         emitCurrentDiagnostics(force: true)
-        if runtime?.localTurn != true, refreshMemoryContext != nil, completedRecordingTurns - lastRollingAttemptTurns >= 20,
+        if runtime?.localTurn != true, recordingSessionID != nil, refreshMemoryContext != nil,
+           completedRecordingTurns - lastRollingAttemptTurns >= 20,
            turnCoordinator.activeTurnID == nil, isStarted, !isStopping, !isMuted,
            gazeDecision != .paused, !isInterruptedBySystem, !isReconnecting {
             lastRollingAttemptTurns = completedRecordingTurns
@@ -5696,13 +5783,22 @@ private actor EngineActor {
             }
         }
 
-        invalidateFinalOnDisconnect()
+        // 每 20 轮刷新摘要会主动重建实时连接。这不是用户撤权，不能因此丢掉前 20 轮。
+        // 仅正常的计划内交接可延续原批次；流已断、首拨失败和手工重连仍撤权。
+        let plannedRefresh = memoryReason == .rolling && endedOutputGeneration != sessionGeneration
+            && session != nil && recordingSessionID != nil && treasurePlayback?.recordingCharacterLimit != nil
+        if plannedRefresh {
+            rollingRecordingConnection = rollingRecordingConnection ?? sessionGeneration
+            outputTask?.cancel()
+        } else {
+            invalidateFinalOnDisconnect()
+        }
+        sessionGeneration &+= 1
         if closeExistingSession {
             await session?.close()
             guard reconnectGeneration == myReconnectGen else { return }
             session = nil
         }
-        sessionGeneration &+= 1
 
         var attempts: [(delay: Duration?, reconnectAttemptNumber: Int?)] = []
         if immediateFirstAttempt {
@@ -5768,6 +5864,7 @@ private actor EngineActor {
                 return
             } catch {
                 guard reconnectGeneration == myReconnectGen else { return }
+                if plannedRefresh { invalidateFinalOnDisconnect() }
                 if isContentFilteredError(error) {
                     consecutiveContentFilterCount += 1
                     context?.extraInstructions = nil
@@ -6103,7 +6200,12 @@ private actor EngineActor {
         recordingIdleToken = nil
         recordingIdleDeadline = nil
         guard recordingSessionID == id, sessionGeneration == connection, canFinishIdleRecording else { return }
+        endRecordingBatch(id)
+    }
+
+    private func endRecordingBatch(_ id: UUID) {
         // 只结束记忆批次，不动实时连接、音频、重听缓存或当前会话的调试预览。
+        cancelRecordingIdle()
         recordingSessionID = nil
         idleClosedSessionID = id
         hasRecordingContent = false
@@ -6115,6 +6217,8 @@ private actor EngineActor {
         guard let onRecordingEvent, recordingSessionID == nil, idleClosedSessionID == nil else { return }
         let id = UUID()
         recordingSessionID = id
+        recordingCharacters = 0
+        rollingRecordingConnection = nil
         hasRecordingContent = false
         currentListeningBatch = nil
         completedRecordingTurns = 0
@@ -6127,12 +6231,14 @@ private actor EngineActor {
     // An ordinary stop seals the session. Losing the transport instead invalidates
     // its final permit, even if no further transcript arrives before stop.
     private func invalidateFinalOnDisconnect() {
+        rollingRecordingConnection = nil
         cancelRecordingIdle()
         guard !isStopping, let id = recordingSessionID ?? idleClosedSessionID else { return }
         _ = treasurePlayback?.restrictCollection?(id, .disabled)
     }
 
     private func disconnectListening() {
+        rollingRecordingConnection = nil
         cancelRecordingIdle()
         guard let sessionID = recordingSessionID ?? idleClosedSessionID, let receive = treasurePlayback?.listening else { return }
         _ = receive(.init(sessionID: sessionID, connection: sessionGeneration,
@@ -6145,7 +6251,7 @@ private actor EngineActor {
                         interrupted: Bool = false, userContinued: Bool = false) -> TreasureListeningDecision? {
         guard let sessionID = recordingSessionID, let receive = treasurePlayback?.listening,
               let runtime = runtimes[id], runtime.treasureGeneration > 0 else { return nil }
-        var event = TreasureListeningEvent(sessionID: sessionID, connection: sessionGeneration, turnID: id,
+        var event = TreasureListeningEvent(sessionID: sessionID, connection: rollingRecordingConnection ?? sessionGeneration, turnID: id,
             generation: runtime.treasureGeneration, time: clock.now, phase: phase, interrupted: interrupted,
             exclusive: runtime.listeningExclusive || runtime.listeningConnection != sessionGeneration
                 || (treasureRouter.requiresModelRecall && runtime.isTreasureIsolatedTurn && !runtime.mayForwardPermission)
@@ -6198,6 +6304,18 @@ private actor EngineActor {
             wasInterrupted: interrupted,
             answerLatencyMs: answerLatencyMs
         )))
+
+        // 背景人声可能不断重置空闲计时。当前轮先完整写进本地，再在轮末封口；
+        // 实际发给模型时取前缀，超出的尾段不在下一批脱离上下文重发。
+        if let limit = treasurePlayback?.recordingCharacterLimit,
+           !isTreasureIsolated || runtimes[turnID]?.mayForwardPermission == true {
+            recordingCharacters += snapshot.userText.count
+            let maximum = MemoryBatchLimit.normalized(limit())
+            if recordingCharacters >= maximum, recordingTurns.isEmpty {
+                treasurePlayback?.reachedRecordingLimit?(sessionID, maximum)
+                endRecordingBatch(sessionID)
+            }
+        }
     }
 
     private func archiveTurnIfNeeded(_ turnID: UUID) {
@@ -6966,6 +7084,10 @@ private extension EngineActor {
         runtimes[turnID]?.treasureDecisionTask?.cancel()
         runtimes[turnID]?.treasureDecisionTask = nil
         if runtimes[turnID]?.isAwaitingTreasureDecision == true {
+            if runtimes[turnID]?.lookupCommand != nil, runtimes[turnID]?.isTreasureControlTurn != true {
+                // The exclusive flow owns the response from here. Release its text and finish signal.
+                runtimes[turnID]?.suppressCloudDirectResponseForTreasure = false
+            }
             Task { [weak self] in
                 await self?.releaseAwaitingTreasureDecisionToDirect(turnID: turnID)
             }
@@ -7175,7 +7297,151 @@ private extension EngineActor {
             generation: gen,
             context: makeTreasureRouteContext(turnID: turnID)
         )
+        if runtimes[turnID]?.lookupSession != nil {
+            // A designated work can also contain the old repeat-last phrase. Wait for
+            // the leading model command before letting that phrase take playback.
+            if case .executeRepeatLast = action, runtimes[turnID]?.lookupCommand == nil {
+                runtimes[turnID]?.deferredRepeat = action
+            }
+            runtimes[turnID]?.lookupText = text
+            switch action {
+            case .executeControl, .executeLateControl:
+                runtimes[turnID]?.deferredRepeat = nil
+            default:
+                if runtimes[turnID]?.lookupCommand != nil {
+                    beginLookupIfPaired(turnID)
+                    return
+                }
+                if case .executeRepeatLast = action { return }
+            }
+        }
         await executeTreasureRouteAction(action, turnID: turnID, generation: gen)
+    }
+
+    private func dispatchDeferredRepeat(_ turnID: UUID) async {
+        guard let runtime = runtimes[turnID], let action = runtime.deferredRepeat else { return }
+        runtimes[turnID]?.deferredRepeat = nil
+        guard treasureRouter.currentOwnership == .unclaimed, !runtime.isTreasureControlTurn,
+              !runtime.listeningExclusive, runtime.lookupCommand == nil else { return }
+        if runtime.previousReference != nil {
+            // The legacy repeat slot might refer to an unrelated earlier playback.
+            // Without a follow-up marker do not substitute that work.
+            markTurnIsolatedForTreasure(turnID)
+            runtimes[turnID]?.isAwaitingTreasureDecision = true
+            runtimes[turnID]?.suppressCloudDirectResponseForTreasure = true
+            if let id = runtime.lookupSession {
+                await finishLookup(.reply("你想听哪件收藏呀？可以再说说名字吗？"),
+                    turnID: turnID, sessionID: id, generation: runtime.treasureGeneration)
+            }
+            return
+        }
+        await executeTreasureRouteAction(action, turnID: turnID, generation: runtime.treasureGeneration)
+    }
+
+    private func handleLookupTag(_ command: AssistantCommand, turnID: UUID) {
+        guard let runtime = runtimes[turnID], let id = runtime.lookupSession,
+              treasurePlayback?.finalCollectionActive?(id) == true,
+              runtime.lookupCommand == nil, !runtime.isAwaitingTreasureDecision,
+              !runtime.listeningShare, !runtime.listeningExclusive, !runtime.isTreasureControlTurn,
+              !runtime.hasPlayedAudio, !runtime.hasDirectText, !runtime.suppressedByHold, !repliesHeld,
+              treasureRouter.currentOwnership == .unclaimed, isTreasureActiveForOnlineTurn(turnID)
+        else { return }
+        runtimes[turnID]?.deferredRepeat = nil
+        runtimes[turnID]?.lookupCommand = command
+        #if DEBUG
+        treasurePlayback?.recallReport?.update(turnID) { $0.stage = .lookingUp }
+        #endif
+        markTurnIsolatedForTreasure(turnID)
+        runtimes[turnID]?.isAwaitingTreasureDecision = true
+        runtimes[turnID]?.suppressCloudDirectResponseForTreasure = true
+        if runtime.lookupText == nil {
+            runtimes[turnID]?.treasureDecisionTask = Task { [weak self, clock] in
+                do { try await clock.sleep(for: .seconds(1)) } catch { return }
+                guard !Task.isCancelled else { return }
+                await self?.finishLookup(nil, turnID: turnID, sessionID: id, generation: runtime.treasureGeneration)
+            }
+        } else {
+            beginLookupIfPaired(turnID)
+        }
+    }
+
+    private func beginLookupIfPaired(_ turnID: UUID) {
+        guard let deps = treasurePlayback, let runtime = runtimes[turnID], !runtime.lookupStarted,
+              !runtime.isTreasureControlTurn, !runtime.listeningShare, !runtime.listeningExclusive,
+              runtime.isAwaitingTreasureDecision, let command = runtime.lookupCommand,
+              let text = runtime.lookupText, let id = runtime.lookupSession else { return }
+        let gen = runtime.treasureGeneration
+        runtimes[turnID]?.lookupStarted = true
+        runtimes[turnID]?.treasureDecisionTask?.cancel()
+        let previous = runtime.previousReference
+        if command == .treasureMention || command == .treasureReplay {
+            requireControlTitleNextTurn = true
+            // A new named request changes the conversational subject even if the
+            // answer is interrupted or permission expires. Retire only implicit
+            // targets, leaving the persisted history and suppression lists intact.
+            treasureHistory.clearSession()
+            lastActiveTreasureTarget = nil
+            lastDeliveredTreasureKind = nil
+            lastDeliveredTreasureWasStored = false
+        }
+        let attributable = runtime.listeningConnection == sessionGeneration &&
+            ambiguousListeningConnection != sessionGeneration
+        runtimes[turnID]?.treasureDecisionTask = Task { [weak self, clock] in
+            guard attributable else {
+                await self?.finishLookup(.reply("这次没听清，重新打开对话后再试试吧。"),
+                    turnID: turnID, sessionID: id, generation: gen)
+                return
+            }
+            let result = await Self.raceNonBlocking(clock: clock, timeout: .seconds(5)) {
+                await deps.lookupAnswer(session: id, text: text, command: command, previous: previous,
+                                        generation: gen, clock: clock)
+            }
+            await self?.finishLookup(result ?? nil, turnID: turnID, sessionID: id, generation: gen)
+        }
+    }
+
+    private func finishLookup(_ result: TreasurePlaybackDependencies.LookupAnswer?, turnID: UUID,
+                              sessionID: UUID, generation: UInt64) async {
+        guard !Task.isCancelled, turnCoordinator.isActive(turnID), let runtime = runtimes[turnID],
+              runtime.treasureGeneration == generation, runtime.isAwaitingTreasureDecision,
+              !runtime.isTreasureControlTurn, !runtime.listeningExclusive else { return }
+        let playID = UUID()
+        guard !isStopping, !isMuted, !repliesHeld, gazeDecision != .paused, !isCloudVoiceSuspended,
+              runtime.listeningConnection == sessionGeneration,
+              isTreasureActiveForOnlineTurn(turnID), recordingSessionID == sessionID,
+              treasurePlayback?.finalCollectionActive?(sessionID) == true,
+              treasureRouter.currentOwnership == .unclaimed,
+              treasureRouter.claimTreasureOwned(playID: playID, turnID: turnID, generation: generation)
+        else {
+            // This is the decision task. Close the queue and join its playback
+            // waiter through the normal interruption path.
+            await interruptActiveTurn(markPlaybackStopped: false)
+            return
+        }
+        runtimes[turnID]?.isAwaitingTreasureDecision = false
+        let activeSession = session
+        Task { await activeSession?.cancelResponse() }
+        #if DEBUG
+        treasurePlayback?.recallReport?.update(turnID) { row in
+            switch result {
+            case .replay(let item, _): row.kind = item.kind; row.stage = .selected
+            case .reference, .reply: row.stage = .lookupReply
+            case nil: row.stage = .lookupFailed
+            }
+        }
+        #endif
+        switch result {
+        case .replay(let item, let version) where version == treasurePlayback?.currentLibraryVersion():
+            await playStoredTreasure(item, version: version, playID: playID, turnID: turnID, generation: generation)
+        case .reference(let text, let reference) where reference.library == treasurePlayback?.currentLibraryVersion()
+            && reference.epoch == treasurePlayback?.lookupEpoch():
+            runtimes[turnID]?.offeredReference = reference
+            await enqueueTreasureOwnedText(text, emotion: .gentle, turnID: turnID)
+        case .reply(let text):
+            await enqueueTreasureOwnedText(text, emotion: .gentle, turnID: turnID)
+        default:
+            await enqueueTreasureOwnedText("这次没查到，你能再说一遍吗？", emotion: .gentle, turnID: turnID)
+        }
     }
 
     private func handleTreasureCommandTag(turnID: UUID) async {
@@ -7196,6 +7462,9 @@ private extension EngineActor {
 
     func receiveTreasureToolSignal(_ signal: TreasureToolSignal) async {
         guard runtimes[signal.turnID]?.listeningShare != true, isTreasureActiveForOnlineTurn(signal.turnID) else { return }
+        if runtimes[signal.turnID]?.lookupCommand != nil {
+            guard case .control = signal.intent else { return }
+        }
         #if DEBUG
         if signal.generation == runtimes[signal.turnID]?.treasureGeneration, signal.intent != .none {
             treasurePlayback?.recallReport?.update(signal.turnID) { $0.tool = true }
@@ -7361,6 +7630,24 @@ private extension EngineActor {
         }
     }
 
+    private func playStoredTreasure(_ item: TreasureItemSnapshot, version: Int64, playID: UUID,
+                                    turnID: UUID, generation: UInt64) async {
+        runtimes[turnID]?.treasureReservation = TreasurePlayReservation(
+            playID: playID,
+            turnID: turnID,
+            generation: generation,
+            kind: item.kind,
+            source: .userRetell,
+            primaryTreasureID: item.id,
+            sourceRefs: [TreasureSourceRef(treasureID: item.id, revision: item.revision)],
+            expectedLibraryVersion: version,
+            hasRegisteredAudibleDelivery: false,
+            safeShortTitle: item.title
+        )
+        // 谜题/脑筋急转弯仅取 body，严禁拼接 answer
+        await enqueueTreasureOwnedText(item.body, emotion: .playful, turnID: turnID)
+    }
+
     private func resolveTreasureRecall(
         request: TreasureRecallRequest,
         turnID: UUID,
@@ -7492,20 +7779,8 @@ private extension EngineActor {
             let activeSession = session
             Task { await activeSession?.cancelResponse() }
 
-            runtimes[turnID]?.treasureReservation = TreasurePlayReservation(
-                playID: playID,
-                turnID: turnID,
-                generation: generation,
-                kind: item.kind,
-                source: .userRetell,
-                primaryTreasureID: item.id,
-                sourceRefs: [TreasureSourceRef(treasureID: item.id, revision: item.revision)],
-                expectedLibraryVersion: snapshot.libraryVersion,
-                hasRegisteredAudibleDelivery: false,
-                safeShortTitle: item.title
-            )
-            // 谜题/脑筋急转弯仅取 body，严禁拼接 answer
-            await enqueueTreasureOwnedText(item.body, emotion: .playful, turnID: turnID)
+            await playStoredTreasure(item, version: snapshot.libraryVersion, playID: playID,
+                                     turnID: turnID, generation: generation)
             return
         }
 
@@ -7699,53 +7974,73 @@ private extension EngineActor {
         Task { await activeSession?.cancelResponse() }
 
         let target = lastActiveTreasureTarget
-        let command: TreasureControlCommand? = switch intent {
-        case .doNotRemember:
-            if runtimes[turnID]?.clarifyWithdrawal == true {
-                nil
-            } else if case .previous(let kind) = runtimes[turnID]?.withdrawal, deps.listening != nil || kind != nil {
-                .withdrawPrevious(batchID: currentListeningBatch, kind: kind)
+        let afterMention = runtimes[turnID]?.requiresControlTitle == true && target == nil && intent != .doNotRemember
+        let command: TreasureControlCommand?
+        if afterMention {
+            // A choice or pronoun authorizes neither an edit of the offered
+            // candidates nor a library-wide substring search.
+            let raw = recordingTurns[turnID].flatMap { $0.hasFinalTranscript ? $0.userText : nil } ?? ""
+            if let title = DefaultTreasureIntentRecognizer.controlTitle(in: raw, intent: intent) {
+                command = switch intent {
+                case .explicitOnly: .explicitOnly(cue: title, explicitTargetID: nil)
+                case .stopTelling: .stopTelling(cue: title, explicitTargetID: nil, freshPlayID: nil, safeShortTitle: nil)
+                case .forget: .forget(cue: title, explicitTargetID: nil)
+                case .stopTellingLast, .doNotRemember: nil
+                }
             } else {
-                .doNotRemember(batchID: currentListeningBatch)
+                command = nil
             }
-        case .explicitOnly(let cue):
-            switch runtimes[turnID]?.workScopeTarget {
-            case .title(let title): .explicitOnly(cue: title, explicitTargetID: nil)
-            case .playback: .explicitOnly(cue: nil, explicitTargetID: target?.itemID)
-            case .unverified: nil
-            case nil: .explicitOnly(cue: cue, explicitTargetID: cue == nil ? target?.itemID : nil)
+        } else {
+            command = switch intent {
+            case .doNotRemember:
+                if runtimes[turnID]?.clarifyWithdrawal == true {
+                    nil
+                } else if case .previous(let kind) = runtimes[turnID]?.withdrawal, deps.listening != nil || kind != nil {
+                    .withdrawPrevious(batchID: currentListeningBatch, kind: kind)
+                } else {
+                    .doNotRemember(batchID: currentListeningBatch)
+                }
+            case .explicitOnly(let cue):
+                switch runtimes[turnID]?.workScopeTarget {
+                case .title(let title): .explicitOnly(cue: title, explicitTargetID: nil)
+                case .playback: .explicitOnly(cue: nil, explicitTargetID: target?.itemID)
+                case .unverified: nil
+                case nil: .explicitOnly(cue: cue, explicitTargetID: cue == nil ? target?.itemID : nil)
+                }
+            case .stopTellingLast(let kind):
+                // 只使用已首音登记的当前对象，不能回退到标题搜索或待收藏的分享。
+                if let target, target.kind == kind {
+                    .stopTelling(cue: nil, explicitTargetID: target.itemID,
+                                 freshPlayID: target.itemID == nil ? target.playID : nil,
+                                 safeShortTitle: target.safeShortTitle)
+                } else {
+                    nil
+                }
+            case .stopTelling(let cue):
+                .stopTelling(
+                    cue: cue,
+                    explicitTargetID: cue == nil ? target?.itemID : nil,
+                    freshPlayID: (cue == nil && target?.itemID == nil) ? target?.playID : nil,
+                    safeShortTitle: (cue == nil && target?.itemID == nil) ? target?.safeShortTitle : nil
+                )
+            case .forget(let cue):
+                .forget(
+                    cue: cue,
+                    explicitTargetID: cue == nil ? target?.itemID : nil,
+                    freshPlayID: (cue == nil && target?.itemID == nil) ? target?.playID : nil,
+                    safeShortTitle: (cue == nil && target?.itemID == nil) ? target?.safeShortTitle : nil
+                )
             }
-        case .stopTellingLast(let kind):
-            // 只使用已首音登记的当前对象，不能回退到标题搜索或待收藏的分享。
-            if let target, target.kind == kind {
-                .stopTelling(cue: nil, explicitTargetID: target.itemID,
-                             freshPlayID: target.itemID == nil ? target.playID : nil,
-                             safeShortTitle: target.safeShortTitle)
-            } else {
-                nil
-            }
-        case .stopTelling(let cue):
-            .stopTelling(
-                cue: cue,
-                explicitTargetID: cue == nil ? target?.itemID : nil,
-                freshPlayID: (cue == nil && target?.itemID == nil) ? target?.playID : nil,
-                safeShortTitle: (cue == nil && target?.itemID == nil) ? target?.safeShortTitle : nil
-            )
-        case .forget(let cue):
-            .forget(
-                cue: cue,
-                explicitTargetID: cue == nil ? target?.itemID : nil,
-                freshPlayID: (cue == nil && target?.itemID == nil) ? target?.playID : nil,
-                safeShortTitle: (cue == nil && target?.itemID == nil) ? target?.safeShortTitle : nil
-            )
         }
 
         let spokenReply: String
-        if let acknowledgment = runtimes[turnID]?.collectionAcknowledgment {
+        if afterMention && command == nil {
+            spokenReply = Self.controlOutcomeSpokenText(.clarify([]))
+        } else if !afterMention, let acknowledgment = runtimes[turnID]?.collectionAcknowledgment {
             spokenReply = acknowledgment
         } else if let command, let coordinator = deps.controlCoordinator {
             let outcome = await coordinator.handle(command,
-                requireExactTitleForScope: runtimes[turnID]?.workScopeTarget != nil)
+                requireExactTitle: afterMention || runtimes[turnID]?.workScopeTarget != nil)
             switch outcome {
             case .disabledItem(let targetID):
                 treasureHistory.invalidate(treasureID: targetID, playID: nil)
@@ -7770,7 +8065,9 @@ private extension EngineActor {
             default:
                 break
             }
-            if case .noMatch = outcome, case .explicitOnly = intent,
+            if case .noMatch = outcome, afterMention {
+                spokenReply = Self.controlOutcomeSpokenText(.clarify([]))
+            } else if case .noMatch = outcome, case .explicitOnly = intent,
                runtimes[turnID]?.workScopeTarget != nil {
                 spokenReply = "如果是这次分享的作品，我只在你点名时讲。"
             } else {
@@ -7849,6 +8146,19 @@ private extension EngineActor {
     }
 
     private func isTreasureReservationStillValid(turnID: UUID) -> Bool {
+        // Mentions and clarification replies have no delivery reservation. Their
+        // authorization still expires with the same batch as an explicit replay.
+        if let runtime = runtimes[turnID], runtime.lookupCommand != nil,
+           runtime.suppressCloudDirectResponseForTreasure, !runtime.isTreasureControlTurn {
+            if let offer = runtime.offeredReference {
+                guard treasurePlayback?.currentLibraryVersion() == offer.library,
+                      treasurePlayback?.lookupEpoch() == offer.epoch else { return false }
+            }
+            guard let id = runtime.lookupSession, recordingSessionID == id,
+                  runtime.listeningConnection == sessionGeneration,
+                  treasurePlayback?.finalCollectionActive?(id) == true,
+                  !runtime.listeningExclusive, isTreasureActiveForOnlineTurn(turnID) else { return false }
+        }
         guard let reservation = runtimes[turnID]?.treasureReservation else { return true }
         guard let deps = treasurePlayback else { return false }
         guard deps.isFeatureEnabled(),
@@ -7984,6 +8294,7 @@ private extension EngineActor {
 
     func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {
         treasureHistory.invalidate(treasureID: treasureID, playID: playID)
+        nextReference = nil
         if treasureID == nil && playID == nil {
             lastActiveTreasureTarget = nil
         } else if let treasureID, lastActiveTreasureTarget?.itemID == treasureID {
@@ -8000,6 +8311,11 @@ private extension EngineActor {
             // B4: 正在承接控制回复的当前轮次不自杀
             if runtime.isTreasureControlTurn {
                 continue
+            }
+            if let offer = runtime.offeredReference,
+               matchesAll || offer.keys.contains(where: { $0.id == treasureID }) {
+                runtimes[tid]?.offeredReference = nil
+                if turnCoordinator.activeTurnID == tid { shouldInterruptActive = true }
             }
             if let res = runtime.treasureReservation {
                 let matchesTreasure = treasureID.map { id in
@@ -8018,7 +8334,9 @@ private extension EngineActor {
                 // B3: 决策等待中轮次被全清/关开关/撤销时立即取消并安全放行，避免 queue.next() 永久挂起
                 runtimes[tid]?.treasureDecisionTask?.cancel()
                 runtimes[tid]?.treasureDecisionTask = nil
-                awaitingTurnsToRelease.append(tid)
+                if runtime.lookupCommand != nil {
+                    if turnCoordinator.activeTurnID == tid { shouldInterruptActive = true }
+                } else { awaitingTurnsToRelease.append(tid) }
             }
         }
 

@@ -17,6 +17,7 @@ final class TreasureLibraryState {
 
 @Model
 final class TreasureRecord {
+    var lookupSubject: String?
     @Attribute(.unique) var id: UUID
     var revision: Int
     var kindRaw: String
@@ -166,7 +167,8 @@ final class TreasureRecord {
             lastSharedReferenceSessionID: lastSharedReferenceSessionID,
             mutualJoyfulInteractionCount: mutualJoyfulInteractionCount,
             lastInteractionAt: lastInteractionAt,
-            lastChallengeResult: challengeResult
+            lastChallengeResult: challengeResult,
+            lookupSubject: lookupSubject
         )
     }
 }

@@ -9,6 +9,8 @@ public final class TreasureFinalBridge: Sendable {
 
     private struct Session: Sendable {
         let stamp: TreasureVersionStamp
+        let conversationID: UUID
+        var sealedForLimit = false
         let extraction = TreasureExtractionSignal()
         var limit: RecallPolicy = .automatic
         var pending: [UUID: TreasureListeningEvent] = [:]
@@ -26,8 +28,18 @@ public final class TreasureFinalBridge: Sendable {
         // UUIDs only, for this launch. A delayed start cannot reauthorize a closed session.
         var started: Set<UUID> = []
         var enabled = false
+        var lookupEpoch: UInt64 = 0
         var generation: UInt64 = 0
         var sessions: [UUID: Session] = [:]
+        // 本批即使没有有效普通轮而被清理，也要能让断线信号撤销同一连接的在途批次。
+        var latestRecordingID: UUID?
+
+        mutating func cancelSealedPredecessors(of id: UUID) {
+            guard latestRecordingID == id else { return }
+            for key in Array(sessions.keys) where key != id && sessions[key]?.sealedForLimit == true {
+                end(key, status: "已取消上一批收藏")
+            }
+        }
         // 独立于当前语音会话。新连接不能顶掉冷启动任务，硬撤权必须同时取消两者。
         var coldStartIDs: Set<UUID>?
         var recovering: [UUID: TreasureExtractionSignal] = [:]
@@ -51,9 +63,16 @@ public final class TreasureFinalBridge: Sendable {
             sessions.removeValue(forKey: id)?.extraction.cancel()
         }
 
-        mutating func clearSessions() {
-            for session in sessions.values { session.extraction.cancel() }
-            sessions.removeAll()
+        mutating func clearSessions(continuing group: UUID? = nil) {
+            latestRecordingID = nil
+            // 字数切批后用户可能马上接话。只保留同一语音会话内已明确按上限封口的批次。
+            sessions = sessions.filter { _, session in
+                if let group, session.conversationID == group, session.sealedForLimit, session.endedAt != nil {
+                    return true
+                }
+                session.extraction.cancel()
+                return false
+            }
         }
     }
 
@@ -177,12 +196,17 @@ public final class TreasureFinalBridge: Sendable {
         restrict(session: session, limit: .disabled)
     }
 
+    /// The logical recording batch can rotate during a single conversation.
+    /// Explicit revocation and service replacement must invalidate prior references.
+    public var lookupEpoch: UInt64 { state.withLock { $0.lookupEpoch } }
+
     public func isActive(session: UUID) -> Bool {
         state.withLock { $0.sessions[session].map { $0.endedAt == nil } ?? false }
     }
 
     public func setEnabled(_ enabled: Bool) {
         state.withLock {
+            $0.lookupEpoch &+= 1
             $0.enabled = enabled
             $0.cancelRecovery()
             $0.clearSessions()
@@ -192,6 +216,7 @@ public final class TreasureFinalBridge: Sendable {
 
     public func invalidate() {
         state.withLock {
+            $0.lookupEpoch &+= 1
             $0.cancelRecovery()
             $0.clearSessions()
             if $0.enabled { $0.status = "已取消，等待新会话" }
@@ -210,8 +235,10 @@ public final class TreasureFinalBridge: Sendable {
     @discardableResult
     public func restrict(session: UUID, limit: RecallPolicy) -> Bool {
         state.withLock { s in
+            if limit == .disabled { s.cancelSealedPredecessors(of: session) }
             guard let old = s.sessions[session]?.limit else { return false }
             if limit == .disabled {
+                s.lookupEpoch &+= 1
                 s.end(session, status: "本次收藏已取消")
             } else {
                 let next = RecallPolicy.strictest(old, limit)
@@ -229,7 +256,9 @@ public final class TreasureFinalBridge: Sendable {
         guard case .independent = strategy else { return false }
         return state.withLock { s in
             guard let session = s.sessions[id], session.endedAt == nil else { return false }
-            guard session.expectedPermission == nil, !text.isEmpty, text.count <= 3000 else {
+            // 刚切批就听到权限指令时，不能让还在路上的旧批次绕过这条限制。
+            if !session.hasOrdinaryTurn { s.cancelSealedPredecessors(of: id) }
+            guard session.expectedPermission == nil, !text.isEmpty, text.count <= MemoryBatchLimit.range.upperBound else {
                 s.end(id, status: "权限指令冲突或超限")
                 return true
             }
@@ -250,8 +279,7 @@ public final class TreasureFinalBridge: Sendable {
             guard let session = s.sessions[event.sessionID], session.endedAt == nil else { return }
             if let expected = session.expectedPermission {
                 guard valid, expected.id == event.turnID, expected.text.utf8.elementsEqual(text.utf8),
-                      session.approved.count + session.permissions.count < 12,
-                      session.characters + text.count <= 3000,
+                      session.permissions.reduce(0, { $0 + $1.text.count }) + text.count < MemoryBatchLimit.range.upperBound,
                       session.lastAccepted.map({ $0.generation < event.generation && $0.connection == event.connection }) ?? true
                 else {
                     s.end(event.sessionID, status: "权限指令失效")
@@ -264,8 +292,7 @@ public final class TreasureFinalBridge: Sendable {
                 return
             }
             guard valid else { return }
-            guard session.pending.count < 12, text.count <= 3000,
-                  session.pending[event.turnID] == nil else {
+            guard session.pending[event.turnID] == nil else {
                 s.end(event.sessionID, status: "终稿冲突或超限")
                 return
             }
@@ -273,19 +300,26 @@ public final class TreasureFinalBridge: Sendable {
         }
     }
 
+    public func sealForLimit(session id: UUID, limit: Int = MemoryBatchLimit.standard, store: MemoryStore? = nil) {
+        store?.sealInputLimit(limit, for: id)
+        state.withLock { $0.sessions[id]?.sealedForLimit = true }
+    }
+
     /// Invoked only for events the recording gate is forwarding to the ordinary recorder.
-    public func record(_ event: ConversationRecordingEvent, library: Int64) {
+    public func record(_ event: ConversationRecordingEvent, library: Int64,
+                       store: MemoryStore? = nil, conversationID: UUID? = nil) {
         state.withLock { s in
             if case .independent = strategy, case .sessionStarted(let id, _) = event {
                 guard s.started.insert(id).inserted else { return }
-                s.clearSessions()
+                s.clearSessions(continuing: conversationID)
             }
             guard s.enabled else { return }
             switch event {
             case .sessionStarted(let id, _):
                 s.generation &+= 1
+                s.latestRecordingID = id
                 s.sessions[id] = Session(stamp: .init(sessionOrBatchID: UUID(), operationGeneration: s.generation,
-                    libraryVersion: library, strategyVersion: strategyVersion))
+                    libraryVersion: library, strategyVersion: strategyVersion), conversationID: conversationID ?? id)
                 if case .independent = strategy { s.status = "等待对话" }
                 else { s.status = "等待会话结束" }
             case .turnFinished(let id, let turn):
@@ -294,11 +328,18 @@ public final class TreasureFinalBridge: Sendable {
                       let session = s.sessions[id], session.endedAt == nil, turn.wasInterrupted == event.interrupted,
                       case .finished(let text, true) = event.phase, text.utf8.elementsEqual(turn.userText.utf8),
                       turn.startedAt <= event.time, event.time <= turn.endedAt else { return }
-                guard session.approved.count + session.permissions.count < 12, session.characters + text.count <= 3000,
-                      session.stamp.libraryVersion == library,
-                      session.lastAccepted.map({ $0.generation < event.generation && $0.connection == event.connection }) ?? true
+                if case .inline = strategy, session.approved.count >= 12 || session.characters + text.count > 3000 {
+                    s.end(id, status: "旧版草稿超限")
+                    return
+                }
+                guard session.stamp.libraryVersion == library ||
+                        store?.permitsCollectionAdvance(from: session.stamp.libraryVersion, to: library) == true else {
+                    s.end(id, status: "收藏库变更，已取消本批收藏")
+                    return
+                }
+                guard session.lastAccepted.map({ $0.generation < event.generation && $0.connection == event.connection }) ?? true
                 else {
-                    s.end(id, status: "轮次超限或许可失效")
+                    s.end(id, status: "轮次或连接不一致，已取消本批收藏")
                     return
                 }
                 s.sessions[id]?.characters += text.count
@@ -362,9 +403,10 @@ public final class TreasureFinalBridge: Sendable {
         let permit = TreasureFinalCollection(session: id, approved: captured.approved, state: guardState,
             deadline: endedAt.addingTimeInterval(30), strategy: strategy, extraction: captured.extraction) { [state, strategy] in
                 state.withLock { s in
-                    if case .independent = strategy, s.generation != guardState.versionStamp.operationGeneration { return nil }
                     guard let live = s.sessions[id], live.stamp == guardState.versionStamp,
                           live.limit == guardState.userLimit else { return nil }
+                    if case .independent = strategy, !live.sealedForLimit,
+                       s.generation != guardState.versionStamp.operationGeneration { return nil }
                     return guardState
                 }
             }

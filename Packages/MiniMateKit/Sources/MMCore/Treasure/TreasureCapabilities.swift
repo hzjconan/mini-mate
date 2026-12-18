@@ -918,8 +918,9 @@ public enum TreasurePolicyHost {
         guard !batch.versionStamp.strategyVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard !batch.fragments.isEmpty else { return false }
         var seenTurnIDs: Set<UUID> = []
-        guard batch.fragments.count <= 12,
-              batch.fragments.reduce(0, { $0 + $1.userFinalText.count }) <= 3000 else { return false }
+        // 短对话也会有许多轮。调用方按本批预算截取，此处只守所有配置共用的硬上限。
+        guard batch.fragments.reduce(0, { $0 + $1.userFinalText.count }) <= MemoryBatchLimit.range.upperBound
+        else { return false }
         for (index, fragment) in batch.fragments.enumerated() {
             guard fragment.turnNumber == index + 1 else { return false }
             guard fragment.sessionID == batch.sessionID else { return false }

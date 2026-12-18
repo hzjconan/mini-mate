@@ -14,6 +14,7 @@ package final class TreasureFinalCollection {
     }
     var permissions: [Permission] = []
     var proposalCount = 0
+    private(set) var clippedTurnID: UUID?
     var emptyProposal: (turns: Int, permissions: Int, isNull: Bool)?
     package internal(set) var stage: Stage = .pending
     private(set) var matchedDisabled = false
@@ -27,6 +28,29 @@ package final class TreasureFinalCollection {
     let strategy: TreasureFinalBridge.Strategy
     var committed: (Data, Prepared)?
     private var claimed = false
+    #if DEBUG
+    var preview: MemoryRequestPreview.Handle?
+    private(set) var hasFinished = false
+    var evidenceIssue: String?
+    private var validSubjects = 0
+    private var attemptedIndexes = 0
+
+    private var previewResult: String {
+        switch stage {
+        case .lowScore: "已整理，低于收藏门槛"
+        case .invalidScore: "已整理，发现分数无效"
+        case .extractionFailed: "已整理，提取失败"
+        case .noProposal: "已整理，无收藏提案"
+        case .evidenceMismatch: "证据不符 · " + (evidenceIssue ?? "候选未通过完整性或来源复核")
+        case .created: attemptedIndexes == 0 ? "已收藏" : "已收藏 · 有效主体响应 \(validSubjects)/\(attemptedIndexes)"
+        case .duplicate: "已有作品"
+        case .rejected: "无有效提案"
+        case .writeFailed: "收藏保存失败"
+        case .invalidated: "收藏许可失效"
+        case .skipped, .pending: "未参与收藏"
+        }
+    }
+    #endif
 
     package init(session: UUID, approved: [TreasureListeningEvent], state: TreasureCollectionGuardState,
                  deadline: Date, strategy: TreasureFinalBridge.Strategy = .inline,
@@ -54,6 +78,11 @@ package final class TreasureFinalCollection {
     }
 
     func finish() {
+        #if DEBUG
+        hasFinished = true
+        preview?.finish(previewResult)
+        preview = nil
+        #endif
         if stage == .pending { stage = .skipped }
         committed = nil
         revoke()
@@ -116,23 +145,35 @@ package final class TreasureFinalCollection {
     }
 
     private func active(_ store: MemoryStore, _ clock: any MMCore.Clock, version: Int64) -> Bool {
-        current() == state && state.isFeatureEnabled && !state.isRefused && !state.isWithdrawn &&
-            state.userLimit != .disabled && (try? store.treasureLibraryVersion()) == version &&
-            clock.now < deadline && !Task.isCancelled && !extraction.isCancelled
+        guard current() == state, state.isFeatureEnabled, !state.isRefused, !state.isWithdrawn,
+              state.userLimit != .disabled, let actual = try? store.treasureLibraryVersion(),
+              clock.now < deadline, !Task.isCancelled, !extraction.isCancelled else { return false }
+        if actual == version { return true }
+        guard case .independent = strategy else { return false }
+        return store.permitsCollectionAdvance(from: version, to: actual)
     }
 
-    func prepare(_ snapshot: MemorySessionSnapshot, store: MemoryStore, clock: any MMCore.Clock) -> Prepared? {
+    func prepare(_ snapshot: MemorySessionSnapshot, store: MemoryStore, clock: any MMCore.Clock,
+                 characterLimit: Int = MemoryBatchLimit.standard) -> Prepared? {
         stage = .invalidated
         let stamp = state.versionStamp
         guard active(store, clock, version: stamp.libraryVersion), snapshot.id == session, !snapshot.isSummarized,
               let mode = try? store.session(session)?.mode, mode != "imported",
-              approved.count <= 12,
               Set(snapshot.turns.map(\.id)).count == snapshot.turns.count else { return nil }
+        // 权限语句必须完整，不能因裁掉一句“别记了”把作品变成自动重温。
+        let available = characterLimit - permissions.reduce(0) { $0 + $1.text.count }
+        guard available > 0 else { return nil }
+        let input = MemoryTranscript(snapshot.turns, limit: available)
+        clippedTurnID = input.clippedID
+        if case .inline = strategy {
+            guard approved.count <= 12, input.clippedID == nil,
+                  input.turns.count == snapshot.turns.count else { return nil }
+        }
         if coldStart {
             // 重启没有实时终稿事件，直接绑定本次普通 Final 的不可变快照。
             guard mode == "online", snapshot.endedAt != nil, case .independent = strategy,
                   state.userLimit == .explicitOnly, approved.isEmpty, permissions.isEmpty else { return nil }
-            let turns = snapshot.turns.filter {
+            let turns = input.turns.filter {
                 !$0.wasInterrupted && !$0.userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
             let fragments = turns.enumerated().map { index, turn in
@@ -149,20 +190,25 @@ package final class TreasureFinalCollection {
         var numbers: [Int] = []
         var fragments: [TreasureTurnFragment] = []
         var previous: UInt64 = 0
+        let positions = Dictionary(uniqueKeysWithValues: snapshot.turns.enumerated().map { ($1.id, $0) })
         for event in approved {
             guard event.sessionID == session, event.generation > previous,
                   event.connection == first.connection, strategy.acceptsInterruption(of: event), !event.exclusive, event.canCollect,
                   case .finished(let text, true) = event.phase,
-                  let index = snapshot.turns.firstIndex(where: { $0.id == event.turnID }),
+                  let index = positions[event.turnID],
                   index >= (numbers.last ?? 0) else { return nil }
             let turn = snapshot.turns[index]
             guard turn.wasInterrupted == event.interrupted, turn.startedAt <= event.time, event.time <= turn.endedAt,
                   text.utf8.elementsEqual(turn.userText.utf8) else { return nil }
             previous = event.generation
+            guard index < input.turns.count else { continue }
+            let visible = input.turns[index].userText
+            guard !visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             numbers.append(index + 1)
             fragments.append(.init(sessionID: session, turnID: turn.id, turnNumber: numbers.count,
-                                   userFinalText: turn.userText, recordedAt: turn.endedAt))
+                                   userFinalText: visible, recordedAt: turn.endedAt))
         }
+        guard permissions.allSatisfy({ (0...fragments.count).contains($0.after) }) else { return nil }
         let batch = TreasureCollectionBatch(batchID: stamp.sessionOrBatchID, sessionID: session,
                                             versionStamp: stamp, fragments: fragments)
         guard TreasurePolicyHost.validateBatchInput(batch) else { return nil }
@@ -255,7 +301,7 @@ package final class TreasureFinalCollection {
     }
 
     func consume(_ data: Data, prepared input: Prepared, store: MemoryStore, clock: any MMCore.Clock,
-                 provider: any TextLLMProvider, live: @escaping @MainActor @Sendable () -> Bool) async {
+                 provider: any TextLLMProvider, enableLookup: Bool = false, live: @escaping @MainActor @Sendable () -> Bool) async {
         let stamp = state.versionStamp
         let recheck: @MainActor @Sendable (Int64) -> Bool = { [self] version in
             guard live(), let latest = try? store.memorySession(id: session),
@@ -272,7 +318,7 @@ package final class TreasureFinalCollection {
             guard let score = TreasureIndependent.score(data, unique: uniqueKeys),
                   (0...100).contains(threshold) else { stage = .invalidScore; return }
             guard score >= threshold else { stage = .lowScore; return }
-            let ids = coldStart ? input.batch.fragments.map(\.turnID) : approved.map(\.turnID)
+            let ids = input.batch.fragments.map(\.turnID)
             let scope = TreasureDiscovery.Scope(session: session, stamp: stamp, approved: ids)
             let discovery = TreasureDiscovery { .complete($0, $0.approved) }
             guard let selection = discovery.select(.finalCommitted, scope: scope, finals: input.batch,
@@ -334,7 +380,29 @@ package final class TreasureFinalCollection {
         do {
             let outcome = try store.saveFinalTreasures(writes, at: clock.now)
             matchedDisabled = outcome.disabled
-            stage = outcome.created ? .created : .duplicate
+            stage = outcome.created.isEmpty ? .duplicate : .created
+            guard enableLookup, case .independent = strategy else { return }
+            let version = try store.treasureLibraryVersion()
+            for item in outcome.created {
+                let permitted: @MainActor @Sendable () -> Bool = {
+                    recheck(version) && store.canIndex(item)
+                }
+                guard permitted() else { continue }
+                #if DEBUG
+                attemptedIndexes += 1
+                #endif
+                // Each request owns a separate bounded reply channel. An unavailable index
+                // must never roll back a committed work or trigger an automatic retry.
+                guard let data = try? await TreasureExtractionSignal().request(
+                    user: item.body, provider: provider, clock: clock, system: TreasureLookup.subjectPrompt,
+                    schema: TreasureLookup.subjectSchema, deadline: min(deadline, clock.now.addingTimeInterval(5)),
+                    valid: permitted), permitted(),
+                    let subject = TreasureLookup.subject(data) else { continue }
+                try? store.indexSubject(subject, for: item) { recheck(version) }
+                #if DEBUG
+                validSubjects += 1
+                #endif
+            }
         } catch {
             stage = valid() ? .writeFailed : .invalidated
         }

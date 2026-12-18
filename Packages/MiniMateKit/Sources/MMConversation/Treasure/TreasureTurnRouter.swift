@@ -319,6 +319,36 @@ public enum DefaultTreasureIntentRecognizer {
         let normalized = normalize(line)
         guard let trigger = TreasureWorkPrefix.restrictions.first(where: { normalized.contains($0) })
         else { return .unverified }
+        return framedTarget(line: line, trigger: trigger)
+    }
+
+    // The legacy intent is already resolved. Verify the original spelling rather
+    // than using the lossy search cue for a write after a lookup.
+    static func controlTitle(in raw: String, intent: TreasureControlIntent) -> String? {
+        let triggers: [String]
+        switch intent {
+        case .explicitOnly:
+            guard case .title(let title) = scopeTarget(in: raw) else { return nil }
+            return title
+        case .stopTelling: triggers = stopTellingTriggers
+        case .forget: triggers = forgetTriggers
+        case .stopTellingLast, .doNotRemember: return nil
+        }
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let trigger = triggers.first(where: { line.contains($0) }) else { return nil }
+        if let left = line.firstIndex(of: "《"), let right = line.lastIndex(of: "》"), left < right {
+            let title = line[line.index(after: left)..<right]
+            let outside = String(line[..<left]) + line[line.index(after: right)...]
+            guard !title.isEmpty, !title.contains("《"), !title.contains("》"),
+                  outside.contains(trigger), extractCue(from: String(outside), removing: trigger) == nil
+            else { return nil }
+            return String(title)
+        }
+        guard case .title(let title) = framedTarget(line: line, trigger: trigger) else { return nil }
+        return title
+    }
+
+    private static func framedTarget(line: String, trigger: String) -> ScopeTarget {
         // Never treat quotation marks as separators, including empty or broken pairs.
         let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "，。！？、；：,.!?;:"))
         let content: Substring

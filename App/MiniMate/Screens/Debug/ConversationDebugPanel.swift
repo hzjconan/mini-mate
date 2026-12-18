@@ -11,6 +11,7 @@ struct ConversationDebugPanel: View {
     #if DEBUG
     @Environment(AppComposition.self) private var composition: AppComposition?
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(MemoryBatchLimit.preferenceKey) private var batchLimit = MemoryBatchLimit.standard
     @State private var savedMemory: MemoryPreview?
     @State private var memoryTableCounts: MemoryTableCounts?
     @State private var memoryReadFailed = false
@@ -106,6 +107,9 @@ struct ConversationDebugPanel: View {
             }
 
             #if DEBUG
+            if let composition {
+                MemoryRequestPreviewSection(preview: composition.memoryRequestPreview)
+            }
             DebugCollapsibleSection(
                 "临时诊断",
                 summary: "TTS 网络探针",
@@ -710,7 +714,7 @@ struct ConversationDebugPanel: View {
             }
             .privacySensitive()
             detailRow("cmd 标签", local.commands.map(\.rawValue).joined(separator: ", "), fallback: "—")
-            detailRow("点播标记", local.commands.contains(.treasure) ? "已收到 <cmd:treasure>" : "未收到")
+            detailRow("点播标记", local.commands.first(where: \.isTreasure).map { "已收到 <cmd:\($0.rawValue)>" } ?? "未收到")
         } else if preview != nil {
             Text("原文仅在当前会话进行时可查看。停止或清理后只保留脱敏信息。")
                 .font(.footnote)
@@ -824,6 +828,16 @@ struct ConversationDebugPanel: View {
 
     @ViewBuilder
     private var savedTurnsRows: some View {
+        tuningSlider(
+            title: "每批用户原话上限",
+            value: Binding(get: { Double(MemoryBatchLimit.normalized(batchLimit)) },
+                           set: { batchLimit = MemoryBatchLimit.normalized(Int($0)) }),
+            range: Double(MemoryBatchLimit.range.lowerBound)...Double(MemoryBatchLimit.range.upperBound),
+            step: Double(MemoryBatchLimit.step),
+            format: "%.0f 字"
+        )
+        Text("普通记忆和百宝箱共用。达到上限后在本轮结束时整理，超出部分只保留在本地，不转入下一批。")
+            .font(.caption).foregroundStyle(.secondary)
         LabeledContent("情绪段本地预算", value: scene.memoryMoodBudget.formatted())
         Slider(value: Binding(
             get: { Double(scene.memoryMoodBudget) },

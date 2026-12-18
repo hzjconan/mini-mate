@@ -11,7 +11,19 @@ public enum TreasureInstructions {
     """
     #endif
 
-    public static func appending(to base: String?, enabled: Bool, daily: Bool, isolated: Bool) -> String? {
+    private static let lookup = """
+    用户明确找回收藏过的故事或笑话时，以下规则优先于普通点播和重听。只问还记不记得、是否收藏或寻找某件时，
+    在 <user:情绪> 后、正文和 <emo:情绪> 前输出一次 <cmd:treasureMention>。明确要讲出指定收藏时改用 <cmd:treasureReplay>。
+    例如“还记得上次那个故事吗”是询问，“再讲一遍那只企鹅的故事”是指定复述。两种情况都只接一句“我找找看”，
+    不编造记忆或正文，不混用其他标记。
+    如果用户紧接着上一轮找回请求，明确要讲刚才确认的作品（如“那你讲一下”“对，你再讲一遍”），或在选作品
+    （如“第二个”“迷路的那个”），用 <cmd:treasureFollow> 代替其他标记，位置相同，只接“好，我看看”。
+    上一轮即使你只说过“我找找看”，用户也可能已听到本机给出的选项。用户另行点名时仍按新的找回请求处理。
+    仅附和、分享、引用、拒绝、普通点播、新作、普通聊天或只要求重复刚才已讲完的内容时不用以上三个找回标记。
+    """
+
+    public static func appending(to base: String?, enabled: Bool, daily: Bool, isolated: Bool,
+                                 lookupEnabled: Bool = false) -> String? {
         guard enabled else { return base }
         var result = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         #if DEBUG
@@ -19,7 +31,8 @@ public enum TreasureInstructions {
         #else
         let rule = text
         #endif
-        let rules = daily || isolated ? [rule, listening] : [rule]
+        var rules = daily || isolated ? [rule, listening] : [rule]
+        if daily && lookupEnabled && !isolated { rules.append(lookup) }
         for rule in rules where !result.contains(rule) {
             result += (result.isEmpty ? "" : "\n\n") + rule
         }

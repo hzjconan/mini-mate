@@ -41,6 +41,11 @@ public struct TreasureDeliveryRecordInput: Sendable, Equatable {
 
 /// 注入给 `RealtimeTextConversationEngine` / `OfflineConversationEngine` 的百宝箱受控播放依赖包。
 public struct TreasurePlaybackDependencies: Sendable {
+    public var lookup: (@Sendable (UUID, String) async -> TreasureLookup?)?
+    public var followUp: (@Sendable (UUID, String) async -> TreasureLookup.FollowUp?)?
+    public var lookupEpoch: @Sendable () -> UInt64 = { 0 }
+    public var recordingCharacterLimit: (@Sendable () -> Int)?
+    public var reachedRecordingLimit: (@Sendable (UUID, Int) -> Void)?
     public var recordingIdleInterval: TimeInterval?
     public var deferRecordingFinal: (@Sendable (UUID, Date) -> Void)?
     public var beginControlSession: (@Sendable (UUID) -> Void)?
@@ -99,5 +104,86 @@ public struct TreasurePlaybackDependencies: Sendable {
         self.expectPermission = expectPermission
         self.restrictCollection = restrictCollection
         self.markTurnIsolated = markTurnIsolated
+    }
+}
+
+extension TreasurePlaybackDependencies {
+    enum LookupAnswer: Sendable {
+        case reply(String)
+        case reference(String, TreasureReference)
+        case replay(TreasureItemSnapshot, Int64)
+    }
+
+    /// Each turn can use one of the two question formats, never both.
+    func lookupAnswer(session: UUID, text: String, command: AssistantCommand, previous: TreasureReference?,
+                      generation: UInt64, clock: any MMCore.Clock) async -> LookupAnswer? {
+        let epoch = lookupEpoch()
+        func active() -> Bool {
+            !Task.isCancelled && isFeatureEnabled() && finalCollectionActive?(session) == true && epoch == lookupEpoch()
+        }
+        let follow = command == .treasureFollow
+        let clarify = LookupAnswer.reply("你想听的是哪一个呀？可以再说说名字吗？")
+        guard active() else { return nil }
+        let query: TreasureLookup?
+        if follow {
+            guard let previous, previous.epoch == epoch, previous.library == currentLibraryVersion(),
+                  followUp != nil else { return clarify }
+            query = nil
+        } else {
+            guard let q = await lookup?(session, text) else { return nil }
+            query = q
+        }
+        guard active(), let snapshot = try? await readSnapshot(), active() else { return nil }
+        let now = clock.now
+        let allowed = TreasurePolicyHost.filterAllowedCandidates(request: .userShared(kind: nil),
+            snapshot: snapshot, strategyVersion: capabilities.strategyVersion, now: now)
+        var permitted: [TreasureItemSnapshot] = []
+        for item in allowed where !item.kind.requiresAnswer {
+            if await controlCoordinator?.isSuppressed(treasureID: item.id) != true { permitted.append(item) }
+        }
+        guard active(), snapshot.libraryVersion == currentLibraryVersion() else { return nil }
+        let item: TreasureItemSnapshot
+        if let query {
+            let hits = query.candidates(in: permitted, now: now)
+            guard let first = hits.first else { return .reply("我没找到这件收藏，可以再给我一点线索吗？") }
+            if hits.count > 1 {
+                guard followUp != nil, let cues = TreasureReference.cues(hits) else {
+                    return .reply("我找到了好几个，你记得是什么时候收藏的吗？")
+                }
+                let question = "我找到了两个。第一个是「\(cues[0])」，第二个是「\(cues[1])」。你想听哪一个？"
+                return .reference(question, .init(items: hits, library: snapshot.libraryVersion, epoch: epoch))
+            }
+            item = first
+        } else {
+            guard let previous, previous.library == snapshot.libraryVersion,
+                  let items = previous.resolve(in: permitted),
+                  let choice = await followUp?(session, text), active(),
+                  currentLibraryVersion() == snapshot.libraryVersion,
+                  let selected = TreasureReference.selected(choice, from: items, text: text)
+            else { return clarify }
+            item = selected
+        }
+        let key = TreasureCandidateKey(id: item.id, revision: item.revision)
+        // Bind the result to this exact ID and revision, independent of random sampling.
+        let policy = TreasureCapabilities(strategyVersion: capabilities.strategyVersion, clock: clock,
+            trigger: { _ in .skip }, extract: { _ in [] }, assess: { _ in nil },
+            select: { $0.allowedKeys == [key] ? .replay(key) : .noMatch })
+        let result = await TreasurePolicyHost.evaluateRecall(request: .named(treasureID: item.id),
+            snapshotReader: { _ in
+                let latest = (try? await readSnapshot()) ?? .empty
+                let suppressed = await controlCoordinator?.isSuppressed(treasureID: item.id) == true
+                return TreasureRecallSnapshotState(
+                    isFeatureEnabled: isFeatureEnabled() && finalCollectionActive?(session) == true &&
+                        !suppressed && latest.libraryVersion == snapshot.libraryVersion &&
+                        latest.items == snapshot.items,
+                    snapshot: latest, operationGeneration: generation, strategyVersion: policy.strategyVersion)
+            }, capabilities: policy)
+        guard active(), result.decision == .replay(key), currentLibraryVersion() == snapshot.libraryVersion
+        else { return nil }
+        if command == .treasureMention {
+            return .reference(TreasureReference.confirmation(item),
+                              .init(items: [item], library: snapshot.libraryVersion, epoch: epoch))
+        }
+        return .replay(item, snapshot.libraryVersion)
     }
 }

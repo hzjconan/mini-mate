@@ -449,10 +449,10 @@ public actor TreasureControlCoordinator {
     }
 
     public func handle(_ command: TreasureControlCommand) async -> TreasureControlOutcome {
-        await handle(command, requireExactTitleForScope: false)
+        await handle(command, requireExactTitle: false)
     }
 
-    func handle(_ command: TreasureControlCommand, requireExactTitleForScope: Bool) async -> TreasureControlOutcome {
+    func handle(_ command: TreasureControlCommand, requireExactTitle: Bool) async -> TreasureControlOutcome {
         syncSessionFromBridgeGuardIfNeeded()
         let sessionID = currentSessionID
         guard let bridgeToken = bridgeGuard.captureToken(for: sessionID) else {
@@ -494,7 +494,7 @@ public actor TreasureControlCoordinator {
             }
             return await handleExplicitOnly(
                 cue: cue,
-                requireExactTitle: requireExactTitleForScope,
+                requireExactTitle: requireExactTitle,
                 explicitTargetID: explicitTargetID,
                 sessionID: sessionID,
                 opGeneration: opGeneration,
@@ -513,6 +513,7 @@ public actor TreasureControlCoordinator {
             }
             return await handleStopTelling(
                 cue: cue,
+                requireExactTitle: requireExactTitle,
                 explicitTargetID: explicitTargetID,
                 freshPlayID: freshPlayID,
                 safeShortTitle: safeShortTitle,
@@ -533,6 +534,7 @@ public actor TreasureControlCoordinator {
             }
             return await handleForget(
                 cue: cue,
+                requireExactTitle: requireExactTitle,
                 explicitTargetID: explicitTargetID,
                 freshPlayID: freshPlayID,
                 safeShortTitle: safeShortTitle,
@@ -716,6 +718,7 @@ public actor TreasureControlCoordinator {
 
     private func handleStopTelling(
         cue: String?,
+        requireExactTitle: Bool,
         explicitTargetID: UUID?,
         freshPlayID: UUID?,
         safeShortTitle: String?,
@@ -788,7 +791,8 @@ public actor TreasureControlCoordinator {
             return .staleDiscarded
         }
 
-        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID) {
+        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID,
+                             requireExactTitle: requireExactTitle) {
         case .none:
             return .noMatch(message: "我没找到你说的那条收藏。")
         case .ambiguous(let options):
@@ -829,6 +833,7 @@ public actor TreasureControlCoordinator {
 
     private func handleForget(
         cue: String?,
+        requireExactTitle: Bool,
         explicitTargetID: UUID?,
         freshPlayID: UUID?,
         safeShortTitle: String?,
@@ -905,7 +910,8 @@ public actor TreasureControlCoordinator {
             return .staleDiscarded
         }
 
-        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID) {
+        switch resolveTarget(in: snapshot.items, cue: cue, explicitTargetID: explicitTargetID,
+                             requireExactTitle: requireExactTitle) {
         case .none:
             return .noMatch(message: "我没找到你说的那条收藏。")
         case .ambiguous(let options):

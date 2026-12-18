@@ -121,6 +121,7 @@ public struct TreasureChallengeResult: Codable, Sendable, Equatable {
 }
 
 public struct TreasureItemSnapshot: Identifiable, Sendable, Equatable {
+    public let lookupSubject: String?
     public let id: UUID
     public let revision: Int
     public let kind: TreasureKind
@@ -178,8 +179,10 @@ public struct TreasureItemSnapshot: Identifiable, Sendable, Equatable {
         lastSharedReferenceSessionID: UUID?,
         mutualJoyfulInteractionCount: Int,
         lastInteractionAt: Date?,
-        lastChallengeResult: TreasureChallengeResult?
+        lastChallengeResult: TreasureChallengeResult?,
+        lookupSubject: String? = nil
     ) {
+        self.lookupSubject = lookupSubject
         self.id = id
         self.revision = revision
         self.kind = kind

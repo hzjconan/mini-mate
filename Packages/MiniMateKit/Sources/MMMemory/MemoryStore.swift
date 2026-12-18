@@ -1,6 +1,7 @@
 import Foundation
 import MMCore
 import SwiftData
+import os
 
 public struct SavedTurnPreview: Identifiable, Equatable, Sendable {
     public let id: UUID
@@ -23,6 +24,38 @@ public struct MemoryPreview: Equatable, Sendable {
 @MainActor
 public final class MemoryStore {
     enum Failure: Error { case missingSession, wrongSession, closedSession, duplicateID }
+
+    // 一段连续、可证明的提交回执足够；不把播放历史版本和授权版本混为一谈。
+    // 未登记的写入（包括停用后恢复）会留下缺口，下一次正常播放不能跨过它。
+    private nonisolated let collectionReceipts = OSAllocatedUnfairLock<ClosedRange<Int64>?>(initialState: nil)
+
+    func confirmCollectionSafeWrite(from old: Int64, to new: Int64) {
+        guard old < new else { return }
+        collectionReceipts.withLock { chain in
+            let lower = chain.flatMap { $0.upperBound == old ? $0.lowerBound : nil } ?? old
+            chain = lower...new
+        }
+    }
+
+    nonisolated func permitsCollectionAdvance(from old: Int64, to new: Int64) -> Bool {
+        guard new >= old else { return false }
+        return old == new || collectionReceipts.withLock { chain in
+            chain?.contains(old) == true && chain?.contains(new) == true
+        }
+    }
+
+    // 排队期间滑块可以调小发送范围，但调大不能让已经截掉的尾段重新进入请求。
+    private nonisolated let sealedLimits = OSAllocatedUnfairLock(initialState: [UUID: Int]())
+
+    nonisolated func sealInputLimit(_ limit: Int, for session: UUID) {
+        sealedLimits.withLock { limits in
+            limits[session] = min(limits[session] ?? Int.max, MemoryBatchLimit.normalized(limit))
+        }
+    }
+
+    func inputLimit(for session: UUID, requested: Int) -> Int {
+        min(MemoryBatchLimit.normalized(requested), sealedLimits.withLock { $0[session] ?? Int.max })
+    }
 
     private let container: ModelContainer
     let context: ModelContext
@@ -149,6 +182,7 @@ public final class MemoryStore {
             try removeTreasureEvents { $0.sessionID == id }
             if let session = try findSession(id) { context.delete(session) }
         }
+        sealedLimits.withLock { $0[id] = nil }
     }
 
     public func deleteFact(_ id: UUID) throws {
@@ -176,6 +210,7 @@ public final class MemoryStore {
             for fact in try context.fetch(FetchDescriptor<MemoryFact>()) { context.delete(fact) }
             try clearTreasureBoxInTransaction()
         }
+        sealedLimits.withLock { $0.removeAll() }
     }
 
     public func tableCounts() throws -> MemoryTableCounts {
@@ -277,6 +312,7 @@ extension MemoryStore {
             }
             committed = true
         }
+        if kind == "final" { sealedLimits.withLock { $0[sessionID] = nil } }
         return MaintenanceResult(sessionID: sessionID, kind: kind, coveredTurns: coveredTurns, committed: committed)
     }
 

@@ -12,7 +12,7 @@ struct AssistantCommandTests {
             .photoCancel,
             .sing,
             .singAgain,
-            .treasure,
+            .treasure, .treasureMention, .treasureReplay, .treasureFollow,
         ])
         #expect(AssistantCommand.photo.rawValue == "photo")
         #expect(AssistantCommand.photoReady.rawValue == "photoReady")

@@ -1,11 +1,29 @@
 # Tasks · 014 小瓜的百宝箱
 
+## 整理链路预览
+
+- [x] [本机整理链路预览](../../docs/handoffs/014-phase5-memory-request-preview-handoff.md)。核对真实发送边界、模型回包、失败定位和清理。
+
+## 长对话整理
+
+- [x] [用户原话预算和播放后继续收藏](../../docs/handoffs/014-phase5-memory-batch-limit-handoff.md)。验证完整切批、超限截断、双构建和播放后授权。
+
+## 5D 个人版
+
+- [x] [点名找回后的跨轮指代](../../docs/handoffs/014-phase5d-treasure-followup-handoff.md)。与 5C 一起验收两种构建的确认、选择和失效。
+
+## 5C 个人版
+
+- [x] [独立 K 只提取主体](../../docs/handoffs/014-phase5c-treasure-lookup-handoff.md#追加决议--独立-k-只提取主体)。核对类型冲突回归、冷启动补收及两种构建。
+
+- [x] [点名找回 1A](../../docs/handoffs/014-phase5c-treasure-lookup-handoff.md)。双构建验证 K、Q、询问与复述。
+
 ## 当前工作
 
 - [x] 5C [静态 K 与查询 Q 小样本实验](../../docs/handoffs/014-phase5c-treasure-kq-pilot-handoff.md)。先验算字段隔离和规则，再用合成文本两轮实测。仅探针探索，T031 生产找回另行验证。
 - [x] 5C [主体归一化对照](contracts/retrieval.md#5c-主体归一化对照)。保留单主体，对照漏查、歧义和误合并，按合成字段逐题查错。用户接受[新提示 15/18](experiments/kq-normalization.md)，个人初版采用。
 
-**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，5A、5B 个人版已验收。** T031 找回、T032 挑战和 T033 集成验收仍待完成，检索注入须先核对 R9–R11。开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
+**[Phase 5 · US3 重温与挑战](#phase-5--us3-重温与挑战fr-0709依赖-t013先用合成快照启用前核-r7)，个人版已验收到 5D。** T031 完整找回、T032 挑战和 T033 集成验收仍待完成，检索注入须先核对 R9–R11。开工前核对[现行架构决策](contracts/capabilities.md#现行架构决策)和[按问题查证据](research.md#按问题查证据)。详细依赖和代码入口在对应阶段的任务前。
 
 ### Phase 4 个人 Debug 已收口
 

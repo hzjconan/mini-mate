@@ -39,6 +39,14 @@ public final class MemoryMaintenance {
         init(key: Key, recorder: TurnRecorder?) { self.key = key; self.recorder = recorder }
     }
     private let store: MemoryStore
+    private let characterLimit: @Sendable () -> Int
+    #if DEBUG
+    private var preview: (store: MemoryRequestPreview, redact: MemoryRequestPreview.Redactor)?
+    public func attachPreview(_ preview: MemoryRequestPreview, redact: @escaping @Sendable (String) -> String) {
+        self.preview = (preview, redact)
+    }
+    #endif
+    private let enableLookup: Bool
     private let provider: any TextLLMProvider
     private let clock: any MMCore.Clock
     public var supportsFinalCollection: Bool { provider is any TreasureFinalProvider }
@@ -51,10 +59,36 @@ public final class MemoryMaintenance {
     var queuedRequestCount: Int { queue.count }
     var queuedRequestKinds: [String] { queue.map { $0.key.kind } }
 
-    public init(store: MemoryStore, provider: any TextLLMProvider, clock: any MMCore.Clock = SystemClock()) {
+    public init(store: MemoryStore, provider: any TextLLMProvider, clock: any MMCore.Clock = SystemClock(),
+                enableLookup: Bool = false, characterLimit: @escaping @Sendable () -> Int = { MemoryBatchLimit.standard }) {
+        self.characterLimit = characterLimit
         self.store = store
         self.provider = provider
+        self.enableLookup = enableLookup
         self.clock = clock
+    }
+
+    public func followTreasure(_ text: String, session: UUID, bridge: TreasureFinalBridge) async -> TreasureLookup.FollowUp? {
+        let data = await requestLookup(text, session: session, bridge: bridge,
+                                       prompt: TreasureLookup.followPrompt, schema: TreasureLookup.followSchema)
+        return data.flatMap { TreasureLookup.followUp($0, text: text) }
+    }
+
+    public func lookupTreasure(_ text: String, session: UUID, bridge: TreasureFinalBridge) async -> TreasureLookup? {
+        let data = await requestLookup(text, session: session, bridge: bridge,
+                                       prompt: TreasureLookup.queryPrompt, schema: TreasureLookup.querySchema)
+        return data.flatMap(TreasureLookup.query)
+    }
+
+    private func requestLookup(_ text: String, session: UUID, bridge: TreasureFinalBridge,
+                               prompt: String, schema: TextLLMJSONSchema) async -> Data? {
+        let epoch = generation
+        guard enableLookup, supportsFinalCollection, !Task.isCancelled, bridge.isActive(session: session),
+              !text.isEmpty, text.count <= 3000 else { return nil }
+        let data = try? await provider.completeJSON(system: prompt, user: text,
+            responseSchema: schema, timeout: .seconds(4))
+        guard let data, !Task.isCancelled, generation == epoch, bridge.isActive(session: session) else { return nil }
+        return data
     }
 
     public func maintain(sessionID: UUID, kind: String, recorder: TurnRecorder?) async throws -> MaintenanceResult {
@@ -73,8 +107,13 @@ public final class MemoryMaintenance {
                 let key = ObjectIdentifier(owner)
                 extractions[key] = owner.extraction
                 defer { extractions[key] = nil }
-                await owner.consume(data, prepared: input, store: store, clock: clock, provider: provider,
-                                    live: { self.generation == epoch })
+                #if DEBUG
+                let sender = owner.preview?.provider(provider) ?? provider
+                #else
+                let sender = provider
+                #endif
+                await owner.consume(data, prepared: input, store: store, clock: clock, provider: sender,
+                                    enableLookup: enableLookup, live: { self.generation == epoch })
             }
             return result
         } onCancel: {
@@ -229,17 +268,31 @@ public final class MemoryMaintenance {
             return MaintenanceResult(sessionID: snapshot.id, kind: job.key.kind, coveredTurns: covered, committed: false)
         }
         let facts = try store.memoryFacts().filter { !$0.isObsolete }
-        let request = Self.request(turns: snapshot.turns, facts: facts, rolling: job.key.kind == "rolling")
+        // 一次取值供首发、结构重试和收藏共用。原快照仍用于来源核验与本地事务。
+        let limit = store.inputLimit(for: snapshot.id, requested: characterLimit())
+        let window = MemoryTranscript(snapshot.turns, limit: limit)
+        let request = Self.request(turns: window.turns, facts: facts, rolling: job.key.kind == "rolling")
         // Only the first attempt on the original snapshot can carry the owner's extension.
         let collection = provider is any TreasureFinalProvider ? job.collection : nil
         job.collection = nil
-        let prepared = collection?.prepare(snapshot, store: store, clock: clock)
+        let prepared = collection?.prepare(snapshot, store: store, clock: clock, characterLimit: limit)
+        #if DEBUG
+        // Start only after FIFO coalescing, truncation and the authorization checks.
+        // The owner carries this same ticket past the ordinary commit into X and K.
+        let ticket = preview.flatMap { $0.store.begin(session: snapshot.id, kind: job.key.kind, redact: $0.redact) }
+        let sender = ticket?.provider(provider) ?? provider
+        var handedOff = false
+        var outcome = "普通记忆整理失败或已取消"
+        defer { if !handedOff { ticket?.finish(outcome) } }
+        #else
+        let sender = provider
+        #endif
         var response: Data?
         var extraction: MemoryExtraction?
         for attempt in 0..<2 {
             let system = request.system + (attempt == 0 ? prepared?.prompt ?? "" : "\n上次输出不是合法 JSON")
             let schema = attempt == 0 ? prepared?.schema : nil
-            let data = try await Self.complete(provider: provider, system: system, user: request.user,
+            let data = try await Self.complete(provider: sender, system: system, user: request.user,
                                                schema: schema, clock: clock)
             try checkGeneration(current)
             do {
@@ -283,7 +336,16 @@ public final class MemoryMaintenance {
         guard let extraction else { throw MemoryMaintenanceError.invalidExtraction }
         let result = try store.commitMemory(sessionID: snapshot.id, kind: job.key.kind, coveredTurns: covered,
                                             extraction: extraction, at: clock.now)
+        #if DEBUG
+        outcome = job.key.kind == "rolling" ? "已完成滚动整理" : "已完成普通整理，未进入收藏"
+        #endif
         if result.committed, let response, let prepared, let collection {
+            #if DEBUG
+            if !collection.hasFinished {
+                collection.preview = ticket
+                handedOff = true
+            }
+            #endif
             collection.committed = (response, prepared)
         }
         return result

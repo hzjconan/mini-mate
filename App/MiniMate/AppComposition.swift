@@ -74,6 +74,7 @@ final class AppComposition {
     private(set) var finalCollectionEnabled = false
     private(set) var finalCollectionReady = false
     #if DEBUG
+    let memoryRequestPreview = MemoryRequestPreview()
     var treasureRecallTrial: TreasureRecallTrial = .normal
     private(set) var treasureRecallReport: TreasureRecallReport?
     private(set) var turnPreview: ConversationTurnPreview?
@@ -286,6 +287,9 @@ final class AppComposition {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         do {
             let result = try memoryStore.importArchive(archive, at: clock.now)
+            #if DEBUG
+            memoryRequestPreview.clear()
+            #endif
             memoryRevision &+= 1
             return result
         } catch {
@@ -297,6 +301,9 @@ final class AppComposition {
     func deleteMemoryFact(id: UUID) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.deleteFact(id)
+        #if DEBUG
+        memoryRequestPreview.clear()
+        #endif
         memoryRevision &+= 1
     }
 
@@ -304,6 +311,9 @@ final class AppComposition {
     func deleteMemorySummary(id: UUID) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.deleteSummary(id)
+        #if DEBUG
+        memoryRequestPreview.clear()
+        #endif
         memoryRevision &+= 1
     }
 
@@ -428,6 +438,9 @@ final class AppComposition {
     func deleteTreasureDelivery(playID: UUID, expectedLibraryVersion: Int64) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.deleteTreasureDelivery(playID: playID, expectedLibraryVersion: expectedLibraryVersion)
+        #if DEBUG
+        memoryRequestPreview.clear()
+        #endif
         syncTreasureLibraryVersionCache()
         invalidateActiveTreasurePlayback(treasureID: nil, playID: playID)
         treasureRevision &+= 1
@@ -461,6 +474,9 @@ final class AppComposition {
 
     @MainActor
     private func invalidateActiveTreasureGates(reason: String) {
+        #if DEBUG
+        memoryRequestPreview.clear()
+        #endif
         finalBridge?.invalidate()
         for collection in activeCollections { collection.value?.invalidateAll() }
         for entry in activeTreasureGates {
@@ -480,6 +496,9 @@ final class AppComposition {
 
     @MainActor
     private func cancelPendingTreasureCollection(for sessionID: UUID, batchID: UUID?) {
+        #if DEBUG
+        memoryRequestPreview.clear()
+        #endif
         finalBridge?.restrict(session: sessionID, limit: .disabled)
         if let batchID {
             for collection in activeCollections { collection.value?.cancel(batch: batchID) }
@@ -1009,6 +1028,9 @@ final class AppComposition {
 
     @MainActor
     func reloadMemoryProvider() {
+        #if DEBUG
+        memoryRequestPreview.setEnabled(false)
+        #endif
         finalBridge?.transferDeferredFinals()
         finalCollectionReady = false
         applyFinalCollectionSettings()
@@ -1078,7 +1100,13 @@ final class AppComposition {
                 memoryRevision &+= 1
                 return
             }
-            memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock)
+            memoryMaintenance = MemoryMaintenance(store: memoryStore, provider: provider, clock: clock,
+                enableLookup: finalBridge != nil, characterLimit: { MemoryBatchLimit.current })
+            #if DEBUG
+            memoryMaintenance?.attachPreview(memoryRequestPreview) { [secretsToRedact] text in
+                SecretRedactor.redact(text, secrets: secretsToRedact)
+            }
+            #endif
             finalCollectionReady = memoryMaintenance?.supportsFinalCollection == true
             applyFinalCollectionSettings()
             finalBridge?.resumeTransferredFinals(in: memoryStore) { recoverMemory() }
@@ -1249,7 +1277,8 @@ final class AppComposition {
     @MainActor
     private func appendTreasureInstructionsIfEnabled(_ base: String?) -> String? {
         TreasureInstructions.appending(to: base, enabled: isTreasureBoxEnabled,
-                                       daily: finalBridge != nil, isolated: isolatedCollectionTimeout != nil)
+                                       daily: finalBridge != nil, isolated: isolatedCollectionTimeout != nil,
+                                       lookupEnabled: finalCollectionEnabled)
     }
 
     /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
@@ -1456,6 +1485,11 @@ final class AppComposition {
             collection = nil
         }
         let isolatedTreasureTurns = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
+        #if DEBUG
+        let requestPreview = memoryRequestPreview
+        #endif
+        let recordingGroup = UUID()
+        let recordingStore = self.memoryStore
         let treasureGate = recorder.map { recorder -> TreasureRecordingGate in
             let versionCache = cachedTreasureLibraryVersion
             let gate = TreasureRecordingGate(
@@ -1468,7 +1502,8 @@ final class AppComposition {
                         : .ordinary
                 },
                 forwardToRecorder: { event in
-                    finalBridge?.record(event, library: versionCache.withLock { $0 })
+                    finalBridge?.record(event, library: versionCache.withLock { $0 },
+                                        store: recordingStore, conversationID: recordingGroup)
                     recorder.enqueue(event)
                 },
                 issuer: issuer, collect: { collection?.submit($0) }
@@ -1557,17 +1592,37 @@ final class AppComposition {
                 finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
                 requiresModelRecall: trial != nil,
                 expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
-                restrictCollection: { session, limit in finalBridge?.restrict(session: session, limit: limit) == true },
+                restrictCollection: { session, limit in
+                    #if DEBUG
+                    if limit == .disabled { requestPreview.clear() }
+                    #endif
+                    return finalBridge?.restrict(session: session, limit: limit) == true
+                },
                 markTurnIsolated: { turnID in
                     isolatedTreasureTurns.withLock { _ = $0.insert(turnID) }
                 }
             )
+            if let finalBridge, isolatedCollectionTimeout == nil {
+                playback.lookupEpoch = { finalBridge.lookupEpoch }
+                playback.followUp = { [weak self] session, text in
+                    guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
+                    return await service.followTreasure(text, session: session, bridge: finalBridge)
+                }
+                playback.lookup = { [weak self] session, text in
+                    guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
+                    return await service.lookupTreasure(text, session: session, bridge: finalBridge)
+                }
+            }
             playback.beginControlSession = { id in
                 let epoch = controlGuard.startSession(id)
                 Task { await controlCoordinator.startSession(id, expectedEpoch: epoch) }
             }
             if finalBridge != nil, memoryMaintenance != nil {
                 playback.recordingIdleInterval = Self.memoryIdleSeconds
+                playback.recordingCharacterLimit = { MemoryBatchLimit.current }
+                playback.reachedRecordingLimit = { id, limit in
+                    finalBridge?.sealForLimit(session: id, limit: limit, store: recordingStore)
+                }
                 #if !DEBUG
                 playback.deferRecordingFinal = { id, deadline in
                     finalBridge?.deferFinal(id, until: deadline)

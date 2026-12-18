@@ -214,6 +214,61 @@ struct BailianTextLLMProviderTests {
         }
     }
 
+    #if DEBUG
+    @Test(arguments: ["broken", "error", "nonEnvelope"])
+    func requestPreviewUnsafeBodies(_ scenario: String) async throws {
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        let ticket = preview.begin(session: UUID(), kind: "final", redact: { SecretRedactor.redact($0) })
+        let handle = try #require(ticket)
+        let raw = switch scenario {
+        case "broken": #"{"choices":[{"message":{"reasoning_content":"PRIVATE_THOUGHT""#
+        case "error": #"{"error":{"message":"PRIVATE_DETAIL"},"headers":{"extra":"PRIVATE_HEADER"},"url":"PRIVATE_ADDRESS","choices":[{"message":{"content":"PRIVATE_SERVER_BODY"}}]}"#
+        default: #"{"choices":[],"other":"PRIVATE_BODY"}"#
+        }
+        let status = scenario == "error" ? 429 : 200
+        let transport = StubHTTPDataTransport { _ in HTTPDataResponse(statusCode: status, body: Data(raw.utf8)) }
+        let provider = BailianTextLLMProvider(endpointURL: URL(string: "https://example.invalid")!,
+            modelName: "fixture", apiKey: testSecret, transport: transport)
+        let result = try? await handle.provider(provider).completeJSON(system: "系统", user: "测试", timeout: .seconds(3))
+        #expect(result == nil)
+        let step = try #require(preview.batches.first?.steps.first)
+        #expect(step.statusCode == status)
+        #expect(step.content == nil)
+        #expect(step.responseBody?.contains("PRIVATE_") != true)
+        #expect(step.status != "等待响应")
+    }
+
+    @Test(arguments: [200, 429])
+    func requestPreviewWire(_ status: Int) async throws {
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        let secret = testSecret
+        let handleTicket = preview.begin(session: UUID(), kind: "final", redact: {
+            SecretRedactor.redact($0, secrets: [secret])
+        })
+        let handle = try #require(handleTicket)
+        let content = #"{"share":null}"#
+        let payload: [String: Any] = ["choices": [["message": ["content": content, "reasoning_content": "隐藏推理内容"]]],
+                                     "echo": secret, "usage": ["total_tokens": 42]]
+        let response = try JSONSerialization.data(withJSONObject: payload)
+        let transport = StubHTTPDataTransport { _ in HTTPDataResponse(statusCode: status, body: response) }
+        let provider = BailianTextLLMProvider(endpointURL: URL(string: "https://example.invalid/test")!,
+            modelName: "fixture", apiKey: secret, transport: transport)
+        let data = try? await handle.provider(provider).completeJSON(system: "系统", user: "这是一次测试", timeout: .seconds(3))
+        #expect(data == (status == 200 ? Data(content.utf8) : nil))
+        let step = try #require(preview.batches.first?.steps.first)
+        #expect(step.statusCode == status)
+        let body = try #require(step.requestBody)
+        let reply = try #require(step.responseBody)
+        #expect(body.contains("这是一次测试") && body.contains("response_format"))
+        #expect(reply.contains("total_tokens"))
+        #expect(!reply.contains("隐藏推理内容") && !reply.contains(secret))
+        #expect(!body.contains("Authorization") && !body.contains("example.invalid") && !body.contains(secret))
+        #expect(transport.capturedRequests.count == 1)
+    }
+    #endif
+
     @Test func requestWireContractAndHTTP200ParsingWithTelemetry() async throws {
         let innerJSON = #"{"summary":"用户今天状态不错","facts":[],"obsolete":[]}"#
         let envelope: [String: Any] = [

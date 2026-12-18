@@ -16,13 +16,13 @@ private func item(
     _ id: UInt8, revision: Int = 1, kind: TreasureKind = .joke, policy: RecallPolicy = .automatic,
     strategy: String = version, evidence: Bool = true, age: TimeInterval = 2_000_000,
     used: TimeInterval? = nil, original: Bool = false, liked: Bool = false,
-    cherished: Bool = false, shared: Bool = false
+    cherished: Bool = false, shared: Bool = false, subject: String? = nil, title: String = "合成作品"
 ) -> TreasureItemSnapshot {
     let created = now.addingTimeInterval(-age)
     let sessions = shared ? [fixedUUID(201), fixedUUID(202)] : []
     return TreasureItemSnapshot(
         id: fixedUUID(id), revision: revision, kind: kind, origin: .userShared,
-        isExplicitlyUserOriginal: original, title: "合成作品", body: "合成正文", answer: nil,
+        isExplicitlyUserOriginal: original, title: title, body: "合成正文", answer: nil,
         hint: nil, structureKey: "fixture", createdAt: created, updatedAt: created,
         lastUsedAt: used.map { now.addingTimeInterval(-$0) }, recallPolicy: policy,
         policyBeforeDisable: nil, sourceSessionID: fixedUUID(200),
@@ -30,7 +30,7 @@ private func item(
         sourceVersion: 1, assessmentStrategyVersion: strategy, isUserLiked: liked,
         isCherished: cherished, sharedReferenceCount: sessions.count,
         sharedReferenceSessionIDs: sessions, lastSharedReferenceSessionID: sessions.last,
-        mutualJoyfulInteractionCount: 0, lastInteractionAt: nil, lastChallengeResult: nil
+        mutualJoyfulInteractionCount: 0, lastInteractionAt: nil, lastChallengeResult: nil, lookupSubject: subject
     )
 }
 
@@ -95,6 +95,46 @@ private func evaluate(
 }
 
 struct TreasureRecallSamplingTests {
+    @Test func phase5dSpokenOrderAndEvidence() throws {
+        let egg = item(1, subject: "鸡蛋")
+        let duck = item(2, subject: "鸭子")
+        let reference = TreasureReference(items: [egg, duck], library: 4, epoch: 1)
+        let ordered = try #require(reference.resolve(in: [duck, egg]))
+        #expect(TreasureReference.confirmation(egg).contains("鸡蛋"))
+        #expect(!TreasureReference.confirmation(egg).contains(egg.body))
+        #expect(TreasureReference.selected(.first, from: ordered, text: "前者")?.id == egg.id)
+        #expect(TreasureReference.selected(.quote("鸭子"), from: ordered, text: "鸭子那条")?.id == duck.id)
+        #expect(TreasureReference.selected(.quote("鸭子"), from: ordered, text: "鸡蛋那条") == nil)
+        #expect(reference.resolve(in: [duck]) == nil)
+        #expect(reference.resolve(in: [duck, item(1, revision: 2)]) == nil)
+        #expect(TreasureReference.cues([egg, duck, item(3)]) == nil)
+        #expect(TreasureReference.cues([item(3), item(4)]) == nil)
+        // A delayed index can change subjects without changing the library version.
+        let openings = [item(1, title: "小鸡迷路了。它找到了家。"),
+                        item(2, subject: "鸭子", title: "小鸭去旅行。它去了海边。")]
+        #expect(TreasureReference.cues(openings) != nil)
+        let previous = TreasureReference(items: openings, library: 4, epoch: 1)
+        #expect(previous.resolve(in: [item(1, subject: "鸡蛋", title: openings[0].title), openings[1]]) == nil)
+    }
+
+    @Test func phase5dCueFormatting() {
+        let pair = [item(1, kind: .story, subject: "企鹅", title: "企鹅和朋友迷路了。它找到了家。"),
+                    item(2, kind: .story, subject: "企鹅", title: "企鹅坐船去旅行。它去了海边。")]
+        #expect(TreasureReference.cues(pair) == ["企鹅和朋友迷路了", "企鹅坐船去旅行"])
+        #expect(TreasureReference.selected(.quote("迷路"), from: pair, text: "迷路的那个")?.id == pair[0].id)
+        #expect(TreasureReference.selected(.quote("找到了家"), from: pair, text: "找到了家的那个") == nil)
+    }
+
+    @Test func phase5cPromptScope() {
+        for (daily, isolated, enabled) in [(true, false, true), (true, true, true), (false, false, true), (true, false, false)] {
+            let text = TreasureInstructions.appending(to: nil, enabled: true, daily: daily,
+                isolated: isolated, lookupEnabled: enabled) ?? ""
+            #expect(text.contains("<cmd:treasureMention>") == (daily && !isolated && enabled))
+            #expect(text.contains("<cmd:treasureReplay>") == (daily && !isolated && enabled))
+            #expect(text.contains("<cmd:treasureFollow>") == (daily && !isolated && enabled))
+        }
+    }
+
     #if DEBUG
     @Test func phase5aStoppedTurnDoesNotMasqueradeAsMissingTranscript() {
         let preview = ConversationTurnPreview()

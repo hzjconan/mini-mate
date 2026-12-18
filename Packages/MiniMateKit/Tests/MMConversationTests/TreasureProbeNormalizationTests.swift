@@ -8,6 +8,50 @@ struct TreasureProbeNormalizationTests {
     private typealias P = TreasureKQPilot
     private let args = ["treasure", "--suite", "kq-normalization", "--mode", "fixture", "--split", "dev", "--seed", "14"]
 
+    @Test func phase5cReplayAcceptedFields() throws {
+        // Recreate the sanitized, explicitly accepted synthetic run offline.
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent(
+            "specs/014-treasure-box/experiments/kq-normalization-results.json"))
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let arms = try #require(json["fields"] as? [String: [String: [String: Any]]])
+        let rows = try #require(arms["normalized"])
+        let entries = try N.works.map { work -> TreasureLookup.Entry in
+            let row = try #require(rows[work.id])
+            let kind = try #require((row["kind"] as? String).flatMap(TreasureKind.init(rawValue:)))
+            // Replay archived categories independently of the current subject-only response.
+            let input = try JSONSerialization.data(withJSONObject: row.filter { $0.key == "subject" })
+            let subject = try #require(TreasureLookup.subject(input))
+            return .init(kind: kind, subject: subject, date: try #require(work.date))
+        }
+        var misses: [String] = []
+        for (i, question) in N.questions.enumerated() {
+            let row = try #require(rows[question.id])
+            let fields = Dictionary(uniqueKeysWithValues: ["kind","time","subject"].map { ($0, row[$0] ?? NSNull()) })
+            let data = try JSONSerialization.data(withJSONObject: ["query": row["status"] as? String == "skip"
+                ? NSNull() as Any : fields as Any])
+            let q = TreasureLookup.query(data)
+            let result = q?.matches(entries, now: P.now, calendar: P.calendar).map { N.works[$0].id } ?? ["skip"]
+            if result != N.expected[i] {
+                #expect(result.isEmpty)
+                misses.append(question.id)
+            }
+        }
+        #expect(misses == ["Q8","Q11","Q14"])
+    }
+
+    @Test func phase5cHistoricalKeyContract() throws {
+        let old = N.prompt(.normalized, query: false)
+        #expect(old.contains("kind："))
+        let subjectOnly = old.split(separator: "\n").filter { !$0.hasPrefix("kind：") }.joined(separator: "\n")
+        #expect(TreasureLookup.subjectPrompt == subjectOnly)
+        let schema = try #require(JSONSerialization.jsonObject(with: P.keySchema.schemaJSONData) as? [String: Any])
+        #expect(P.keySchema.name == "kq_key_v1" && P.keySchema.strict)
+        #expect(schema["required"] as? [String] == ["kind", "subject"])
+        #expect(N.decode(Data(#"{"subject":"企鹅"}"#.utf8), for: N.works[0]) == .invalid)
+    }
+
     @Test func fixtureIsBoundedAndOffline() async throws {
         let runner = ProbeRunner()
         let lookup: @Sendable (String) -> String? = { _ in

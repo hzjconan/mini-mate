@@ -274,6 +274,27 @@ public enum BailianTextLLMProtocol {
         return request
     }
 
+    #if DEBUG
+    /// Only retain model output and numerical usage. Server errors may echo headers,
+    /// internal URLs or arbitrary diagnostic text, even in otherwise valid JSON.
+    package static func previewEnvelope(_ body: Data, status: Int) -> Data? {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        var safe: [String: Any] = [:]
+        if let usage = object["usage"] as? [String: Any] {
+            var counts: [String: Int] = [:]
+            for key in ["prompt_tokens", "completion_tokens", "total_tokens"] {
+                counts[key] = nonNegativeInt(usage[key])
+            }
+            if !counts.isEmpty { safe["usage"] = counts }
+        }
+        if status == 200, case .success(let parsed) = parseEnvelope(body) {
+            safe["choices"] = [["message": ["content": parsed.content]]]
+        }
+        guard !safe.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: safe)
+    }
+    #endif
+
     public static func parseEnvelope(_ body: Data) -> Result<ParsedEnvelope, TextLLMCallFailureCategory> {
         guard let root = try? JSONSerialization.jsonObject(with: body, options: []),
               let object = root as? [String: Any],
@@ -426,6 +447,9 @@ public struct BailianTextLLMProvider: TreasureFinalProvider, Sendable {
             throw TextLLMError.unavailable
         }
 
+        #if DEBUG
+        if let call = MemoryRequestPreview.current, let body = request.httpBody { call.request(body) }
+        #endif
         let sendableRequest = SendableURLRequest(value: request)
 
         let winningEvent: RaceEvent = await withTaskGroup(of: RaceEvent.self) { group in
@@ -503,6 +527,12 @@ public struct BailianTextLLMProvider: TreasureFinalProvider, Sendable {
             throw TextLLMError.unavailable
 
         case .response(let response):
+            #if DEBUG
+            if let call = MemoryRequestPreview.current {
+                call.response(BailianTextLLMProtocol.previewEnvelope(response.body, status: response.statusCode),
+                              status: response.statusCode)
+            }
+            #endif
             guard response.statusCode == 200 else {
                 let category = Self.failureCategory(forHTTPStatus: response.statusCode)
                 onTelemetry?(TextLLMCallTelemetry(

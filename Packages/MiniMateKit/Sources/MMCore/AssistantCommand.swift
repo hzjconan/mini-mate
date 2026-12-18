@@ -6,4 +6,11 @@ public enum AssistantCommand: String, CaseIterable, Codable, Sendable {
     case sing
     case singAgain
     case treasure
+    case treasureMention
+    case treasureReplay
+    case treasureFollow
+
+    public var isTreasure: Bool {
+        self == .treasure || self == .treasureMention || self == .treasureReplay || self == .treasureFollow
+    }
 }
