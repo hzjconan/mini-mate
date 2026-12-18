@@ -77,6 +77,8 @@ final class TreasureTestClock: MMCore.Clock, @unchecked Sendable {
 
 private final class TreasureScriptedSession: RealtimeTextSession, @unchecked Sendable {
     private struct State {
+        var quizInstructions: [String] = []
+        var failNextRestore = false
         var cancelResponseCount = 0
         var connectCount = 0
         var closeCount = 0
@@ -101,7 +103,17 @@ private final class TreasureScriptedSession: RealtimeTextSession, @unchecked Sen
 
     func send(_ audio: AudioChunk) async throws {}
     func finishUserTurn() async throws {}
-    func updateSessionInstructions(_ instructions: String) async throws {}
+    var quizInstructions: [String] { state.withLock { $0.quizInstructions } }
+    func rejectNextRestore() { state.withLock { $0.failNextRestore = true } }
+    func updateInstructions(_ instructions: String) async throws {
+        try state.withLock {
+            if $0.failNextRestore && !instructions.contains("<cmd:quizGuess>") {
+                $0.failNextRestore = false
+                throw RealtimeError.notConnected
+            }
+            $0.quizInstructions.append(instructions)
+        }
+    }
 
     func cancelResponse() async {
         state.withLock { $0.cancelResponseCount += 1 }
@@ -1804,6 +1816,7 @@ struct TreasurePlaybackEngineTests {
         requiresModelRecall: Bool = false,
         configurePlayback: (inout TreasurePlaybackDependencies) -> Void = { _ in },
         observeRecorded: (@Sendable (RecordedTurn) -> Void)? = nil,
+        useRecordingGate: Bool = false,
         run: (TreasureScriptedSession, RecordingTTSProvider, EventCollector, RealtimeTextConversationEngine) async throws -> Void
     ) async throws {
         let isEnabled = OSAllocatedUnfairLock(initialState: true)
@@ -1850,11 +1863,20 @@ struct TreasurePlaybackEngineTests {
 
         let recording: (@Sendable (ConversationRecordingEvent) -> Void)?
         let listening: (@Sendable (TreasureListeningEvent) -> TreasureListeningDecision)?
+        let isolated = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
         if let finalBridge {
-            recording = { event in
-                finalBridge.record(event, library: versionCache.withLock { $0 })
+            let forward: @Sendable (ConversationRecordingEvent) -> Void = { event in
+                finalBridge.record(event, library: versionCache.withLock { $0 }, store: useRecordingGate ? store : nil)
                 if case .turnFinished(_, let turn) = event { observeRecorded?(turn) }
             }
+            if useRecordingGate {
+                let gate = TreasureRecordingGate(clock: clock, isFeatureEnabled: { true },
+                    currentLibraryVersion: { versionCache.withLock { $0 } },
+                    classifyTurn: { _, turn in
+                        isolated.withLock { $0.contains(turn.id) } ? .entertainmentIsolated : .ordinary
+                    }, forwardToRecorder: forward)
+                recording = { gate.handle($0) }
+            } else { recording = forward }
             listening = { finalBridge.listen($0); return .ordinary }
         } else {
             recording = nil
@@ -1871,7 +1893,10 @@ struct TreasurePlaybackEngineTests {
             finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
             requiresModelRecall: requiresModelRecall,
             expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
-            restrictCollection: { finalBridge?.restrict(session: $0, limit: $1) == true }
+            restrictCollection: { finalBridge?.restrict(session: $0, limit: $1) == true },
+            markTurnIsolated: { turn in
+                if useRecordingGate { isolated.withLock { _ = $0.insert(turn) } }
+            }
         )
         configurePlayback(&deps)
         let session = TreasureScriptedSession()
@@ -2508,6 +2533,253 @@ struct TreasurePlaybackEngineTests {
                 try await speak("第二个", response: "<cmd:treasureFollow>模型占位。", session: session, collector: collector)
                 let deliveries = try db.treasureSnapshot().deliveries
                 #expect(deliveries.map(\.primaryTreasureID) == (scenario == "second" ? [fixedUUID(2)] : []))
+            }
+        }
+    }
+
+    @Test(arguments: ["correct", "giveUp", "reveal", "noHint", "exit", "next", "disabled", "stale",
+                      "unmarked", "silent", "unknown", "revoke", "idle", "empty", "silentReveal", "missingMarker",
+                      "hintLeaks", "bodyLeaks", "brain", "generic", "tagFirst", "duplicate", "noJudge",
+                      "conflictingFinals", "giveUpDirect", "disallowed", "timeout", "cooldown",
+                      "conflictReveal", "conflictLoss", "conflictGuess", "restore", "suspend", "mute", "recording", "prefixed", "prefixedWin"])
+    func phase5fChallenge(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let bodies = [scenario == "bodyLeaks" ? "谜底是梳、子。" : "有一排牙齿，每天帮人整理头发。", "长长的尾巴飞上天。"]
+        let id = fixedUUID(182)
+        for i in 0..<(scenario == "empty" ? 0 : scenario == "next" ? 2 : 1) {
+            let key = fixedUUID(182 + UInt8(i))
+            _ = try db.saveTreasure(.init(id: key, kind: scenario == "brain" ? .brainTeaser : .riddle,
+                title: "不念标题哨兵", body: bodies[i], answer: scenario.hasPrefix("prefixed") ? "答案是：梳子。" : (i == 0 ? "梳子" : "风筝"),
+                hint: scenario == "noHint" ? nil : (scenario == "hintLeaks" ? "梳 子。" : "常放在镜子旁边。"),
+                recallPolicy: ["brain", "cooldown"].contains(scenario) ? .automatic : .explicitOnly,
+                sourceSessionID: fixedUUID(240), sourceTurnIDs: [key],
+                sourceExcerpt: bodies[i], assessmentStrategyVersion: bridge.strategyVersion),
+                expectedLibraryVersion: nil, at: clock.now.addingTimeInterval(scenario == "brain" ? -15 * 86400 : -Double(i)))
+        }
+        if scenario == "disabled" {
+            _ = try db.updateTreasureRecallPolicy(id: id, policy: .disabled, expectedLibraryVersion: nil, at: clock.now)
+        }
+        let guesses = OSAllocatedUnfairLock(initialState: [String]())
+        let scores = OSAllocatedUnfairLock(initialState: [Bool]())
+        let forwarded = OSAllocatedUnfairLock(initialState: [String]())
+        let silent = scenario == "silent" ? bodies[0] : (scenario == "silentReveal" ? "答案是梳子。" : nil)
+        let tts = RecordingTTSProvider(silentSentence: silent)
+        let enabled = OSAllocatedUnfairLock(initialState: true)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: .disabledBaseline(
+            strategyVersion: bridge.strategyVersion, clock: clock), tts: tts, finalBridge: bridge,
+            configurePlayback: { deps in
+                deps.recordingIdleInterval = 15
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.quizEnabled = { scenario != "disallowed" && enabled.withLock { $0 } }
+                deps.judge = { _, guess in
+                    guesses.withLock { $0.append(guess) }
+                    if scenario == "revoke" { enabled.withLock { $0 = false } }
+                    if scenario == "unknown" { return .uncertain }
+                    if scenario == "timeout" || scenario == "mute" { try? await clock.sleep(for: .seconds(10)) }
+                    if scenario == "noJudge" { return nil }
+                    return guess == "牙刷" ? .incorrect : .correct
+                }
+                deps.recordQuiz = { _, correct in scores.withLock { $0.append(correct) } }
+                deps.lookup = { _, _ in Issue.record("不应调用找回"); return nil }
+            }, observeRecorded: { turn in forwarded.withLock { $0.append(turn.userText) } },
+            useRecordingGate: true) { session, tts, collector, engine in
+            func turn(_ line: String, _ tag: String) async throws {
+                try await speak(line, response: "<cmd:\(tag)>云端抢答哨兵。", session: session, collector: collector)
+            }
+            if scenario == "idle" || scenario == "recording" {
+                try await speak("你好", response: "你好。", session: session, collector: collector)
+            }
+            if scenario == "unmarked" {
+                try await speak("出题", response: "自然回答。", session: session, collector: collector)
+                #expect(try db.treasureSnapshot().deliveries.isEmpty)
+                return
+            }
+            if scenario == "brain" { try await turn("出个脑筋急转弯", "quizBrain") }
+            else if ["generic", "cooldown"].contains(scenario) { try await turn("出个谜语", "quizRiddle") }
+            else { try await turn("用我教你的谜语考考我", "quizMyRiddle") }
+            if ["disabled", "empty", "bodyLeaks", "generic", "disallowed", "cooldown"].contains(scenario) {
+                #expect(!tts.synthesizedSentences.joined().contains("哨兵"))
+                #expect(try db.treasureSnapshot().deliveries.isEmpty)
+                return
+            }
+            try #require(tts.synthesizedSentences.last == bodies[0])
+            #expect(!session.quizInstructions.joined().contains("梳子"))
+            #expect(session.quizInstructions.first?.contains("<cmd:quizGuess>") == true)
+            if scenario == "silent" {
+                try await turn("梳头的梳子", "quizGuess")
+                #expect(guesses.withLock { $0.isEmpty })
+                return
+            }
+            if scenario == "idle" {
+                try #require(await waitUntil { clock.hasSleeper(after: 15) })
+                let batchID = try #require(bridge.cancellableSession)
+                clock.advance(by: 16)
+                try #require(await waitUntil { !bridge.isActive(session: batchID) })
+            }
+            switch scenario {
+            case "correct":
+                try await turn("牙刷", "quizGuess")
+                try await turn("我再想想", "quizRetry")
+                try await turn("给个提示", "quizHint")
+                try await turn("还有提示吗", "quizHint")
+                try await turn("重听题目", "quizRepeat")
+                #expect(tts.synthesizedSentences.filter { $0.contains("镜子") }.count == 1)
+                #expect(tts.synthesizedSentences.filter { $0 == bodies[0] }.count == 2)
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(scores.withLock { $0.isEmpty })
+            case "giveUp":
+                try await turn("牙刷", "quizGuess")
+                try await turn("认输", "quizGiveUp")
+                #expect(tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(scores.withLock { $0 } == [false])
+                return
+            case "prefixed", "prefixedWin":
+                if scenario == "prefixed" { try await turn("公布答案", "quizReveal") }
+                else { try await turn("梳子", "quizGuess") }
+                let text = tts.synthesizedSentences.joined()
+                #expect(text.hasSuffix("答案是梳子。"))
+                #expect(text.components(separatedBy: "答案是").count == 2)
+                return
+            case "reveal", "noHint", "hintLeaks":
+                try await turn("提示一下", "quizHint")
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                if scenario != "reveal" {
+                    #expect(!tts.synthesizedSentences.joined().contains("梳 子"))
+                    #expect(tts.synthesizedSentences.joined().contains("两个字"))
+                    try await turn("再来一个提示", "quizHint")
+                    #expect(tts.synthesizedSentences.joined().contains("没有别的提示"))
+                }
+                try await turn("告诉我答案", "quizReveal")
+                #expect(tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(guesses.withLock { $0.isEmpty } && scores.withLock { $0.isEmpty })
+                return
+            case "exit":
+                try await turn("不猜了", "quizExit")
+                try await speak("你好", response: "普通聊天。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.last == "普通聊天。")
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                return
+            case "next":
+                try await turn("换一道", "quizNext")
+                #expect(tts.synthesizedSentences.last == bodies[1])
+                try await turn("再换一道", "quizNext")
+                #expect(try db.treasureSnapshot().deliveries.count == 2)
+                #expect(!tts.synthesizedSentences.joined().contains("风筝"))
+                return
+            case "stale":
+                try db.deleteTreasure(id: id, expectedLibraryVersion: nil)
+            case "recording":
+                try await turn("牙刷", "quizGuess")
+                try await turn("不猜了", "quizExit")
+                try await speak("天气不错", response: "是呀。", session: session, collector: collector)
+                #expect(forwarded.withLock { $0 } == ["你好", "天气不错"])
+                return
+            case "mute":
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("梳子", isFinal: true))
+                session.emit(.textDelta("<cmd:quizGuess>"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { clock.hasSleeper(after: 10) })
+                engine.setMuted(true)
+                try #require(await waitUntil { session.closeCount > 0 })
+                clock.advance(by: 11)
+                #expect(guesses.withLock { $0 } == ["梳子"])
+                #expect(scores.withLock { $0.isEmpty })
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                return
+            case "restore", "suspend":
+                if scenario == "restore" {
+                    session.rejectNextRestore()
+                    try await turn("不玩了", "quizExit")
+                } else {
+                    session.emit(.speechStarted)
+                    try #require(await waitUntil { collector.events.filter { $0 == .userSpeechStarted }.count == 2 })
+                    await engine.setCloudVoiceSuspended(true)
+                    await engine.setCloudVoiceSuspended(false)
+                }
+                try #require(await waitUntil { session.quizInstructions.last?.contains("<cmd:quizGuess>") == false })
+                try await speak("你好", response: "普通聊天。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.last == "普通聊天。")
+                return
+            case "conflictReveal", "conflictLoss", "conflictGuess":
+                if scenario == "conflictLoss" { try await turn("牙刷", "quizGuess") }
+                let count = collector.speechEndedCount
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("再提示一下", isFinal: true))
+                if scenario == "conflictReveal" {
+                    session.emit(.textDelta("<cmd:quizReveal><cmd:quizHint>"))
+                } else {
+                    session.emit(.textDelta(scenario == "conflictLoss" ? "<cmd:quizGiveUp>" : "<cmd:quizGuess>"))
+                    session.emit(.textDelta("<cmd:quizExit>"))
+                }
+                session.emit(.textDelta("云端抢答哨兵。"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { collector.speechEndedCount > count })
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(!tts.synthesizedSentences.joined().contains("哨兵"))
+                #expect(guesses.withLock { $0 } == (scenario == "conflictLoss" ? ["牙刷"] : []))
+                #expect(scores.withLock { $0.isEmpty })
+                return
+            case "giveUpDirect":
+                try await turn("我认输", "quizGiveUp")
+                #expect(tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(scores.withLock { $0.isEmpty } && guesses.withLock { $0.isEmpty })
+                return
+            case "conflictingFinals", "timeout":
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("梳子", isFinal: true))
+                if scenario == "conflictingFinals" {
+                    session.emit(.userTranscript("再提示一下", isFinal: true))
+                }
+                session.emit(.textDelta("<cmd:quizGuess>云端抢答哨兵。"))
+                session.emit(.responseDone)
+                if scenario == "timeout" {
+                    try #require(await waitUntil { clock.hasSleeper(after: 10) && clock.hasSleeper(after: 5) })
+                    clock.advance(by: 6)
+                }
+                try #require(await waitUntil { collector.speechEndedCount == 2 || collector.events.contains(.assistantReplyDiscarded) })
+                #expect(guesses.withLock { $0.count } == (scenario == "timeout" ? 1 : 0))
+                #expect(scores.withLock { $0.isEmpty })
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(!tts.synthesizedSentences.joined().contains("哨兵"))
+                try await speak("你好", response: "普通聊天。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.last == "普通聊天。")
+                return
+            case "missingMarker":
+                try await speak("什么呀", response: "不该播出的梳子。", session: session, collector: collector)
+                #expect(!tts.synthesizedSentences.joined().contains("梳子"))
+                #expect(guesses.withLock { $0.isEmpty })
+                return
+            default: break
+            }
+            if scenario == "tagFirst" {
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.textDelta("<cmd:quizGuess>云端抢答哨兵。"))
+                session.emit(.responseDone)
+                session.emit(.userTranscript("梳头的梳子", isFinal: true))
+                try #require(await waitUntil { collector.speechEndedCount == 2 })
+            } else if scenario == "duplicate" {
+                try await speak("梳头的梳子", response: "<cmd:quizGuess><cmd:quizGuess>哨兵。", session: session, collector: collector)
+            } else { try await turn("梳头的梳子", "quizGuess") }
+            let spoken = tts.synthesizedSentences.joined()
+            #expect(!spoken.contains("哨兵"))
+            if scenario == "stale" { #expect(guesses.withLock { $0.isEmpty }) }
+            if ["unknown", "stale", "revoke", "silentReveal", "noJudge"].contains(scenario) {
+                #expect(scores.withLock { $0.isEmpty })
+                if scenario != "silentReveal" { #expect(!spoken.contains("梳子")) }
+            } else {
+                #expect(guesses.withLock { $0 } == (scenario == "correct" ? ["牙刷", "梳头的梳子"] : ["梳头的梳子"]))
+                #expect(scores.withLock { $0 } == [true])
+                #expect(spoken.contains("梳子"))
+                #expect(try db.treasureSnapshot().deliveries.count == 1)
+                #expect(await waitUntil { session.quizInstructions.last?.contains("<cmd:quizGuess>") == false })
             }
         }
     }

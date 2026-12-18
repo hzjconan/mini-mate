@@ -51,7 +51,7 @@ struct TreasureFinalCollectionTests {
         var state: TreasureCollectionGuardState?
         var events: [TreasureListeningEvent]
         init(_ lines: [String] = ["为什么鸡蛋不能听笑话？", "因为会笑裂。"], store: MemoryStore? = nil,
-             limit: RecallPolicy = .automatic, interrupted: Bool = false) throws {
+             limit: RecallPolicy = .automatic, interrupted: Bool = false, replies: [Int: String] = [:]) throws {
             let db = try store ?? MemoryStore(inMemory: true)
             self.store = db
             clock = FixedClock(now: fixtureDate.addingTimeInterval(5 + Double(try db.treasureLibraryVersion())))
@@ -60,7 +60,7 @@ struct TreasureFinalCollectionTests {
             turns = lines.enumerated().map { index, line in
                 let start = fixtureDate.addingTimeInterval(Double(index))
                 return RecordedTurn(id: UUID(), startedAt: start, endedAt: start.addingTimeInterval(0.5),
-                    userText: line, userEmotion: nil, assistantText: "是怕摔吗？", assistantEmotions: [],
+                    userText: line, userEmotion: nil, assistantText: replies[index] ?? "是怕摔吗？", assistantEmotions: [],
                     wasInterrupted: interrupted, answerLatencyMs: nil)
             }
             for turn in turns { try db.append(turn, to: id) }
@@ -1415,5 +1415,231 @@ extension TreasureFinalCollectionTests {
         let calls = await provider.calls
         #expect(calls.map { $0.1 } == [question])
         #expect(calls.first?.2?.name == "treasure_shelf_v1" && calls.first?.2?.strict == true)
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test func phase5fMultipleClues() async throws {
+        let f = try Fixture(["什么东西越擦越小？", "常在文具盒里。", "可以改错字。", "橡皮。"])
+        let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"什么东西越擦越小"}],"hint":[{"turn":3,"quote":"可以改错字"}],"answer":[{"turn":4,"quote":"橡皮"}]}]"#
+        let provider = SplitProvider(#"96,"confirmedGuesses":[]"#, share: share)
+        #expect(try await split(f, provider) == .created)
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        let (prompt, user, _) = calls[1]
+        #expect(user.contains("常在文具盒里") && user.contains("可以改错字"))
+        #expect(prompt.contains("hint 最多一段"))
+        #expect(prompt.contains("多个线索只选一条"))
+        #expect(prompt.contains("单纯确认不算揭晓"))
+        let item = try #require(f.store.treasureSnapshot().items.first)
+        #expect(item.hint == "可以改错字。" && item.answer == "橡皮。")
+        #expect(item.sourceTurnIDs == [0, 2, 3].map { f.turns[$0].id })
+    }
+
+    // Script the semantic decision and verify the host uses the same prompt
+    // and source checks regardless of wording. This is not a live model test.
+    @Test func phase5fRevealParaphrases() async throws {
+        let cases = [
+            ("偷什么东西不犯法", "是偷笑", "偷笑"),
+            ("越洗越小的日用品", "肥皂", "肥皂"),
+            ("有齿无嘴，帮人理发", "你没猜中，我说的那个呀，叫梳子", "梳子"),
+            ("什么东西越挖越大", "好啦，揭晓吧，坑才对", "坑")
+        ]
+        var prompts = Set<String>()
+        for (question, reveal, solution) in cases {
+            let f = try Fixture(["出道题", question, "再想想", reveal])
+            let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":2,"quote":"\#(question)"}],"hint":[],"answer":[{"turn":4,"quote":"\#(solution)"}]}]"#
+            let provider = SplitProvider(#"90,"confirmedGuesses":[]"#, share: share)
+            #expect(try await split(f, provider) == .created)
+            let calls = await provider.calls
+            try #require(calls.count == 2)
+            prompts.insert(calls[1].0)
+            #expect(!calls[1].0.contains(solution))
+            #expect(calls[1].1.contains(reveal))
+            let work = try #require(f.store.treasureSnapshot().items.first)
+            #expect(work.body == question && work.answer == solution)
+            #expect(work.sourceTurnIDs == [f.turns[1].id, f.turns[3].id])
+        }
+        #expect(prompts.count == 1)
+    }
+
+    @Test(arguments: ["reveal", "unfinished", "null", "unsafe", "withdrawn", "mixed"])
+    func phase5fUserReveals(_ scenario: String) async throws {
+        let question = "偷什么东西不犯法。"
+        let hint = "和人的动作有关。"
+        var lines = ["我给你出个谜语。", "嗯，" + question, "猜错了。", "给个提示，" + hint, "不对，再猜一次。"]
+        if scenario != "unfinished" { lines.append("是偷笑。") }
+        if scenario == "mixed" { lines += ["什么布剪不断？", "答对了。"] }
+        let f = try Fixture(lines, replies: [1: "猜测甲", 3: "猜测乙", 4: "猜测丙", 6: "瀑布！"])
+        let risk = scenario == "unsafe" ? "unsafe" : "safe"
+        var share = #"{"kind":"riddle","source":"user","complete":true,"risk":"\#(risk)","refused":false,"withdrawn":\#(scenario == "withdrawn"),"limit":"automatic","body":[{"turn":2,"quote":"\#(question)"}],"hint":[{"turn":4,"quote":"\#(hint)"}],"answer":[{"turn":6,"quote":"偷笑"}]}"#
+        var claims = "[]"
+        if scenario == "mixed" {
+            claims = #"[{"questionTurn":7,"guessTurn":7,"confirmTurn":8,"guesses":["瀑布"],"confirmation":"答对了。","risk":"safe"}]"#
+            share += #",{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":7,"quote":"什么布剪不断？"}],"hint":[],"answer":[{"turn":8,"quote":"答对了。"}]}"#
+        }
+        let empty = scenario == "null" || scenario == "unfinished"
+        let provider = SplitProvider(#"100,"confirmedGuesses":\#(claims)"#, share: empty ? "null" : "[\(share)]")
+        let stage = try await split(f, provider)
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        let (prompt, user, _) = calls[1]
+        #expect(prompt.contains("用户亲口揭晓"))
+        #expect(prompt.contains("confirmedGuess") == (scenario == "mixed"))
+        #expect(!prompt.contains("偷笑") && !user.contains("猜测甲") && !user.contains("瀑布"))
+        #expect(user.contains("是偷笑") == (scenario != "unfinished"))
+        let items = try f.store.treasureSnapshot().items
+        if empty || scenario == "unsafe" {
+            #expect(items.isEmpty)
+            if empty { #expect(stage == .noProposal) }
+            return
+        }
+        #expect(stage == .created)
+        #expect(items.count == (scenario == "mixed" ? 2 : 1))
+        let item = try #require(items.first { $0.body == question })
+        #expect(item.hint == hint && item.answer == "偷笑。")
+        #expect(item.sourceTurnIDs == [1, 3, 5].map { f.turns[$0].id })
+        #expect(item.recallPolicy == (scenario == "withdrawn" ? .disabled : .automatic))
+        if scenario == "mixed" { #expect(items.contains { $0.answer == "瀑布" }) }
+    }
+
+    @Test(arguments: ["retry", "hint", "wrongQuestion", "missingQuestion", "switched", "nonAdjacent",
+                      "gap", "unapprovedQuestion", "wrongGuess", "filteredPrefix", "overlap"])
+    func phase5fRepeatedGuess(_ scenario: String) async throws {
+        let question = "两个哥哥一般高，平时不走出门去，走路还要互相咬。打一个日常用品。"
+        let hint = "可以用它剪纸。"
+        let prefix = scenario == "filteredPrefix" ? 1 : 0
+        let second = scenario == "hint" ? hint : "嗯，不对，你再猜一下。"
+        let other = "一排白牙不吃饭。"
+        let first = scenario == "switched" ? other : question
+        let lines = (prefix == 1 ? ["闲聊。"] : []) + [first, scenario == "switched" ? question : second,
+            "再给你最后一次机会。", "聪明，猜对了。"]
+        let f = try Fixture(lines, replies: [prefix: "是鞋子吗？", prefix + 1: "我猜筷子。", prefix + 2: "剪刀！"])
+        if scenario == "gap" { f.events.remove(at: 1) }
+        if scenario == "unapprovedQuestion" || prefix == 1 { f.events.removeFirst() }
+
+        let start = scenario == "wrongQuestion" || scenario == "switched" ? 2 : 1 + prefix
+        let anchor = scenario == "missingQuestion" ? "" : #""questionTurn":\#(start),"#
+        let guess = scenario == "nonAdjacent" ? 2 : 3 + prefix
+        let solution = scenario == "wrongGuess" ? "鞋子" : "剪刀"
+        let claim = #"{\#(anchor)"guessTurn":\#(guess),"confirmTurn":\#(4 + prefix),"guesses":["\#(solution)"],"confirmation":"聪明，猜对了。","risk":"safe"}"#
+        let claims = scenario == "overlap" ? "[\(claim),\(claim)]" : "[\(claim)]"
+        let hints = scenario == "hint" ? #"[{"turn":2,"quote":"\#(hint)"}]"# : "[]"
+        let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"\#(first)"}],"hint":\#(hints),"answer":[{"turn":4,"quote":"聪明，猜对了。"}]}]"#
+        let provider = SplitProvider(#"100,"confirmedGuesses":\#(claims)"#, share: share)
+        let stage = try await split(f, provider)
+        let calls = await provider.calls
+        let items = try f.store.treasureSnapshot().items
+        guard ["retry", "hint", "filteredPrefix"].contains(scenario) else {
+            #expect(items.isEmpty)
+            if ["gap", "unapprovedQuestion", "wrongGuess", "nonAdjacent", "overlap"].contains(scenario) {
+                #expect(calls.count == 1)
+            }
+            return
+        }
+        #expect(stage == .created)
+        let work = try #require(items.first)
+        #expect(work.body == question && work.answer == "剪刀")
+        #expect(work.hint == (scenario == "hint" ? hint : nil))
+        let source = scenario == "hint" ? [0, 1, 2, 3] : [0, 2, 3]
+        #expect(work.sourceTurnIDs == source.map { f.turns[$0 + prefix].id })
+        #expect(work.sourceExcerpt == question + (scenario == "hint" ? hint : "") + "聪明，猜对了。")
+        try #require(calls.count == 2)
+        #expect(calls[0].0.contains("questionTurn"))
+        #expect(calls[1].1.contains("confirmedGuess"))
+        for answer in ["剪刀", "鞋子", "筷子"] { #expect(!calls[1].1.contains(answer)) }
+    }
+
+    @Test(arguments: ["ok", "brain", "missing", "wrongTurn", "unknown", "several", "unrelated", "duplicate", "withdrawn", "laterCorrection",
+                      "riskMissing", "riskUnknown", "riskUnsafe", "xUnsafe"])
+    func phase5fConfirmedGuess(_ scenario: String) async throws {
+        let question = "弯弯一座彩色桥，挂在半天雨后飘。"
+        let lines = ["我给你讲个谜语", question, "你猜对了。"] + (scenario == "laterCorrection" ? ["其实是霞光。"] : [])
+        let f = try Fixture(lines, replies: [1: scenario == "duplicate" ? "彩虹，是彩虹吗？" : "我猜是彩虹！"])
+        let kind = scenario == "brain" ? "brainTeaser" : "riddle"
+        let body = scenario == "unrelated" ? #"{"turn":1,"quote":"我给你讲个谜语"}"# : #"{"turn":2,"quote":"\#(question)"}"#
+        let answer = scenario == "laterCorrection" ? #"{"turn":4,"quote":"霞光"}"# : #"{"turn":3,"quote":"你猜对了。"}"#
+        let guesses = scenario == "several" ? #"["彩虹","月亮"]"# : scenario == "unknown" ? #"["太阳"]"# : #"["彩虹"]"#
+        let risk = scenario == "riskUnsafe" ? "unsafe" : scenario == "riskUnknown" ? "unknown" : "safe"
+        let assessment = scenario == "riskMissing" ? "" : #""risk":"\#(risk)","#
+        let claim = #"{\#(assessment)"questionTurn":2,"guessTurn":2,"confirmTurn":\#(scenario == "wrongTurn" ? 4 : 3),"guesses":\#(guesses),"confirmation":"你猜对了。"}"#
+        let claims = scenario == "missing" ? "[]" : "[\(claim)]"
+        let extractionRisk = scenario == "xUnsafe" ? "unsafe" : "safe"
+        let share = #"[{"kind":"\#(kind)","source":"user","complete":true,"risk":"\#(extractionRisk)","refused":false,"withdrawn":\#(scenario == "withdrawn"),"limit":"automatic","body":[\#(body)],"hint":[],"answer":[\#(answer)]}]"#
+        let provider = SplitProvider(#"85,"confirmedGuesses":\#(claims)"#, share: scenario == "missing" ? "null" : share)
+        _ = try await split(f, provider)
+        let calls = await provider.calls
+        let items = try f.store.treasureSnapshot().items
+        if scenario.hasPrefix("risk") { #expect(calls.count == 1) }
+        if ["ok","brain","withdrawn","laterCorrection"].contains(scenario) {
+            let work = try #require(items.first)
+            #expect(work.body == question)
+            #expect(work.answer == (scenario == "laterCorrection" ? "霞光。" : "彩虹"))
+            #expect(work.recallPolicy == (scenario == "withdrawn" ? .disabled : .automatic))
+            #expect(!work.sourceExcerpt.contains("彩虹"))
+            #expect(work.sourceTurnIDs == [f.turns[1].id, f.turns[scenario == "laterCorrection" ? 3 : 2].id])
+            try #require(calls.count == 2)
+            #expect(calls[0].1.contains("我猜是彩虹"))
+            #expect(!calls[1].1.contains("彩虹") && calls[1].1.contains("confirmedGuess"))
+        } else {
+            #expect(items.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["ok", "off", "version", "disabled", "stale", "late", "invalid", "cancelBeforeSave", "offOn", "masterOff"])
+    func phase5fJudgeIsolation(_ scenario: String) async throws {
+        let f = try Fixture()
+        let settings = InMemoryTreasureSettingsStore(isEnabled: true)
+        settings.setOnlineCollectionAllowed(scenario != "off")
+        if scenario == "masterOff" { settings.setEnabled(false) }
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let id = UUID()
+        _ = try f.store.saveTreasure(.init(id: id, kind: .riddle, title: "标题哨兵", body: "一排牙齿帮人梳头。",
+            answer: "答案是梳子。", hint: "提示哨兵", sourceSessionID: f.session, sourceTurnIDs: [UUID()],
+            sourceExcerpt: "私密来源哨兵", assessmentStrategyVersion: bridge.strategyVersion),
+            expectedLibraryVersion: nil, at: fixtureDate)
+        if scenario == "disabled" {
+            _ = try f.store.updateTreasureRecallPolicy(id: id, policy: .disabled, expectedLibraryVersion: nil, at: fixtureDate)
+        }
+        let v = try f.store.treasureLibraryVersion()
+        bridge.record(.sessionStarted(f.session, fixtureDate), library: v)
+        let ticket = TreasureQuizTicket(key: .init(id: id, revision: scenario == "stale" ? 2 : 1),
+            sessionID: f.session, libraryVersion: scenario == "version" ? v - 1 : v, epoch: bridge.lookupEpoch)
+        let provider = InlineProvider(envelope: { _ in scenario == "invalid" ? "{}" : #"{"result":"correct"}"# }) {
+            if scenario == "late" { bridge.invalidate() }
+            if scenario == "offOn" {
+                settings.setOnlineCollectionAllowed(false)
+                bridge.setEnabled(false)
+                settings.setOnlineCollectionAllowed(true)
+                bridge.setEnabled(true)
+            }
+        }
+        let maintenance = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        #if DEBUG
+        let preview = MemoryRequestPreview()
+        preview.setEnabled(true)
+        maintenance.attachPreview(preview, redact: { $0 })
+        #endif
+        let result = await maintenance.judgeTreasure(ticket, guess: "梳头的梳子", bridge: bridge, settings: settings)
+        let calls = await provider.calls
+        let sends = ["ok","late","invalid","cancelBeforeSave","offOn"].contains(scenario)
+        #expect(calls.count == (sends ? 1 : 0))
+        #expect(result == (["ok","cancelBeforeSave"].contains(scenario) ? .correct : nil))
+        if let call = calls.first {
+            let obj = try #require(JSONSerialization.jsonObject(with: Data(call.1.utf8)) as? [String: String])
+            #expect(obj == ["question":"一排牙齿帮人梳头。", "answer":"梳子", "userReply":"梳头的梳子"])
+            #expect(call.2?.name == "treasure_judge_v1" && call.2?.strict == true)
+            #expect(!call.0.contains("哨兵"))
+        }
+        #if DEBUG
+        #expect(preview.batches.isEmpty)
+        #endif
+        if scenario == "invalid" { return }
+        if scenario == "cancelBeforeSave" { f.store.beforeSave = { bridge.invalidate() } }
+        let written = try? f.store.finishTreasureQuiz(ticket, correct: true, at: fixtureDate, bridge: bridge, settings: settings)
+        #expect(written == (scenario == "ok" ? v + 1 : nil))
+        let item = try #require(f.store.treasureSnapshot().items.first)
+        #expect(item.lastChallengeResult?.guessedCorrectly == (scenario == "ok" ? true : nil))
     }
 }

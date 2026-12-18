@@ -90,6 +90,10 @@ struct TreasureBoxView: View {
                         .font(.footnote)
                     #endif
                 }
+                Section("猜谜挑战") {
+                    Text("需开启百宝箱和在线收藏。返回小瓜页面后，可以说「用我教过的谜语考考我」或「出个脑筋急转弯」。每次猜测会将题面、谜底和你这轮说的话额外发给同一记忆模型判题，可能产生费用。关闭百宝箱或在线收藏可停止后续判题，已发请求无法收回。")
+                        .font(.footnote)
+                }
                 #if DEBUG
                 Section {
                     Picker("普通点播试用", selection: Binding(
@@ -404,6 +408,10 @@ private struct TreasureDetailView: View {
                 LabeledContent("记录时间", value: item.createdAt.formatted(date: .abbreviated, time: .shortened))
                 if let lastUsedAt = item.lastUsedAt {
                     LabeledContent("最近重温", value: lastUsedAt.formatted(date: .abbreviated, time: .shortened))
+                }
+                if item.kind.requiresAnswer, let result = item.lastChallengeResult {
+                    let who = result.challenger == .assistant ? "你" : "小瓜"
+                    LabeledContent("最近挑战", value: who + (result.guessedCorrectly ? "猜对了" : "没猜中"))
                 }
                 LabeledContent("策略版本", value: item.assessmentStrategyVersion.isEmpty ? "待复评" : item.assessmentStrategyVersion)
             }

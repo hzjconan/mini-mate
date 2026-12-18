@@ -10,8 +10,17 @@ public enum AssistantCommand: String, CaseIterable, Codable, Sendable {
     case treasureReplay
     case treasureFollow
     case treasureShelf
+    case quizRiddle, quizBrain, quizMyRiddle, quizMyBrain
+    case quizGuess, quizHint, quizReveal, quizGiveUp, quizNext, quizRepeat, quizRetry, quizExit
+
+    public var isQuiz: Bool {
+        switch self {
+        case .quizRiddle, .quizBrain, .quizMyRiddle, .quizMyBrain, .quizGuess, .quizHint, .quizReveal, .quizGiveUp, .quizNext, .quizRepeat, .quizRetry, .quizExit: true
+        default: false
+        }
+    }
 
     public var isTreasure: Bool {
-        self == .treasure || self == .treasureMention || self == .treasureReplay || self == .treasureFollow || self == .treasureShelf
+        isQuiz || self == .treasure || self == .treasureMention || self == .treasureReplay || self == .treasureFollow || self == .treasureShelf
     }
 }

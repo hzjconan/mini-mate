@@ -45,6 +45,9 @@ public struct TreasurePlaybackDependencies: Sendable {
     public var followUp: (@Sendable (UUID, String) async -> TreasureLookup.FollowUp?)?
     public var shelf: (@Sendable (UUID, String) async -> TreasureLookup.Shelf?)?
     public var lookupEpoch: @Sendable () -> UInt64 = { 0 }
+    public var quizEnabled: @Sendable () -> Bool = { false }
+    public var judge: (@Sendable (TreasureQuizTicket, String) async -> TreasureQuizVerdict?)?
+    public var recordQuiz: (@Sendable (TreasureQuizTicket, Bool) async -> Void)?
     public var recordingCharacterLimit: (@Sendable () -> Int)?
     public var reachedRecordingLimit: (@Sendable (UUID, Int) -> Void)?
     public var recordingIdleInterval: TimeInterval?
@@ -113,6 +116,7 @@ extension TreasurePlaybackDependencies {
         case reply(String)
         case reference(String, TreasureReference)
         case replay(TreasureItemSnapshot, Int64)
+        case quiz(String, TreasureChallenge.Playback)
     }
 
     /// Exactly one question format per turn. No candidate text leaves the device.

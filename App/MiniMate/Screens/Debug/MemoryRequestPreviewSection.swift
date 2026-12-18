@@ -5,58 +5,66 @@ import MMCore
 struct MemoryRequestPreviewSection: View {
     let preview: MemoryRequestPreview
     @Environment(\.scenePhase) private var scenePhase
-    @State private var recording = false
+    // Each link must be a separate List row. A TimelineView around the entire
+    // stack of links made a single tap activate the wrong batch in SwiftUI.
+    @State private var rows: [Row] = []
+
+    private struct Row: Identifiable, Equatable {
+        let id: UUID
+        let kind: String
+        let started: Date
+        let count: Int
+        let result: String
+    }
 
     var body: some View {
         Section {
-            Toggle("记录整理请求和响应", isOn: Binding(
-                get: { recording },
-                set: { recording = $0; preview.setEnabled($0) }
-            ))
-            .onAppear { recording = preview.enabled }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { recording = preview.enabled }
-            }
-            if recording && scenePhase == .active {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let batches = preview.batches
-                    VStack(alignment: .leading, spacing: 12) {
-                        if batches.isEmpty {
-                            Text("等待下一次整理").foregroundStyle(.secondary)
-                        }
-                        ForEach(batches) { batch in
-                            let id = batch.id
-                            NavigationLink {
-                                MemoryBatchPreview(preview: preview, id: id)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack {
-                                        Text(batch.kind == "rolling" ? "滚动整理" : "最终整理")
-                                        Text(batch.started, style: .time)
-                                        Spacer()
-                                        Text("\(batch.steps.count) 次请求")
-                                    }
-                                    Text(batch.result).font(.footnote).foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
+            if scenePhase == .active {
+                if rows.isEmpty {
+                    Text("等待下一次整理").foregroundStyle(.secondary)
+                }
+                ForEach(rows) { row in
+                    NavigationLink {
+                        MemoryBatchPreview(preview: preview, id: row.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(row.kind == "rolling" ? "滚动整理" : "最终整理")
+                                Text(row.started, style: .time)
+                                Spacer()
+                                Text("\(row.count) 次请求")
                             }
-                            .buttonStyle(.plain)
-                            if id != batches.last?.id { Divider() }
+                            Text(row.result).font(.footnote).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .privacySensitive()
                 }
-                Button("清空整理预览", role: .destructive) { preview.clear() }
+                Button("清空整理预览", role: .destructive) {
+                    preview.clear()
+                    rows = []
+                }
             }
         } header: {
             Text("整理链路")
         } footer: {
-            Text("仅记录开启后的整理，可能包含已知事实、对话、作品和谜底。最近 10 批保留在本机内存中。关闭或退到后台即清空，不写入日志或导出。")
+            Text("前台自动记录整理请求和响应，可能包含已知事实、对话、作品和谜底。最近 10 批保留在本机内存中。退到后台即清空，不写入日志或导出。")
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { rows = []; return }
+            while !Task.isCancelled {
+                // Never retain request or response bodies in view state.
+                let next = preview.batches.map {
+                    Row(id: $0.id, kind: $0.kind, started: $0.started, count: $0.steps.count, result: $0.result)
+                }
+                if rows != next { rows = next }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
         }
     }
 }
 
-private struct MemoryBatchPreview: View {
+struct MemoryBatchPreview: View {
     let preview: MemoryRequestPreview
     let id: UUID
     @Environment(\.scenePhase) private var scenePhase
@@ -66,7 +74,7 @@ private struct MemoryBatchPreview: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             if scenePhase != .active {
                 Text("预览已隐藏")
-            } else if let batch = preview.batches.first(where: { $0.id == id }) {
+            } else if let batch = preview.batch(id: id) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         Text(batch.result).font(.headline)

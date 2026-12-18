@@ -1029,7 +1029,7 @@ final class AppComposition {
     @MainActor
     func reloadMemoryProvider() {
         #if DEBUG
-        memoryRequestPreview.setEnabled(false)
+        memoryRequestPreview.clear()
         #endif
         finalBridge?.transferDeferredFinals()
         finalCollectionReady = false
@@ -1278,7 +1278,8 @@ final class AppComposition {
     private func appendTreasureInstructionsIfEnabled(_ base: String?) -> String? {
         TreasureInstructions.appending(to: base, enabled: isTreasureBoxEnabled,
                                        daily: finalBridge != nil, isolated: isolatedCollectionTimeout != nil,
-                                       lookupEnabled: finalCollectionEnabled)
+                                       lookupEnabled: finalCollectionEnabled,
+                                       challengeEnabled: finalCollectionEnabled)
     }
 
     /// 切后台时若小瓜正在后台写词/谱曲，向 iOS 申请短暂后台续命窗口，到期仅结束标记不取消写歌任务。
@@ -1606,6 +1607,23 @@ final class AppComposition {
             )
             if let finalBridge, isolatedCollectionTimeout == nil {
                 playback.lookupEpoch = { finalBridge.lookupEpoch }
+                playback.quizEnabled = {
+                    let flags = settingsStore.load()
+                    return flags.isEnabled && flags.allowsOnlineCollection
+                }
+                playback.judge = { [weak self] ticket, guess in
+                    guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
+                    return await service.judgeTreasure(ticket, guess: guess, bridge: finalBridge, settings: settingsStore)
+                }
+                playback.recordQuiz = { [weak self] ticket, correct in
+                    await MainActor.run {
+                        guard let version = try? store.finishTreasureQuiz(ticket, correct: correct, at: clock.now,
+                                                                          bridge: finalBridge, settings: settingsStore)
+                        else { return }
+                        versionCache.withLock { $0 = version }
+                        self?.treasureRevision &+= 1
+                    }
+                }
                 playback.shelf = { [weak self] session, text in
                     guard let service = await MainActor.run(body: { self?.memoryMaintenance }) else { return nil }
                     return await service.treasureShelf(text, session: session, bridge: finalBridge)

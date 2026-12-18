@@ -12,9 +12,33 @@ struct MemoryRequestPreviewTests {
         }
     }
 
-    @Test func boundedAndOffByDefault() throws {
+    @Test func phase5fPreviewForeground() throws {
+        let preview = MemoryRequestPreview()
+        #expect(preview.enabled)
+        let session = UUID()
+        for name in ["第一条", "第二条"] {
+            let batch = preview.begin(session: session, kind: "final", redact: { $0 })
+            let handle = try #require(batch)
+            handle.finish(name)
+        }
+        #expect(preview.batches.map(\.result) == ["第二条","第一条"])
+        #expect(Set(preview.batches.map(\.id)).count == 2)
+        let latest = try #require(preview.latestID)
+        let older = try #require(preview.batches.last?.id)
+        #expect(preview.batch(id: latest)?.result == "第二条")
+        #expect(preview.batch(id: older)?.result == "第一条")
+        _ = preview.begin(session: session, kind: "rolling", redact: { $0 })
+        #expect(preview.latestID != latest)
+        #expect(preview.batch(id: latest)?.result == "第二条")
+        preview.clear()
+        #expect(preview.latestID == nil && preview.batch(id: latest) == nil)
+        #expect(preview.enabled)
+    }
+
+    @Test func boundedAndClearedInBackground() throws {
         let preview = MemoryRequestPreview()
         let id = UUID()
+        preview.setEnabled(false)
         #expect(!preview.enabled)
         let off = preview.begin(session: id, kind: "final", redact: { $0 })
         #expect(off == nil)

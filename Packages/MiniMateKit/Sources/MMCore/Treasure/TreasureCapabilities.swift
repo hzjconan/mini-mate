@@ -6,6 +6,19 @@ public struct TreasureTurnFragment: Sendable, Equatable {
     public let turnNumber: Int
     public let userFinalText: String
     public let recordedAt: Date
+    // Host-only evidence from the already committed ordinary Final. It is
+    // never concatenated with the user's words or sent to extraction.
+    package struct ConfirmedGuess: Sendable, Equatable {
+        let questionTurn: UUID
+        let guessTurn: UUID
+        let answer: String
+        package init(questionTurn: UUID, guessTurn: UUID, answer: String) {
+            self.questionTurn = questionTurn
+            self.guessTurn = guessTurn
+            self.answer = answer
+        }
+    }
+    package var confirmedGuess: ConfirmedGuess?
 
     public init(
         sessionID: UUID,

@@ -68,6 +68,22 @@ public final class MemoryMaintenance {
         self.clock = clock
     }
 
+    public func judgeTreasure(_ ticket: TreasureQuizTicket, guess: String, bridge: TreasureFinalBridge,
+                              settings: any TreasureSettingsStore) async -> TreasureQuizVerdict? {
+        let epoch = generation
+        guard enableLookup, supportsFinalCollection, !guess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              guess.count <= 3000,
+              let item = try? store.quizItem(ticket, bridge: bridge, settings: settings), let answer = TreasureSolution.answer(item.answer),
+              let data = try? JSONEncoder().encode(["question": item.body, "answer": answer, "userReply": guess]),
+              ticket.isAuthorized(bridge, settings) else { return nil }
+        // 独立裁判只看当前题，不经过普通整理的重试和调试预览。任何自由文本都不能交给 TTS。
+        guard let result = try? await provider.completeJSON(system: TreasureQuizTicket.prompt,
+            user: String(decoding: data, as: UTF8.self), responseSchema: TreasureQuizTicket.schema, timeout: .seconds(4)),
+            generation == epoch, (try? store.quizItem(ticket, bridge: bridge, settings: settings)) == item
+        else { return nil }
+        return TreasureQuizTicket.verdict(result)
+    }
+
     public func followTreasure(_ text: String, session: UUID, bridge: TreasureFinalBridge) async -> TreasureLookup.FollowUp? {
         let data = await requestLookup(text, session: session, bridge: bridge,
                                        prompt: TreasureLookup.followPrompt, schema: TreasureLookup.followSchema)
@@ -457,5 +473,13 @@ facts 必须是空数组；obsolete 必须是空数组；不要抽取、更新�
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+extension TreasureQuizTicket {
+    func isAuthorized(_ bridge: TreasureFinalBridge, _ settings: any TreasureSettingsStore) -> Bool {
+        let value = settings.load()
+        return !Task.isCancelled && value.isEnabled && value.allowsOnlineCollection &&
+            bridge.lookupEpoch == epoch && bridge.isActive(session: sessionID)
     }
 }

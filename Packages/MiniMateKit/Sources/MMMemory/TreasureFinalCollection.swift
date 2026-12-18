@@ -326,7 +326,14 @@ package final class TreasureFinalCollection {
                 stage = .invalidated
                 return
             }
-            let batch = selection.batch
+            guard let batch = TreasureIndependent.bindConfirmations(data, turns: input.snapshot.turns,
+                batch: selection.batch, clipped: clippedTurnID) else {
+                stage = .evidenceMismatch
+                #if DEBUG
+                evidenceIssue = "猜测未通过安全检查，或题面到确认之间的轮次不完整"
+                #endif
+                return
+            }
             let reader: @MainActor @Sendable () -> TreasureCollectionGuardState = { [state] in
                 .init(isFeatureEnabled: valid(), userLimit: state.userLimit, versionStamp: stamp)
             }

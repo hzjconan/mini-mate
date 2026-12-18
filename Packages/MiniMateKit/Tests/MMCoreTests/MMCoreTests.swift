@@ -7,7 +7,8 @@ struct MMCoreContractTests {
 
     @Test("AssistantCommand rawValue、CaseIterable 与 Codable 往返")
     func assistantCommandRoundTrip() throws {
-        #expect(AssistantCommand.allCases == [.photo, .photoReady, .photoCancel, .sing, .singAgain, .treasure, .treasureMention, .treasureReplay, .treasureFollow, .treasureShelf])
+        #expect(AssistantCommand.allCases == [.photo, .photoReady, .photoCancel, .sing, .singAgain, .treasure, .treasureMention, .treasureReplay, .treasureFollow, .treasureShelf,
+            .quizRiddle, .quizBrain, .quizMyRiddle, .quizMyBrain, .quizGuess, .quizHint, .quizReveal, .quizGiveUp, .quizNext, .quizRepeat, .quizRetry, .quizExit])
         #expect(AssistantCommand.photo.rawValue == "photo")
         #expect(AssistantCommand.photoReady.rawValue == "photoReady")
         #expect(AssistantCommand.photoCancel.rawValue == "photoCancel")

@@ -19,8 +19,9 @@ struct MiniMateApp: App {
             HomeView()
                 .environment(composition)
                 #if DEBUG
-                .onChange(of: phase) { _, phase in
+                .onChange(of: phase, initial: true) { _, phase in
                     if phase == .background { composition.memoryRequestPreview.setEnabled(false) }
+                    if phase == .active { composition.memoryRequestPreview.setEnabled(true) }
                 }
                 #endif
         }

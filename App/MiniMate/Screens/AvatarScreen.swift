@@ -2881,6 +2881,9 @@ struct AvatarScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var scene = AvatarScene()
     @State private var isShowingDebugPanel = false
+    #if DEBUG
+    @State private var selectedMemoryBatch: UUID?
+    #endif
     @State private var dismissedStaleRevision: UInt64?
     @GestureState private var isScreenTouchActive = false
     @State private var isShowingAwayBackground = false
@@ -2963,7 +2966,18 @@ struct AvatarScreen: View {
         .overlay(alignment: .top) {
             VStack(spacing: 6) {
                 if let composition, composition.finalCollectionEnabled, let bridge = composition.finalBridge {
+                    #if DEBUG
+                    Button {
+                        guard let id = composition.memoryRequestPreview.latestID else { return }
+                        scene.setDebugPanelPresented(true)
+                        selectedMemoryBatch = id
+                    } label: {
+                        TreasureFinalProgress(bridge: bridge)
+                    }
+                    .buttonStyle(.plain)
+                    #else
                     TreasureFinalProgress(bridge: bridge)
+                    #endif
                 }
                 if let composition,
                    case .stale = composition.presetCacheStatus,
@@ -3065,6 +3079,16 @@ struct AvatarScreen: View {
             .padding()
             #endif
         }
+        #if DEBUG
+        .navigationDestination(item: $selectedMemoryBatch) { id in
+            if let composition {
+                MemoryBatchPreview(preview: composition.memoryRequestPreview, id: id)
+            }
+        }
+        .onChange(of: selectedMemoryBatch) { _, id in
+            scene.setDebugPanelPresented(id != nil || isShowingDebugPanel)
+        }
+        #endif
         .navigationDestination(isPresented: $isShowingDebugPanel) {
             AvatarDebugPanel(scene: scene)
         }

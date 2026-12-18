@@ -1,5 +1,9 @@
 # Implementation Plan · 小瓜的百宝箱
 
+## 5F 库存挑战
+
+按[执行单](../../docs/handoffs/014-phase5f-treasure-challenge-handoff.md)从结构协议、状态与录入到引擎和双构建接线依次测试。Constitution Check 通过个人隔离试用范围。III 依据见[证据边界](research.md#5f-库存挑战)，真实 R7 待测。无有效判定不揭底，不登记。IV–VII 使用现有模型适配器与权限，判题随在线收藏启用，不增加依赖。普通 Final 分别标明题面起始轮、最终唯一猜测轮和确认轮，独立提取仅见用户文本和已确认标记，端侧回查原文。III 仍限个人验证，线上准确率待测。用户亲口揭晓时保留原有用户引用契约，仅在请求含核验通过的确认标记时追加助手猜中规则。不引入新请求和本地猜谜底逻辑。
+
 ## 5E 列举和来源点播
 
 按[执行单](../../docs/handoffs/014-phase5e-treasure-shelf-handoff.md)先验证查询字段和列表排序、来源及权限，再接入语音标记和 Release 正常抽样。Constitution Check 通过个人试用范围。III 见[证据边界](research.md#5e-列举和来源点播)，无标记保留普通聊天，指定来源失败不虚构。IV–VII 沿用单次问句、服务边界及检索约束，不引入依赖或外发历史。

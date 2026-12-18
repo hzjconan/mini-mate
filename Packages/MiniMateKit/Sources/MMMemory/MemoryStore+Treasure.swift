@@ -646,12 +646,40 @@ extension MemoryStore {
         return outcome!
     }
 
+    func quizItem(_ ticket: TreasureQuizTicket, bridge: TreasureFinalBridge,
+                  settings: any TreasureSettingsStore) throws -> TreasureItemSnapshot? {
+        guard ticket.isAuthorized(bridge, settings), try treasureLibraryVersion() == ticket.libraryVersion,
+              let item = try findTreasure(ticket.key.id)?.snapshot, item.revision == ticket.key.revision,
+              item.kind.requiresAnswer, item.hasValidSourceEvidence, item.recallPolicy != .disabled,
+              item.assessmentStrategyVersion == bridge.strategyVersion,
+              let answer = item.answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return item
+    }
+
+    public func finishTreasureQuiz(_ ticket: TreasureQuizTicket, correct: Bool, at now: Date,
+                                   bridge: TreasureFinalBridge, settings: any TreasureSettingsStore) throws -> Int64? {
+        guard try quizItem(ticket, bridge: bridge, settings: settings) != nil else { return nil }
+        try saveChallengeResult(id: ticket.key.id, result: .init(challenger: .assistant,
+            guessedCorrectly: correct, recordedAt: now), expectedLibraryVersion: ticket.libraryVersion) {
+            guard ticket.isAuthorized(bridge, settings) else { throw CancellationError() }
+        }
+        let committed = ticket.libraryVersion + 1
+        confirmCollectionSafeWrite(from: ticket.libraryVersion, to: committed)
+        return committed
+    }
+
     public func recordTreasureChallengeResult(
         id: UUID,
         result: TreasureChallengeResult,
         expectedLibraryVersion: Int64?
     ) throws {
-        try write {
+        try saveChallengeResult(id: id, result: result, expectedLibraryVersion: expectedLibraryVersion)
+    }
+
+    private func saveChallengeResult(id: UUID, result: TreasureChallengeResult, expectedLibraryVersion: Int64?,
+                                     validate: (() throws -> Void)? = nil) throws {
+        try write(validateBeforeSave: validate) {
             _ = try checkExpectedVersion(expectedLibraryVersion)
             guard let record = try findTreasure(id) else {
                 throw TreasureStoreError.itemNotFound(id)

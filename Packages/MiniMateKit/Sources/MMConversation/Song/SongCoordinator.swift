@@ -330,7 +330,8 @@ public actor SongCoordinator {
                 handleSingCommand()
             case .singAgain:
                 handleSingAgainCommand()
-            case .photo, .photoReady, .photoCancel, .treasure, .treasureMention, .treasureReplay, .treasureFollow, .treasureShelf:
+            case .photo, .photoReady, .photoCancel, .treasure, .treasureMention, .treasureReplay, .treasureFollow, .treasureShelf,
+                     .quizRiddle, .quizBrain, .quizMyRiddle, .quizMyBrain, .quizGuess, .quizHint, .quizReveal, .quizGiveUp, .quizNext, .quizRepeat, .quizRetry, .quizExit:
                 break
             }
 

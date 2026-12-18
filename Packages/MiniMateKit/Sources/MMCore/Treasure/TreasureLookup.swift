@@ -117,7 +117,7 @@ public struct TreasureLookup: Sendable {
     """#.utf8))
 
     // Count keys before Foundation coalesces duplicates. No local interpretation of names.
-    private static func object(_ data: Data, keys: Int) -> [String: Any]? {
+    static func object(_ data: Data, keys: Int) -> [String: Any]? {
         guard let raw = String(data: data, encoding: .utf8),
               raw.firstMatch(of: #/,\s*\}/#) == nil,
               raw.matches(of: #/"(?:\\.|[^"\\])*"\s*:/#).count == keys else { return nil }

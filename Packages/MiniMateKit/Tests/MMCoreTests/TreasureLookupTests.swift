@@ -3,6 +3,20 @@ import Testing
 @testable import MMCore
 
 struct TreasureLookupTests {
+    @Test func phase5fVerdict() {
+        func parse(_ raw: String) -> TreasureQuizVerdict? {
+            TreasureQuizTicket.verdict(Data(raw.utf8))
+        }
+        for value in [TreasureQuizVerdict.correct, .incorrect, .uncertain] {
+            #expect(parse(#"{"result":"\#(value.rawValue)"}"#) == value)
+        }
+        for raw in ["{}", "correct", #"{"result":"yes"}"#, #"{"result":true}"#,
+                    #"{"result":"correct","result":"incorrect"}"#, #"{"result":"correct","extra":"secret"}"#,
+                    #"{"result":"correct",}"#] {
+            #expect(parse(raw) == nil)
+        }
+    }
+
     @Test func phase5eShelfProtocol() {
         func parse(_ raw: String) -> TreasureLookup.Shelf? { TreasureLookup.shelf(Data(raw.utf8)) }
         #expect(parse(#"{"action":"list","kind":"story"}"#) == .list(.story))

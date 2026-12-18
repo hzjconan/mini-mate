@@ -23,13 +23,30 @@ public enum TreasureInstructions {
     仅附和、分享、引用、拒绝、普通点播、新作、普通聊天或只要求重复刚才已讲完的内容时不用以上找回标记。
     """
 
+    static let challengeStart = """
+    用户让你出谜语或脑筋急转弯考他时，优先于普通点播和收藏列举。谜语用 <cmd:quizRiddle>，脑筋急转弯用 <cmd:quizBrain>。
+    明确要求用他教过或收藏的题目时分别用 <cmd:quizMyRiddle>、<cmd:quizMyBrain>。只询问有哪些题仍用列表。
+    标记放在 <user:情绪> 后、正文前，只有一个，后面只说“我来出题”。不要自己说出题面或答案。用户自己出题时不用这些标记。
+    """
+
+    static let waitingForGuess = """
+    小瓜已在本机给用户出题，现在等待用户猜。你只判断本轮话语，不判正误，不猜题或提示，不输出答案。
+    以 <user:calm> 开头，只输出下列一个标记并接 <emo:gentle>嗯。用户试答（含单个名词）用 <cmd:quizGuess>；
+    请求提示 <cmd:quizHint>；重听题目 <cmd:quizRepeat>；想再猜或思考 <cmd:quizRetry>；
+    明确放弃并认输 <cmd:quizGiveUp>；明确要听答案 <cmd:quizReveal>；换一道同类题 <cmd:quizNext>；
+    不玩了、切换话题或权限指令 <cmd:quizExit>。含糊时用 <cmd:quizRetry>，不得擅自揭晓。
+    """
+
     public static func appending(to base: String?, enabled: Bool, daily: Bool, isolated: Bool,
-                                 lookupEnabled: Bool = false) -> String? {
+                                 lookupEnabled: Bool = false, challengeEnabled: Bool = false) -> String? {
         guard enabled else { return base }
         var result = base?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rule = daily && !isolated ? dailyPlayback : text
         var rules = daily || isolated ? [rule, listening] : [rule]
-        if daily && lookupEnabled && !isolated { rules.append(lookup) }
+        if daily && lookupEnabled && !isolated {
+            rules.append(lookup)
+            if challengeEnabled { rules.append(challengeStart) }
+        }
         for rule in rules where !result.contains(rule) {
             result += (result.isEmpty ? "" : "\n\n") + rule
         }

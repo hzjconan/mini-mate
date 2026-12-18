@@ -18,6 +18,7 @@ public final class TreasureRecallReport: Sendable {
 
     enum Stage: String {
         case reference = "已找到作品，等待下一轮选择"
+        case quiz = "库存挑战"
         case lookingUp = "收到点名找回标记"
         case lookupReply = "点名查询已答复，未复述"
         case lookupFailed = "点名查询不可用或条件无效"

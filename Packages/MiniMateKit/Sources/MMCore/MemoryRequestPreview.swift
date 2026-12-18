@@ -2,7 +2,7 @@
 import Foundation
 import os
 
-/// An opt-in foreground preview, independent of telemetry, exports and the recording database.
+/// A Debug foreground preview, independent of telemetry, exports and the recording database.
 public final class MemoryRequestPreview: Sendable {
     public struct Step: Identifiable, Sendable {
         public let id: UUID
@@ -26,13 +26,15 @@ public final class MemoryRequestPreview: Sendable {
     }
 
     private struct State {
-        var enabled = false
+        var enabled = true
         var batches = [Batch]()
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     public init() {}
     public var batches: [Batch] { state.withLock { $0.batches } }
+    public var latestID: UUID? { state.withLock { $0.batches.first?.id } }
+    public func batch(id: UUID) -> Batch? { state.withLock { state in state.batches.first { $0.id == id } } }
     public var enabled: Bool { state.withLock { $0.enabled } }
     public func setEnabled(_ enabled: Bool) {
         state.withLock {
