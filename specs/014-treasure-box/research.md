@@ -20,6 +20,17 @@
 
 [Q3、W3](quickstart.md#q3--us3) 仍须覆盖真实模型和自然点播统计、相似作品与缺失版本等场景。T028a、T029a、R7、R9–R11 和 T030a–T033 的完整要求见[任务清单](tasks.md#正式验收待办)。[P02 同义重讲重复收藏](../../docs/issues/007-treasure-retelling-duplicates.md)继续暂缓。
 
+## Phase 6 接续索引
+
+[Phase 5 个人版收口](#phase-5-个人版收口)记录实测和保留项。以下按 [Phase 6 任务](tasks.md#phase-6--us5-专属趣梗与主动邀请fr-1214)定位已有结论，早期执行单中的设计以[现行契约](contracts/capabilities.md#现行架构决策)及各单最终验收为准。
+
+| 任务 | 可复用的结论与边界 |
+|---|---|
+| T034 反馈与偏好 | [5A 播放与避重](contracts/conversation.md#c2-选择与查重)、[5B 空闲切批与补收](#5b-空闲和恢复)、[长对话](contracts/conversation.md#长对话切批)。以真实交付和明确反馈为依据。空闲切批期间语音连接可以延续，判断跨会话引用时须区分记忆批次和互动会话。 |
+| T035 语境接梗 | [5C 主体与时间](contracts/retrieval.md#5c-个人精确查找)、[5D 跨轮指代](contracts/conversation.md#5d-跨轮确认与选择)、[5E 列举与来源](contracts/conversation.md#5e-列举和来源点播)。[15/18](#5c-静态-k-与查询-q) 仅是合成开发集的点名找回成绩，语境适宜性仍须验证。复用[播放所有权](contracts/conversation.md#c1-路由与播放所有权)和[权限过滤](contracts/capabilities.md#k3-收藏和使用分权)。 |
+| T036–037 主动邀请 | [5F 库存挑战](#5f-库存挑战)及[个人版验收](../../docs/handoffs/014-phase5f-treasure-challenge-handoff.md#个人版验收)。用户出题沿用自然对话，5F-3 暂缓。邀请开关和持久状态已有基础，发声前仍须独立核验由头、时机、频次和抢占。 |
+| T038 验收与排查 | [代码入口与集成测试](../../docs/CODEBASE_MAP.md#2-外部入口清单)、[整理预览](contracts/storage.md#整理链路预览)、[R0 和 R8](#分支启用与集成验收参考)、[R5](#第二阶段--实现后验证工程约束)、[Q5](quickstart.md#q5--us5)。正式 T028a、T029a、T033 等状态查[任务清单](tasks.md#正式验收待办)。 |
+
 ## 5F 库存挑战
 
 用户亲口揭晓的六轮真机案例中，提取输入已含题面、提示和最终答案，模型返回空提案。未进入来源复核，单凭空结果无法确定模型拒收原因。旧提示词没有明确区分猜错反馈与否定最终答案。将独立提取中的用户揭晓和助手猜中确认拆分说明，保留安全检查。
@@ -28,11 +39,11 @@
 
 真机反馈中，用户明确说「猜对了」仍缺少可引用谜底。普通 Final 已包含双方文字，独立提取只见用户轮。复用前者给出猜测引用，后者复核用户确认与题目绑定，不追加请求。语义识别仍需真机验证，合成场景只验证结构与权限。
 
-既有 R7 和 RT-3 不证明实时猜测意图及同义答案的准确率。用合成题验证程序的权限、传参、播出和失败路径。真机对照用户独立标注的同义、错误、含混答案与退出指令，记录错判、费用和耗时。错判须可再猜，抢答泄底、撤权后播出、虚构胜负不可接受。个人试用开关默认关。
+既有 R7 和 RT-3 不证明实时猜测意图及同义答案的准确率。用合成题验证程序的权限、传参、播出和失败路径。真机对照用户独立标注的同义、错误、含混答案与退出指令，记录错判、费用和耗时。错判须可再猜，抢答泄底、撤权后播出、虚构胜负不可接受。个人版判题随百宝箱和在线收藏启用，需服务就绪，已移除单独判题开关。
 
 ## 5E 列举和来源点播
 
-5A 真机已验证普通点播有重温和强制换新，5C、5D 仅能支持原有范围。新增语音列表与按来源播放的意图识别尚待实机验证。按列举、主动播放、拒绝和无关聊天分组，允许漏识别，不接受越权、泄底、错播或双播。保留单独的正式 R9–R11 与 T033。
+5A 真机已验证普通点播有重温和强制换新，5C、5D 仅能支持原有范围。[语音列表与按来源播放](../../docs/handoffs/014-phase5e-treasure-shelf-handoff.md#个人版验收)已通过个人版验收，未统计真实意图识别率。按列举、主动播放、拒绝和无关聊天分组，允许漏识别，不接受越权、泄底、错播或双播。保留单独的正式 R9–R11 与 T033。
 
 ## 整理链路预览
 
@@ -70,13 +81,15 @@
 
 ## 按问题查证据
 
+**Phase 5 已验收范围与 Phase 6 接续。** 见[收口记录](#phase-5-个人版收口)和[按任务查证据](#phase-6-接续索引)。
+
 **5A 真机反馈与回归。** 用户在优先复述档说「给我讲个故事」，百宝箱报告“未收到点播信号”，该轮未进入抽样。右下角入口保留一轮却显示“未转写轮次”。历史核对确认：842cd55、862ab08 的普通转写可见，d656fda 起只要装配倾听回调就清空通用诊断快照的双向文字与命令，e55a9ca 的日常 Debug 也受影响。截图不能确认模型原文是否包含标记。按[补充执行单](../../docs/handoffs/014-phase5a-treasure-signal-handoff.md)分开核对本机识别文字、模型原文、解析标记与选播。新版 Debug 提示以旧版可选标记为对照，将“短故事”表述为“故事”，明确正反例和输出位置。两处修改一起试用，不将结果单独归因于去掉“短”字。用户随后确认新版 Debug 有重温成功案例，另一次普通故事点播的模型原文和标签可见，报告显示上次同类已复述，故强制换新。2026-12-16 确认 5A 个人版收口。没有完整分母，模型遵循率待独立实测。
 
 从[任务清单](tasks.md)选任务，按[现行架构决策](contracts/capabilities.md#现行架构决策)解释下表。历史方案、替身测试、真机个案和正式放行各自记录。默认读结论即可，需要复算时再查[阶段索引](experiments/experiment-progress.md)或[逐次研究索引](experiments/research-history.md)。
 
 | 问题 | 可复用的结论与证据 |
 |---|---|
-| T030 是否已有选择器 | [T005d](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md) 验证替换与拒绝越权，[Phase 3](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已有受控播放和近期来源窗口。[Phase 5 基础抽样](../../docs/handoffs/014-phase5-treasure-sampling-handoff.md)已通过合成快照和引擎测试。5A 只在个人 Debug 注入，真实跨会话完整验收留 T033。不要把探针通过视为普通点播已能随机重温。 |
+| T030 是否已有选择器 | [T005d](../../docs/handoffs/014-t005d-treasure-policy-probe-handoff.md) 验证替换与拒绝越权，[Phase 3](../../docs/handoffs/014-phase3-treasure-playback-handoff.md) 已有受控播放和近期来源窗口。[Phase 5 基础抽样](../../docs/handoffs/014-phase5-treasure-sampling-handoff.md)已通过合成快照和引擎测试。[5E](#5e-列举和来源点播) 起 Debug 与 Release 均支持正常随机重温。试用档仅 Debug，跨会话离线子集见[个人版收口](#phase-5-个人版收口)，正式验收留 T033。 |
 | 普通点播能否只等工具调用 | [RT-1](experiments/rt1-results.md) 的普通点播 24 次均直答，明确回忆独立合规 16/24。[路由新题](experiments/route-bg-results.md) 普通点播 75/96。两项条件不同，均不能替代 [C1](contracts/conversation.md#c1-路由与播放所有权) 的无工具信号、迟到和播出权验证。 |
 | 点名、缺失版本与猜谜 | [RT-2](experiments/rt2-results.md) 指定版本缺失时正确判空 28/60。[RT-3](experiments/rt3-results.md) 提供正确素材时复述关键词 18/18，未测真实找回或听感。按 [R7](#分支启用与集成验收参考) 和 [W3](quickstart.md#w3--首版端到端必测) 验证，不能拼接相似版本或提前泄露谜底。 |
 | 语义检索可否直接复用 | [Phase 0B](../../docs/handoffs/014-phase0b-treasure-retrieval-handoff.md) 与[人工字段实验](experiments/retrieval-results.md)未放行。R9 旧冻结失效，T005c 暂缓。[全量提示探索](../../docs/handoffs/014-llm-retrieval-probe-handoff.md)和[排序复核](experiments/llm-combined-v3-replay.md)只供研究。实验 P5 与产品 Phase 5 是两套编号。[R9–R11](#r9r11-检索与时序)只约束相应分支。 |
