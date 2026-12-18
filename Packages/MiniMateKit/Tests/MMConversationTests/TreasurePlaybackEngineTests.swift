@@ -1817,6 +1817,7 @@ struct TreasurePlaybackEngineTests {
         configurePlayback: (inout TreasurePlaybackDependencies) -> Void = { _ in },
         observeRecorded: (@Sendable (RecordedTurn) -> Void)? = nil,
         useRecordingGate: Bool = false,
+        recorder: TurnRecorder? = nil,
         run: (TreasureScriptedSession, RecordingTTSProvider, EventCollector, RealtimeTextConversationEngine) async throws -> Void
     ) async throws {
         let isEnabled = OSAllocatedUnfairLock(initialState: true)
@@ -1867,6 +1868,7 @@ struct TreasurePlaybackEngineTests {
         if let finalBridge {
             let forward: @Sendable (ConversationRecordingEvent) -> Void = { event in
                 finalBridge.record(event, library: versionCache.withLock { $0 }, store: useRecordingGate ? store : nil)
+                recorder?.enqueue(event)
                 if case .turnFinished(_, let turn) = event { observeRecorded?(turn) }
             }
             if useRecordingGate {
@@ -5764,5 +5766,192 @@ extension TreasurePlaybackEngineTests {
         #expect(items.count == 1)
         #expect(items.first?.body == "牙齿多却不吃饭")
         #expect(items.first?.answer == "梳子")
+    }
+}
+
+// MARK: - 014 Phase 5 personal integration (offline subset of Q3/W3)
+
+extension TreasurePlaybackEngineTests {
+    enum CloseoutCase: CaseIterable, Sendable {
+        case fresh79, replay80, cooling, noSignal, explicitOnly, disabled, named, challenge
+
+        var permission: String? {
+            switch self {
+            case .disabled: "别记这个"
+            case .explicitOnly, .named: "只在我点名时讲"
+            default: nil
+            }
+        }
+
+        var policy: RecallPolicy {
+            switch self {
+            case .explicitOnly, .named: .explicitOnly
+            case .disabled: .disabled
+            default: .automatic
+            }
+        }
+    }
+
+    /// Script model boundaries only. No fixture provides an item ID, a selected
+    /// candidate, or a resolved intent to the host.
+    private actor CloseoutProvider: TreasureFinalProvider {
+        let scenario: CloseoutCase
+        private(set) var requests: [String] = []
+
+        init(_ scenario: CloseoutCase) { self.scenario = scenario }
+
+        func completeJSON(system: String, user: String, timeout: Duration) async throws -> Data {
+            Issue.record("Expected a structured request")
+            throw TextLLMError.timedOut
+        }
+
+        func completeJSON(system: String, user: String, responseSchema: TextLLMJSONSchema?, timeout: Duration) async throws -> Data {
+            let name = responseSchema?.name ?? ""
+            requests.append(name)
+            #expect(responseSchema?.strict == true)
+            switch name {
+            case "memory_final_discovery":
+                return Data(#"{"summary":"用户分享了作品。","facts":[],"obsolete":[],"treasureProbability":94,"confirmedGuesses":[]}"#.utf8)
+            case "treasure_extract":
+                let lines = try #require(JSONSerialization.jsonObject(with: Data(user.utf8)) as? [[String: Any]])
+                #expect(lines.compactMap { $0["turn"] as? Int } == [1, 2])
+                let controls = lines.filter { $0["permissionOnly"] as? Bool == true }
+                #expect(controls.compactMap { $0["text"] as? String } == [scenario.permission].compactMap { $0 })
+                if scenario == .challenge {
+                    return Data(#"{"share":[{"source":"user","kind":"riddle","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"什么布剪不断"}],"hint":[{"turn":2,"quote":"和水有关"}],"answer":[{"turn":2,"quote":"瀑布"}]}]}"#.utf8)
+                }
+                let disabled = scenario == .disabled
+                return Data(#"{"share":[{"source":"user","kind":"joke","complete":true,"risk":"safe","refused":\#(disabled),"withdrawn":false,"limit":"\#(scenario.policy.rawValue)","body":[{"turn":1,"quote":"为什么鸡蛋不能听笑话"},{"turn":2,"quote":"因为会笑裂"}],"hint":[],"answer":[]}]}"#.utf8)
+            case "kq_subject_v1":
+                #expect(user == "为什么鸡蛋不能听笑话？因为会笑裂。")
+                return Data(#"{"subject":"鸡蛋"}"#.utf8)
+            case "kq_query_v1":
+                #expect(user == "再讲一遍那个鸡蛋的笑话")
+                return Data(#"{"query":{"kind":"joke","subject":"鸡蛋","time":null}}"#.utf8)
+            case "treasure_judge_v1":
+                let input = try #require(JSONSerialization.jsonObject(with: Data(user.utf8)) as? [String: String])
+                #expect(input == ["question":"什么布剪不断？", "answer":"瀑布", "userReply":"大瀑布"])
+                return Data(#"{"result":"correct"}"#.utf8)
+            default:
+                Issue.record("Unexpected request")
+                throw TextLLMError.timedOut
+            }
+        }
+    }
+
+    private func collectForCloseout(_ scenario: CloseoutCase, at url: URL,
+                                    clock: TreasureTestClock) async throws -> TreasureItemSnapshot {
+        let db = try MemoryStore(url: url)
+        #expect(try db.treasureSnapshot().items.isEmpty)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let provider = CloseoutProvider(scenario)
+        let service = MemoryMaintenance(store: db, provider: provider, clock: clock, enableLookup: true)
+        var finals: [Task<MaintenanceResult, any Error>] = []
+        let recorder = TurnRecorder(store: db, vendor: "fixture", onCommittedEvent: { event in
+            if case .sessionEnded(let id, _) = event {
+                finals.append(Task { try await bridge.finish(session: id, maintenance: service) })
+            }
+        })
+        let lines = scenario == .challenge
+            ? ["我给你出个谜语，什么布剪不断？", "和水有关，答案是瀑布。"]
+            : ["我给你讲个笑话，为什么鸡蛋不能听笑话？", "因为会笑裂。"]
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            requiresModelRecall: true, configurePlayback: { $0.recordingIdleInterval = 15 },
+            useRecordingGate: true, recorder: recorder) { session, _, collector, _ in
+            try await speak(lines[0], response: "我想想。", session: session, collector: collector)
+            try await speak(lines[1], response: "原来如此。", session: session, collector: collector)
+            // A permission-only turn cannot be used as a punchline.
+            if let command = scenario.permission {
+                try await speak(command, session: session, collector: collector)
+            }
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+            clock.advance(by: 15)
+            try #require(await waitUntil { !finals.isEmpty })
+            let job = try #require(finals.first)
+            let result = try await job.value
+            #expect(result.committed)
+        }
+        try await recorder.flush()
+        #expect(finals.count == 1)
+        let snapshot = try db.treasureSnapshot()
+        try #require(snapshot.items.count == 1 && snapshot.deliveries.isEmpty)
+        let work = snapshot.items[0]
+        let origin = try #require(work.sourceSessionID)
+        let history = try #require(try db.memorySession(id: origin))
+        #expect(history.turns.map(\.userText) == lines)
+        #expect(work.sourceTurnIDs == history.turns.map(\.id))
+        #expect(work.recallPolicy == scenario.policy)
+        #expect(work.createdAt == clock.now)
+        let shouldIndex = scenario != .challenge && scenario != .disabled
+        let expected = ["memory_final_discovery", "treasure_extract"] + (shouldIndex ? ["kq_subject_v1"] : [])
+        #expect(await provider.requests == expected)
+        #expect(work.lookupSubject == (shouldIndex ? "鸡蛋" : nil))
+        return work
+    }
+
+    @Test(arguments: CloseoutCase.allCases)
+    func phase5PersonalCloseout(_ scenario: CloseoutCase) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "phase5-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "closeout.store")
+        let clock = TreasureTestClock()
+        let original = try await collectForCloseout(scenario, at: url, clock: clock)
+        let db = try MemoryStore(url: url)
+        #expect(try db.treasureSnapshot().items == [original])
+        if scenario != .named && scenario != .challenge {
+            clock.advance(by: 14 * 86400 - (scenario == .cooling ? 1 : 0))
+        }
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let provider = CloseoutProvider(scenario)
+        let service = MemoryMaintenance(store: db, provider: provider, clock: clock, enableLookup: true)
+        let flags = InMemoryTreasureSettingsStore(isEnabled: true)
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock,
+            nextBucketSample: { scenario == .fresh79 ? 79 : 80 }, nextSelectionSample: { 0 })
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            requiresModelRecall: true, configurePlayback: { deps in
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.lookup = { id, text in await service.lookupTreasure(text, session: id, bridge: bridge) }
+                deps.quizEnabled = { true }
+                deps.judge = { ticket, guess in
+                    await service.judgeTreasure(ticket, guess: guess, bridge: bridge, settings: flags)
+                }
+                deps.recordQuiz = { ticket, correct in
+                    _ = try? await db.finishTreasureQuiz(ticket, correct: correct, at: clock.now, bridge: bridge, settings: flags)
+                }
+            }, useRecordingGate: true) { session, tts, collector, _ in
+            let current = try #require(bridge.cancellableSession)
+            #expect(current != original.sourceSessionID)
+            let fresh = "小鸭子过河。"
+            switch scenario {
+            case .challenge:
+                try await speak("用我教过的谜语考考我", response: "<cmd:quizMyRiddle>直答。", session: session, collector: collector)
+                try await speak("提示一下", response: "<cmd:quizHint>直答。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences == ["什么布剪不断？", "和水有关"])
+                try await speak("大瀑布", response: "<cmd:quizGuess>直答。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.joined().hasSuffix("猜对啦！答案是瀑布。"))
+                #expect(try db.treasureSnapshot().items.first?.lastChallengeResult?.guessedCorrectly == true)
+                #expect(await provider.requests == ["treasure_judge_v1"])
+            case .named:
+                try await speak("再讲一遍那个鸡蛋的笑话", response: "<cmd:treasureReplay>直答。", session: session, collector: collector)
+                #expect(tts.synthesizedSentences.joined() == original.body)
+                #expect(await provider.requests == ["kq_query_v1"])
+            default:
+                let response = scenario == .noSignal ? fresh : "<cmd:treasure>" + fresh
+                try await speak("来个笑话", response: response, session: session, collector: collector)
+                #expect(tts.synthesizedSentences.joined() == (scenario == .replay80 ? original.body : fresh))
+                #expect(await provider.requests.isEmpty)
+            }
+            let deliveries = try db.treasureSnapshot().deliveries
+            if scenario == .noSignal { #expect(deliveries.isEmpty); return }
+            try #require(deliveries.count == 1)
+            let replay = [.replay80, .named, .challenge].contains(scenario)
+            #expect(deliveries[0].completed)
+            #expect(deliveries[0].source == (replay ? .userRetell : .fresh))
+            #expect(deliveries[0].primaryTreasureID == (replay ? original.id : nil))
+        }
     }
 }

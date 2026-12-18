@@ -63,6 +63,7 @@
 
 | 能力 | 位置 | 复用说明 |
 | :--- | :--- | :--- |
+| 014 跨会话集成复核 | [TreasurePlaybackEngineTests](../Packages/MiniMateKit/Tests/MMConversationTests/TreasurePlaybackEngineTests.swift) | `phase5PersonalCloseout` 从空临时库自动入库，换会话验证普通点播、点名和挑战。见[范围与结论](../specs/014-treasure-box/research.md#phase-5-个人版收口) |
 | 时钟抽象 | `Packages/MiniMateKit/Sources/MMCore/MMCore.swift` | 统一注入 `any MMCore.Clock`（严禁裸写 `any Clock` 冲突 `Swift.Clock`）；测试用可控手动时钟 |
 | 延迟指标采集与 CSV 导出 | `Packages/MiniMateKit/Sources/MMCore/Metrics/LatencyRecorder.swift` | 统一记录 `M_track`/`M_reflex`/`M_feedback` 及 p50/p90/命中率/CSV，禁止重复造百分位统计 |
 | 稳定性压测采样聚合与物理内存工具 | `Packages/MiniMateKit/Sources/MMCore/Metrics/StabilitySessionRecorder.swift` | `StabilitySessionRecorder`（1 Hz FPS/内存/热状态/中断聚合 + Markdown/CSV）与 `ProcessMemory`（`task_vm_info.phys_footprint`） |
