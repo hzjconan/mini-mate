@@ -38,6 +38,20 @@ struct TreasureChallenge: Sendable {
 }
 
 extension TreasurePlaybackDependencies {
+    // 邀请和实际出题使用同一权限、冷却、题面与本地抑制检查。
+    func quizCandidates(_ kind: TreasureKind, mine: Bool, seen: Set<UUID>,
+                        snapshot: TreasureSnapshot, now: Date) async -> [TreasureItemSnapshot] {
+        let scope: TreasureRecallRequest = mine ? .userShared(kind: kind) : .ordinary(kind: kind, forceFresh: false)
+        let allowed = TreasurePolicyHost.filterAllowedCandidates(request: scope, snapshot: snapshot,
+            strategyVersion: capabilities.strategyVersion, now: now)
+        var candidates: [TreasureItemSnapshot] = []
+        for item in allowed where !seen.contains(item.id) &&
+            TreasureChallenge.admits(item, explicit: mine, strategy: capabilities.strategyVersion) {
+            if await controlCoordinator?.isSuppressed(treasureID: item.id) != true { candidates.append(item) }
+        }
+        return candidates
+    }
+
     func quizAnswer(session: UUID, command: AssistantCommand, text: String,
                     current: TreasureChallenge?, now: Date) async -> LookupAnswer {
         let epoch = lookupEpoch()
@@ -70,14 +84,7 @@ extension TreasurePlaybackDependencies {
             let mine = command == .quizMyRiddle || command == .quizMyBrain ||
                 (command == .quizNext && current?.explicitSource == true)
             let seen = current?.seen ?? []
-            let scope: TreasureRecallRequest = mine ? .userShared(kind: kind) : .ordinary(kind: kind, forceFresh: false)
-            let allowed = TreasurePolicyHost.filterAllowedCandidates(request: scope, snapshot: snapshot,
-                strategyVersion: strategy, now: now)
-            var candidates: [TreasureItemSnapshot] = []
-            for item in allowed where !seen.contains(item.id) &&
-                TreasureChallenge.admits(item, explicit: mine, strategy: strategy) {
-                if await controlCoordinator?.isSuppressed(treasureID: item.id) != true { candidates.append(item) }
-            }
+            let candidates = await quizCandidates(kind, mine: mine, seen: seen, snapshot: snapshot, now: now)
             guard active(), version == currentLibraryVersion() else { return closed }
             guard let item = candidates.min(by: {
                 let a = $0.lastUsedAt ?? .distantPast, b = $1.lastUsedAt ?? .distantPast

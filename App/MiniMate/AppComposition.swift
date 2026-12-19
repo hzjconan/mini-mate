@@ -69,6 +69,52 @@ final class AppComposition {
     @ObservationIgnored let treasureSettingsStore: any TreasureSettingsStore
     @ObservationIgnored let treasureCapabilities: TreasureCapabilities
     @ObservationIgnored let finalBridge: TreasureFinalBridge?
+    private struct InvitationPresence: Sendable {
+        var visible = false
+        var face = false
+        var allowed = false
+        var generation: UInt64 = 0
+        #if DEBUG
+        var bypass = false
+        var shorten = false
+        #endif
+    }
+    @ObservationIgnored private let invitationPresence = OSAllocatedUnfairLock(initialState: InvitationPresence())
+    #if DEBUG
+    var invitationBypass = false {
+        didSet { invitationPresence.withLock { [invitationBypass] in $0.bypass = invitationBypass } }
+    }
+    var invitationShorten = false {
+        didSet { invitationPresence.withLock { [invitationShorten] in $0.shorten = invitationShorten } }
+    }
+    let invitationRequestPreview = MemoryRequestPreview()
+    #endif
+
+    func updateInvitationPresence(visible: Bool, face: Bool) {
+        let left = invitationPresence.withLock { state in
+            let wasVisible = state.visible
+            state.visible = visible
+            state.face = visible && face
+            return wasVisible && !visible
+        }
+        if left { invalidateInvitations(clearPreview: false) }
+    }
+
+    func clearInvitationPreview() {
+        invitationPresence.withLock { $0.generation &+= 1 }
+        #if DEBUG
+        invitationRequestPreview.clear()
+        #endif
+    }
+
+    private func invalidateInvitations(clearPreview: Bool = true) {
+        if clearPreview { clearInvitationPreview() }
+        else { invitationPresence.withLock { $0.generation &+= 1 } }
+        for engine in activeTreasureEngines.compactMap(\.value) {
+            Task { await engine.invalidateInvitation() }
+        }
+    }
+
     private static let memoryIdleSeconds: TimeInterval = 15
     private(set) var treasureSettings = TreasureSettingsSnapshot()
     private(set) var finalCollectionEnabled = false
@@ -89,6 +135,8 @@ final class AppComposition {
     }
     private var previewActive = true
     func setTurnPreviewActive(_ active: Bool) {
+        if !active { clearInvitationPreview() }
+        invitationRequestPreview.setEnabled(active)
         previewActive = active
         turnPreview?.setActive(active)
     }
@@ -305,6 +353,7 @@ final class AppComposition {
             let result = try memoryStore.importArchive(archive, at: clock.now)
             #if DEBUG
             memoryRequestPreview.clear()
+            invitationRequestPreview.clear()
             #endif
             memoryRevision &+= 1
             return result
@@ -329,6 +378,7 @@ final class AppComposition {
         try memoryStore.deleteFact(id)
         #if DEBUG
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         turnPreview?.clear()
         #endif
         memoryRevision &+= 1
@@ -340,6 +390,7 @@ final class AppComposition {
         try memoryStore.deleteSummary(id)
         #if DEBUG
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         turnPreview?.clear()
         #endif
         memoryRevision &+= 1
@@ -441,6 +492,7 @@ final class AppComposition {
         try memoryStore.deleteTreasureDelivery(playID: playID, expectedLibraryVersion: expectedLibraryVersion)
         #if DEBUG
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         #endif
         syncTreasureLibraryVersionCache()
         invalidateActiveTreasurePlayback(treasureID: nil, playID: playID)
@@ -452,6 +504,8 @@ final class AppComposition {
     func setTreasureInvitationsAllowed(_ allowed: Bool) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
         try memoryStore.setTreasureInvitationsAllowed(allowed)
+        invitationPresence.withLock { $0.allowed = allowed }
+        if !allowed { invalidateInvitations() }
         syncTreasureLibraryVersionCache()
         treasureRevision &+= 1
     }
@@ -475,9 +529,11 @@ final class AppComposition {
 
     @MainActor
     private func invalidateActiveTreasureGates(reason: String) {
+        invalidateInvitations()
         #if DEBUG
         turnPreview?.clear()
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         #endif
         finalBridge?.invalidate()
         suggestedGagLimit = nil
@@ -507,6 +563,7 @@ final class AppComposition {
     private func cancelPendingTreasureCollection(for sessionID: UUID, batchID: UUID?) {
         #if DEBUG
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         turnPreview?.clear()
         #endif
         finalBridge?.restrict(session: sessionID, limit: .disabled)
@@ -1049,6 +1106,7 @@ final class AppComposition {
     func reloadMemoryProvider() {
         #if DEBUG
         memoryRequestPreview.clear()
+        invitationRequestPreview.clear()
         #endif
         finalBridge?.transferDeferredFinals()
         finalCollectionReady = false
@@ -1507,6 +1565,7 @@ final class AppComposition {
         let isolatedTreasureTurns = OSAllocatedUnfairLock<Set<UUID>>(initialState: [])
         #if DEBUG
         let requestPreview = memoryRequestPreview
+        let invitationChain = invitationRequestPreview
         #endif
         let recordingGroup = UUID()
         let recordingStore = self.memoryStore
@@ -1621,6 +1680,7 @@ final class AppComposition {
                     #if DEBUG
                     if limit == .disabled {
                         requestPreview.clear()
+                        invitationChain.clear()
                         preview?.clear()
                     }
                     #endif
@@ -1636,6 +1696,32 @@ final class AppComposition {
                     let flags = settingsStore.load()
                     return flags.isEnabled && flags.allowsOnlineCollection && finalBridge.allowsGags
                 }
+                let presence = invitationPresence
+                let allowed = (try? store.invitationFrequency()) != nil
+                presence.withLock { $0.allowed = allowed }
+                var invitation = TreasureInvitationDependencies(
+                    visible: { gagEnabled() && presence.withLock { $0.visible && $0.allowed } },
+                    face: { presence.withLock { $0.face } },
+                    frequency: { await MainActor.run { try? store.invitationFrequency() } },
+                    request: { [weak self] turns, activities, quizKinds, authorized in
+                        guard let service = await MainActor.run(body: { self?.memoryMaintenance }),
+                              presence.withLock({ $0.face }) else { return nil }
+                        return await service.invitation(turns, activities: activities, quizKinds: quizKinds, authorized: authorized)
+                    },
+                    record: { date, epoch in
+                        await MainActor.run {
+                            guard gagEnabled(), finalBridge.lookupEpoch == epoch else { return false }
+                            do { try store.recordInvitation(at: date); return true }
+                            catch { return false }
+                        }
+                    })
+                invitation.generation = { presence.withLock { $0.generation } }
+                #if DEBUG
+                invitation.bypass = { presence.withLock { $0.bypass } }
+                invitation.shorten = { presence.withLock { $0.shorten } }
+                invitation.attachPreview(invitationChain)
+                #endif
+                playback.invitation = invitation
                 playback.gagEnabled = gagEnabled
                 playback.recordGag = { key, epoch, date in
                     await MainActor.run {

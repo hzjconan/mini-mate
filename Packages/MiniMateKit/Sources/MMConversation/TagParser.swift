@@ -46,7 +46,7 @@ public struct TagParser: Sendable {
     #endif
     private(set) var gagNumber: Int?
     private(set) var gagFeedback: RecallPolicy?
-    private var sawGag = false
+    private(set) var sawGag = false
     private var tagBuffer: String = ""
     private var pendingMalformedRawTag: String? = nil
     private var pendingMalformedKind: String? = nil

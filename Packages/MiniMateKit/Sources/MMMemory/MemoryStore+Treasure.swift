@@ -1234,6 +1234,27 @@ extension MemoryStore {
         }
     }
 
+    public func invitationFrequency() throws -> TreasureInvitationFrequency {
+        guard try fetchLibraryState()?.invitationsAllowed != false else { throw CancellationError() }
+        let record = try fetchActiveInvitation()
+        return .init(last: record?.lastSpokenAt, day: record?.lastSpokenLocalDay,
+                     count: record?.spokenCount ?? (record?.lastSpokenAt == nil ? 0 : 1))
+    }
+
+    // 独立计数不使同批普通 Final 或收藏的库版本失效。
+    public func recordInvitation(at date: Date) throws {
+        try write {
+            let previous = try invitationFrequency()
+            let day = TreasureInvitationFrequency.localDay(date)
+            let existing = try fetchActiveInvitation()
+            let record = existing ?? TreasureInvitationRecord()
+            if existing == nil { context.insert(record) }
+            record.spokenCount = previous.day == day ? previous.count + 1 : 1
+            record.lastSpokenAt = date
+            record.lastSpokenLocalDay = day
+        }
+    }
+
     public func setTreasureInvitationsAllowed(_ allowed: Bool) throws {
         try write {
             let state = try ensureLibraryStateInTransaction()

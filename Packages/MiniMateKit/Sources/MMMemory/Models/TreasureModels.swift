@@ -285,6 +285,7 @@ final class TreasureInvitationRecord {
     @Attribute(.unique) var key: String
     var lastSpokenAt: Date?
     var lastSpokenLocalDay: String?
+    var spokenCount: Int?
     var pendingTreasureID: UUID?
     var pendingExpiresAt: Date?
     var isConsumed: Bool

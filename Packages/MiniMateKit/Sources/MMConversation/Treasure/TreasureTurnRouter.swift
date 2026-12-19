@@ -4,17 +4,20 @@ import MMCore
 public typealias TreasureIntentRecognizer = @Sendable (TreasureIntentSignalInput) -> TreasureTurnIntent
 
 public struct TreasureRouteContext: Sendable, Equatable {
+    public let invitedKind: TreasureKind?
     public let lastDeliveredKind: TreasureKind?
     public let lastDeliveryUsedStoredSource: Bool
     public let hasRepeatableTreasure: Bool
     public let hasPlayedAudio: Bool
 
     public init(
+        invitedKind: TreasureKind? = nil,
         lastDeliveredKind: TreasureKind? = nil,
         lastDeliveryUsedStoredSource: Bool = false,
         hasRepeatableTreasure: Bool = false,
         hasPlayedAudio: Bool = false
     ) {
+        self.invitedKind = invitedKind
         self.lastDeliveredKind = lastDeliveredKind
         self.lastDeliveryUsedStoredSource = lastDeliveryUsedStoredSource
         self.hasRepeatableTreasure = hasRepeatableTreasure
@@ -86,6 +89,8 @@ public enum DefaultTreasureIntentRecognizer {
     public static func recognize(_ input: TreasureIntentSignalInput) -> TreasureTurnIntent {
         let raw = input.finalTranscript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let normalized = normalize(raw)
+        // 仅已配对的点播标记可继承邀请类别。重播仍用真实交付历史。
+        let fallbackKind = (input.hasCommandTag ? input.invitedKind : nil) ?? input.lastDeliveredKind ?? .joke
         let hasEntertainmentContext = input.lastDeliveredKind != nil
             || input.hasRepeatableTreasure
             || input.hasCommandTag
@@ -131,7 +136,7 @@ public enum DefaultTreasureIntentRecognizer {
 
             // 4. FR-02 明确换新 / "再来一个" / "讲过了"
             if explicitForceFreshTriggers.contains(where: { normalized.contains($0) }) {
-                let kind = detectExplicitKind(in: normalized) ?? input.lastDeliveredKind ?? .joke
+                let kind = detectExplicitKind(in: normalized) ?? fallbackKind
                 return .recall(.ordinary(kind: kind, forceFresh: true))
             }
             if contextualForceFreshTriggers.contains(where: { normalized.contains($0) }) {
@@ -145,8 +150,7 @@ public enum DefaultTreasureIntentRecognizer {
                     return .recall(.ordinary(kind: .joke, forceFresh: true))
                 }
                 if hasEntertainmentContext {
-                    let kind = input.lastDeliveredKind ?? .joke
-                    return .recall(.ordinary(kind: kind, forceFresh: true))
+                    return .recall(.ordinary(kind: fallbackKind, forceFresh: true))
                 }
                 return .none
             }
@@ -159,7 +163,7 @@ public enum DefaultTreasureIntentRecognizer {
 
         // 6. 仅有 <cmd:treasure> 标签时的兜底（未命中用户分享/拒绝/非娱乐排除）
         if input.hasCommandTag {
-            let kind = detectExplicitKind(in: normalized) ?? input.lastDeliveredKind ?? .joke
+            let kind = detectExplicitKind(in: normalized) ?? fallbackKind
             return .recall(.ordinary(kind: kind, forceFresh: input.lastDeliveryUsedStoredSource))
         }
 
@@ -521,6 +525,7 @@ public struct TreasureTurnSignalRouter: Sendable {
             TreasureIntentSignalInput(
                 finalTranscript: text,
                 hasCommandTag: hasCommandTag,
+                invitedKind: context.invitedKind,
                 lastDeliveredKind: context.lastDeliveredKind,
                 lastDeliveryUsedStoredSource: context.lastDeliveryUsedStoredSource,
                 hasRepeatableTreasure: context.hasRepeatableTreasure
@@ -599,6 +604,7 @@ public struct TreasureTurnSignalRouter: Sendable {
             TreasureIntentSignalInput(
                 finalTranscript: finalTranscript,
                 hasCommandTag: true,
+                invitedKind: context.invitedKind,
                 lastDeliveredKind: context.lastDeliveredKind,
                 lastDeliveryUsedStoredSource: context.lastDeliveryUsedStoredSource,
                 hasRepeatableTreasure: context.hasRepeatableTreasure

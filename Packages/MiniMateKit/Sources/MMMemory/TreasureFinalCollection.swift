@@ -190,16 +190,19 @@ package final class TreasureFinalCollection {
         var numbers: [Int] = []
         var fragments: [TreasureTurnFragment] = []
         var previous: UInt64 = 0
+        var previousIndex = -1
         let positions = Dictionary(uniqueKeysWithValues: snapshot.turns.enumerated().map { ($1.id, $0) })
         for event in approved {
             guard event.sessionID == session, event.generation > previous,
                   event.connection == first.connection, strategy.acceptsInterruption(of: event), !event.exclusive, event.canCollect,
                   case .finished(let text, true) = event.phase,
                   let index = positions[event.turnID],
-                  index >= (numbers.last ?? 0) else { return nil }
+                  index > previousIndex else { return nil }
             let turn = snapshot.turns[index]
             guard turn.wasInterrupted == event.interrupted, turn.startedAt <= event.time, event.time <= turn.endedAt,
                   text.utf8.elementsEqual(turn.userText.utf8) else { return nil }
+            // Validate every event in snapshot order, including blank and over-budget turns.
+            previousIndex = index
             previous = event.generation
             guard index < input.turns.count else { continue }
             let visible = input.turns[index].userText
@@ -337,13 +340,28 @@ package final class TreasureFinalCollection {
                 stage = .invalidated
                 return
             }
-            guard let batch = TreasureIndependent.bindConfirmations(data, turns: input.snapshot.turns,
-                batch: selection.batch, clipped: clippedTurnID) else {
-                stage = .evidenceMismatch
-                #if DEBUG
-                evidenceIssue = "猜测未通过安全检查，或题面到确认之间的轮次不完整"
-                #endif
-                return
+            var batch = selection.batch
+            if !coldStart, let evidence = TreasureIndependent.GuessInput(turns: input.snapshot.turns,
+                batch: batch, approved: approved, clipped: clippedTurnID, breaks: Set(permissions.map(\.after))) {
+                let reply: Data
+                do {
+                    reply = try await extraction.request(user: evidence.user, provider: provider, clock: clock,
+                        system: TreasureIndependent.guessPrompt, schema: TreasureIndependent.guessSchema,
+                        deadline: deadline, valid: valid)
+                } catch {
+                    stage = valid() ? .extractionFailed : .invalidated
+                    return
+                }
+                guard valid() else { stage = .invalidated; return }
+                guard let bound = TreasureIndependent.bindConfirmations(reply, turns: input.snapshot.turns,
+                    batch: batch, input: evidence, unique: uniqueKeys) else {
+                    stage = .evidenceMismatch
+                    #if DEBUG
+                    evidenceIssue = "猜谜确认结构、安全或轮次证据不符"
+                    #endif
+                    return
+                }
+                batch = bound
             }
             let reader: @MainActor @Sendable () -> TreasureCollectionGuardState = { [state] in
                 .init(isFeatureEnabled: valid(), userLimit: state.userLimit, versionStamp: stamp)

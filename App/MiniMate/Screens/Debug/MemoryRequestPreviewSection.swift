@@ -2,8 +2,34 @@
 import SwiftUI
 import MMCore
 
+struct LatestInvitationPreview: View {
+    let preview: MemoryRequestPreview
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            if scenePhase == .active, let id = preview.latestID, let batch = preview.batch(id: id) {
+                NavigationLink {
+                    MemoryBatchPreview(preview: preview, id: id, invitation: true)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("邀请链路 · " + batch.result)
+                        if let message = batch.invitationMessage {
+                            Text(verbatim: "最近意愿 · " + message).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .privacySensitive()
+            } else {
+                Text("等待自然空闲").foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct MemoryRequestPreviewSection: View {
     let preview: MemoryRequestPreview
+    var invitation = false
     @Environment(\.scenePhase) private var scenePhase
     // Each link must be a separate List row. A TimelineView around the entire
     // stack of links made a single tap activate the wrong batch in SwiftUI.
@@ -21,15 +47,15 @@ struct MemoryRequestPreviewSection: View {
         Section {
             if scenePhase == .active {
                 if rows.isEmpty {
-                    Text("等待下一次整理").foregroundStyle(.secondary)
+                    Text(invitation ? "等待下一次自然空闲" : "等待下一次整理").foregroundStyle(.secondary)
                 }
                 ForEach(rows) { row in
                     NavigationLink {
-                        MemoryBatchPreview(preview: preview, id: row.id)
+                        MemoryBatchPreview(preview: preview, id: row.id, invitation: invitation)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(row.kind == "rolling" ? "滚动整理" : "最终整理")
+                                Text(invitation ? "主动邀请" : row.kind == "rolling" ? "滚动整理" : "最终整理")
                                 Text(row.started, style: .time)
                                 Spacer()
                                 Text("\(row.count) 次请求")
@@ -40,22 +66,25 @@ struct MemoryRequestPreviewSection: View {
                     }
                     .privacySensitive()
                 }
-                Button("清空整理预览", role: .destructive) {
+                Button(invitation ? "清空邀请预览" : "清空整理预览", role: .destructive) {
                     preview.clear()
                     rows = []
                 }
             }
         } header: {
-            Text("整理链路")
+            Text(invitation ? "邀请链路" : "整理链路")
         } footer: {
-            Text("前台自动记录整理请求和响应，可能包含已知事实、对话、作品和谜底。最近 10 批保留在本机内存中。退到后台即清空，不写入日志或导出。")
+            Text(invitation
+                 ? "仅前台保留最近 10 次评估，可能含对话原文。离开形象页会撤销待播邀请，清空预览不影响邀请。退后台即清空，不写入日志或导出。"
+                 : "前台自动记录整理请求和响应，可能包含已知事实、对话、作品和谜底。最近 10 批保留在本机内存中。退到后台即清空，不写入日志或导出。")
         }
         .task(id: scenePhase) {
             guard scenePhase == .active else { rows = []; return }
             while !Task.isCancelled {
                 // Never retain request or response bodies in view state.
                 let next = preview.batches.map {
-                    Row(id: $0.id, kind: $0.kind, started: $0.started, count: $0.steps.count, result: $0.result)
+                    Row(id: $0.id, kind: $0.kind, started: $0.started, count: $0.steps.count,
+                        result: $0.invitationMessage == nil ? $0.result : "已生成 · " + $0.result)
                 }
                 if rows != next { rows = next }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -67,6 +96,7 @@ struct MemoryRequestPreviewSection: View {
 struct MemoryBatchPreview: View {
     let preview: MemoryRequestPreview
     let id: UUID
+    var invitation = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -80,6 +110,13 @@ struct MemoryBatchPreview: View {
                         Text(batch.result).font(.headline)
                         Text("\(batch.started.formatted(date: .numeric, time: .standard)) · 会话 \(batch.session.uuidString.prefix(6))")
                             .font(.footnote).foregroundStyle(.secondary)
+                        if invitation {
+                            if let message = batch.invitationMessage {
+                                Text(verbatim: message).textSelection(.enabled)
+                            }
+                            Text(batch.events.joined(separator: " → ")).font(.subheadline)
+                            if batch.steps.isEmpty { Text("尚无模型请求").foregroundStyle(.secondary) }
+                        }
                         ForEach(Array(batch.steps.enumerated()), id: \.element.id) { index, step in
                             GroupBox {
                                 VStack(alignment: .leading, spacing: 12) {
@@ -112,7 +149,7 @@ struct MemoryBatchPreview: View {
                 ContentUnavailableView("该批预览已清除", systemImage: "doc")
             }
         }
-        .navigationTitle("整理详情")
+        .navigationTitle(invitation ? "邀请详情" : "整理详情")
         .navigationBarTitleDisplayMode(.inline)
     }
 

@@ -88,7 +88,13 @@ final class AvatarScene {
     }
     /// 调试选项：主界面底部语音状态胶囊，默认关闭。
     var showConversationStatusCapsule: Bool = false
-    private(set) var isFaceTracked: Bool = false
+    private(set) var isFaceTracked: Bool = false {
+        didSet { if oldValue != isFaceTracked { syncInvitationPresence() } }
+    }
+
+    private func syncInvitationPresence() {
+        composition?.updateInvitationPresence(visible: isAvatarScreenVisible && isSceneActive, face: isFaceTracked)
+    }
     private(set) var isLookingAtScreen: Bool = false
     private(set) var latestFacePosition: SIMD3<Float>?
     private(set) var latestFaceSignals: FaceSignals = FaceSignals()
@@ -613,6 +619,8 @@ final class AvatarScene {
         lastAppliedPowerProfile = nil
         stopPowerDiagnosticsPolling()
         let backgroundGeneration = sceneLifecycle.enterBackground()
+        composition?.clearInvitationPreview()
+        syncInvitationPresence()
         photoFlowCoordinator.sendControl(.interrupted)
         setIdleTimerDisabled(false)
         #if DEBUG
@@ -673,6 +681,7 @@ final class AvatarScene {
     func handleForeground() async {
         let wasBackgrounded = !sceneLifecycle.isActive
         sceneLifecycle.enterForeground()
+        syncInvitationPresence()
         if wasBackgrounded {
             let foregroundNow = clock.now.timeIntervalSinceReferenceDate
             presenceTierPolicy.reset(at: foregroundNow)
@@ -1190,6 +1199,7 @@ final class AvatarScene {
     func handleScreenAppear() {
         let wasVisible = isAvatarScreenVisible
         isAvatarScreenVisible = true
+        syncInvitationPresence()
         let now = clock.now.timeIntervalSinceReferenceDate
         if !wasVisible {
             firstGreetingFailureCount = 0
@@ -1209,6 +1219,7 @@ final class AvatarScene {
 
     func handleScreenDisappear() {
         isAvatarScreenVisible = false
+        syncInvitationPresence()
         wakeLatencyTracker.reset()
         if !isDebugPanelPresented {
             brightnessController.restoreAndDetach()
@@ -1495,6 +1506,7 @@ final class AvatarScene {
         }
 
         conversationEngine = engine
+        syncInvitationPresence()
         turnRecorder = recorder
         photoFlowCoordinator.attachConversationAudio(
             audioIO: built.audioIO,

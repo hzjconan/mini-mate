@@ -1,12 +1,16 @@
 # Data Model · 百宝箱
 
+## 个人版主动邀请
+
+TreasureInvitationRecord 沿用 active 键和 lastSpokenAt、lastSpokenLocalDay，新增可空 spokenCount。旧记录有首音无次数按一次处理。首音按本地公历日期累加，跨日从一次开始。旧待兑现字段不参与。最近连续三轮、活动清单、指令及回应窗口仅在当前连接内存中使用。
+
 ## 个人版日常接梗
 
 TreasureRecord 新增可空 gag 与 lastGagUsedAt。旧库为空，不补传。原作提交后，笑话联合主体提取梗点，脑筋急转弯单件提取梗点。仅写通过校验的派生字段，库版本、修订、时间、来源和权限保持不变。梗点建议 20 字，最多 30 字。梗无效仅弃梗，原文与答题证据不改。修订清空，删除随作品删除。
 
 ## 5F 库存挑战
 
-等猜状态限当前语音连接，保留题目 ID、修订、当前类型、授权代次、已出题目、是否已提示和已确认猜错状态。重新读取获准题目。既有 lastChallengeResult 保存用户的判题结果和时间，不写用户猜测全文。用户出题时 confirmedGuesses 仅作本批临时佐证，用 questionTurn、guessTurn、confirmTurn 引用原对话轮号并要求每项含答案的风险结论。保存题面、可选提示、最终猜测和用户确认的去重轮次 ID。摘录只含用户原话。
+等猜状态限当前语音连接，保留题目 ID、修订、当前类型、授权代次、已出题目、是否已提示和已确认猜错状态。重新读取获准题目。既有 lastChallengeResult 保存用户的判题结果和时间，不写用户猜测全文。用户出题时，实时批次独立猜谜确认的唯一根字段 confirmedGuesses 仅作本批临时佐证（空数组表示无确认）。每项 guesses 仅一条原文答案，confirmation 是完整用户确认语，risk 必须是 safe，用 questionTurn、guessTurn、confirmTurn 引用原对话轮号并要求每项含答案的风险结论。保存题面、可选提示、最终猜测和用户确认的去重轮次 ID。摘录只含用户原话。
 
 ## 5E 列举和来源点播
 

@@ -48,6 +48,7 @@ public struct TreasureToolSignal: Sendable, Equatable {
 public struct TreasureIntentSignalInput: Sendable, Equatable {
     public let finalTranscript: String?
     public let hasCommandTag: Bool
+    public let invitedKind: TreasureKind?
     public let lastDeliveredKind: TreasureKind?
     public let lastDeliveryUsedStoredSource: Bool
     public let hasRepeatableTreasure: Bool
@@ -55,12 +56,14 @@ public struct TreasureIntentSignalInput: Sendable, Equatable {
     public init(
         finalTranscript: String?,
         hasCommandTag: Bool = false,
+        invitedKind: TreasureKind? = nil,
         lastDeliveredKind: TreasureKind? = nil,
         lastDeliveryUsedStoredSource: Bool = false,
         hasRepeatableTreasure: Bool = false
     ) {
         self.finalTranscript = finalTranscript
         self.hasCommandTag = hasCommandTag
+        self.invitedKind = invitedKind
         self.lastDeliveredKind = lastDeliveredKind
         self.lastDeliveryUsedStoredSource = lastDeliveryUsedStoredSource
         self.hasRepeatableTreasure = hasRepeatableTreasure

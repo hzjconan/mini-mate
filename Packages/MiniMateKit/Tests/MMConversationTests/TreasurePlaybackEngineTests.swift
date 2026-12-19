@@ -4538,7 +4538,10 @@ private actor FinalEngineProvider: TreasureFinalProvider {
         #expect(responseSchema?.strict == true)
         payloads.append(user)
         if let scope {
-            if requests == 1 { return Data(#"{"summary":"分享","facts":[],"obsolete":[],"treasureProbability":90}"#.utf8) }
+            if responseSchema?.name == "treasure_guess_confirmation" {
+                return Data(#"{"confirmedGuesses":[]}"#.utf8)
+            }
+            if responseSchema?.name == "memory_final_discovery" { return Data(#"{"summary":"分享","facts":[],"obsolete":[],"treasureProbability":90}"#.utf8) }
             if let emptyProposal { return Data(#"{"share":\#(emptyProposal)}"#.utf8) }
             let shares = zip(works, [scope, RecallPolicy.automatic]).enumerated().map { index, work in
                 #"{"kind":"story","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"\#(work.1.rawValue)","body":[{"turn":\#(index + 1),"quote":"\#(work.0)"}],"hint":[],"answer":[]}"#
@@ -4668,7 +4671,7 @@ extension TreasurePlaybackEngineTests {
             try #require(finals.count == 1)
             #expect(try await finals[0].value.committed)
             #expect(log.withLock { $0.count } == 4)
-            #expect(await provider.requests == 2)
+            #expect(await provider.requests == 3)
             return
         }
         try #require(await waitUntil { log.withLock { $0.count } == 4 })
@@ -4697,7 +4700,7 @@ extension TreasurePlaybackEngineTests {
         let first = try #require(finals.first)
         #expect(try await first.value.committed)
         let before = await provider.requests
-        #expect(before == (scenario == "disabled" ? 1 : 2))
+        #expect(before == (scenario == "disabled" ? 1 : 3))
         let snapshot = try db.treasureSnapshot()
         #expect(snapshot.items.count == (scenario == "disabled" ? 0 : 2))
         #expect(snapshot.items.allSatisfy { $0.recallPolicy == .automatic })
@@ -5236,16 +5239,22 @@ extension TreasurePlaybackEngineTests {
             }
             if let control {
                 let calls = await provider.payloads
-                try #require(calls.count == 2)
+                let adjacent = [.before, .scopeBefore].contains(scenario)
+                try #require(calls.count == (adjacent ? 3 : 2))
+                if adjacent {
+                    #expect(!calls[1].contains(control))
+                    #expect(calls[1].contains("#1 助手：我猜是怕碎。"))
+                }
+                let extraction = try #require(calls.last)
                 #expect(!calls[0].contains(control))
                 struct Line: Decodable { let text: String; let turn: Int?; let permissionOnly: Bool? }
-                let sent = try JSONDecoder().decode([Line].self, from: Data(calls[1].utf8))
+                let sent = try JSONDecoder().decode([Line].self, from: Data(extraction.utf8))
                 #expect(sent.map(\.text) == spoken)
                 #expect(sent.allSatisfy { $0.turn == nil ? $0.permissionOnly == true : $0.permissionOnly == nil })
                 #expect(sent.filter { $0.turn != nil }.map(\.text) == originals)
                 #expect(sent.compactMap(\.turn) == [1, 2])
-                #expect(await provider.requests == 2)
-                #expect(!calls[1].contains("我猜"))
+                #expect(await provider.requests == calls.count)
+                #expect(!extraction.contains("我猜"))
                 let items = try store.treasureSnapshot().items
                 if let empty {
                     #expect(items.isEmpty)
@@ -5735,7 +5744,10 @@ extension TreasurePlaybackEngineTests {
 
         func completeJSON(system: String, user: String, responseSchema: TextLLMJSONSchema?, timeout: Duration) async throws -> Data {
             requests.append(user)
-            if requests.count == 1 {
+            if responseSchema?.name == "treasure_guess_confirmation" {
+                return Data(#"{"confirmedGuesses":[]}"#.utf8)
+            }
+            if responseSchema?.name == "memory_final_discovery" {
                 return Data(#"{"summary":"一次分享","facts":[],"obsolete":[],"treasureProbability":90}"#.utf8)
             }
             return Data(#"{"share":[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":2,"quote":"牙齿多却不吃饭"}],"hint":[],"answer":[{"turn":\#(count),"quote":"梳子"}]}]}"#.utf8)
@@ -5811,12 +5823,15 @@ extension TreasurePlaybackEngineTests {
             #expect(await waitUntil { collector.events.contains(.assistantSpeechInterrupted(.userBargeIn)) })
         }
         let requests = await provider.requests
-        try #require(requests.count == 2)
+        try #require(requests.count == 3)
+        #expect(requests[1].contains("助手回复"))
+        #expect(requests[1].contains("牙齿多却不吃饭") == !cut)
+        #expect(!requests[1].contains("让我好好想想"))
         struct Line: Decodable { let turn: Int; let text: String }
-        let sent = try JSONDecoder().decode([Line].self, from: Data(requests[1].utf8))
+        let sent = try JSONDecoder().decode([Line].self, from: Data(requests[2].utf8))
         #expect(sent.map(\.text) == lines)
         #expect(sent.map(\.turn) == Array(1...lines.count))
-        #expect(!requests[1].contains("助手回复"))
+        #expect(!requests[2].contains("助手回复"))
         let items = try store.treasureSnapshot().items
         #expect(items.count == 1)
         #expect(items.first?.body == "牙齿多却不吃饭")
@@ -5870,7 +5885,12 @@ extension TreasurePlaybackEngineTests {
             #expect(responseSchema?.strict == true)
             switch name {
             case "memory_final_discovery":
-                return Data(#"{"summary":"用户分享了作品。","facts":[],"obsolete":[],"treasureProbability":94,"confirmedGuesses":[]}"#.utf8)
+                return Data(#"{"summary":"用户分享了作品。","facts":[],"obsolete":[],"treasureProbability":94}"#.utf8)
+            case "treasure_guess_confirmation":
+                #expect(user.contains("#1 助手：我想想。"))
+                #expect(!user.contains("原来如此。"))
+                if let command = scenario.permission { #expect(!user.contains(command)) }
+                return Data(#"{"confirmedGuesses":[]}"#.utf8)
             case "treasure_extract":
                 let lines = try #require(JSONSerialization.jsonObject(with: Data(user.utf8)) as? [[String: Any]])
                 #expect(lines.compactMap { $0["turn"] as? Int } == [1, 2])
@@ -5958,7 +5978,7 @@ extension TreasurePlaybackEngineTests {
         #expect(work.recallPolicy == scenario.policy)
         #expect(work.createdAt == clock.now)
         let shouldIndex = scenario != .challenge && scenario != .disabled
-        let expected = ["memory_final_discovery", "treasure_extract"] + (shouldIndex ? ["treasure_joke_v1"] : [])
+        let expected = ["memory_final_discovery", "treasure_guess_confirmation", "treasure_extract"] + (shouldIndex ? ["treasure_joke_v1"] : [])
         #expect(await provider.requests == expected)
         #expect(work.lookupSubject == (shouldIndex ? "鸡蛋" : nil))
         return work
@@ -6351,5 +6371,365 @@ extension TreasurePlaybackEngineTests {
         await coordinator.startSession(id, expectedEpoch: control.startSession(id))
         _ = await coordinator.handle(.explicitOnly(cue: nil, explicitTargetID: item.id))
         #expect(await coordinator.isSuppressed(treasureID: item.id))
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test(arguments: ["reply", "silence", "timeout", "speech", "away", "none", "sad", "muted",
+                      "hidden", "quota", "disabled", "limit", "revoked", "lostFace", "returnFace", "failedAck",
+                      "emptyAudio", "muteDuringAck", "stopDuringAck", "barge", "preAudioLoss",
+                      "microphone", "disabledAck", "reentered", "writeFailure"])
+    func TreasureInvitationEngine(_ scenario: String) async throws {
+        let db = try MemoryStore(inMemory: true)
+        let clock = TreasureTestClock()
+        let visible = OSAllocatedUnfairLock(initialState: scenario != "hidden")
+        let presence = OSAllocatedUnfairLock(initialState: UInt64(0))
+        let postSynthesis = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        let face = OSAllocatedUnfairLock(initialState: scenario != "away")
+        let epoch = OSAllocatedUnfairLock(initialState: UInt64(1))
+        let requests = OSAllocatedUnfairLock(initialState: [[TreasureInvitation.Turn]]())
+        let played = OSAllocatedUnfairLock(initialState: [Date]())
+        var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
+            versionCache: .init(initialState: 0), capabilities: .disabledBaseline(clock: clock),
+            listening: { _ in .ordinary }, finalCollectionActive: { _ in true })
+        deps.lookupEpoch = { epoch.withLock { $0 } }
+        deps.recordingIdleInterval = 15
+        if scenario == "limit" { deps.recordingCharacterLimit = { 500 } }
+        var invitation = TreasureInvitationDependencies(visible: { visible.withLock { $0 } },
+            face: {
+                if let n = postSynthesis.withLock({ count -> Int? in
+                    guard let previous = count else { return nil }
+                    count = previous + 1
+                    return previous
+                }) { return n == 0 }
+                return face.withLock { $0 }
+            }, frequency: {
+                if scenario == "disabled" { return nil }
+                return .init(last: scenario == "quota" ? clock.now : nil, day: nil, count: 0)
+            }, request: { turns, choices, quizKinds, authorized in
+                #expect(authorized())
+                #expect(choices == [.joke, .story, .listen, .beChallenged])
+                #expect(quizKinds.isEmpty)
+                requests.withLock { $0.append(turns) }
+                if scenario == "none" { return nil }
+                return TreasureInvitation.parse(Data(#"{"type":"listen","message":"能讲给我听吗？"}"#.utf8), activities: choices)
+            }, record: { date, _ in played.withLock { $0.append(date) }; return scenario != "writeFailure" })
+        invitation.generation = { presence.withLock { $0 } }
+        invitation.delay = { 10 }
+        #if DEBUG
+        let chain = MemoryRequestPreview()
+        invitation.attachPreview(chain) { $0 }
+        #endif
+        deps.invitation = invitation
+        let session = TreasureScriptedSession()
+        let events = OSAllocatedUnfairLock(initialState: [ConversationRecordingEvent]())
+        let audio = FakeAudioIO(simulatedPlaybackDelay: scenario == "barge" ? .seconds(2) : .zero, clock: clock)
+        #if DEBUG
+        let preview = ConversationTurnPreview()
+        deps.turnPreview = preview
+        #endif
+        let tts = RecordingTTSProvider(silentSentence: scenario == "emptyAudio" ? "能讲给我听吗？" : nil)
+        if scenario == "preAudioLoss" {
+            tts.setOnSynthesize { text in
+                if text == "能讲给我听吗？" { postSynthesis.withLock { $0 = 0 } }
+            }
+        }
+        let engine = RealtimeTextConversationEngine(
+            audioIO: audio, sessionFactory: { session },
+            ttsProvider: tts, clock: clock,
+            onRecordingEvent: { event in events.withLock { $0.append(event) } }, treasurePlayback: deps)
+        let collector = EventCollector()
+        let listener = Task { for await event in engine.events { collector.append(event) } }
+        defer { listener.cancel() }
+        try await engine.start(context: SessionContext(persona: makeTestPersona()))
+        clock.advance(by: 100)
+        #expect(requests.withLock { $0.isEmpty })
+        session.emit(.speechStarted)
+        session.emit(.speechEnded)
+        session.emit(.userTranscript(scenario == "limit" ? String(repeating: "云", count: 500) : "我有趣事", isFinal: true))
+        session.emit(.textDelta(scenario == "sad" ? "<user:sad><emo:gentle>好的。" : "<user:happy><emo:playful>好呀。"))
+        session.emit(.responseDone)
+        if scenario == "barge" {
+            try #require(await waitUntil { audio.playbackWaiterCount > 0 && clock.hasSleeper(after: 2) })
+            clock.advance(by: 2)
+        }
+        try #require(await waitUntil { collector.speechEndedCount == 1 })
+        if scenario == "muted" { engine.setMuted(true) }
+        if !["limit", "muted"].contains(scenario) {
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+        }
+        clock.advance(by: 15)
+        if ["limit", "muted", "sad", "away", "hidden", "disabled", "quota", "none"].contains(scenario) {
+            #if DEBUG
+            if scenario == "quota" {
+                try #require(await waitUntil { chain.batches.first?.result == "未通过频率限制" })
+                #expect(chain.batches.first?.steps.isEmpty == true)
+            }
+            #endif
+            if scenario == "none" { try #require(await waitUntil { requests.withLock { $0.count == 1 } }) }
+            if scenario != "muted" { try #require(await waitUntil { events.withLock { $0.count >= 3 } }) }
+            await engine.stop()
+            #expect(requests.withLock { $0.count } == (scenario == "none" ? 1 : 0))
+            #expect(played.withLock { $0.isEmpty })
+            return
+        }
+        try #require(await waitUntil { clock.hasSleeper(after: 10) })
+        #expect(requests.withLock { $0.first?.first?.user } == "我有趣事")
+        if scenario == "revoked" { epoch.withLock { $0 += 1 } }
+        if scenario == "lostFace" || scenario == "returnFace" { face.withLock { $0 = false } }
+        if scenario == "returnFace" { face.withLock { $0 = true } }
+        session.delayUpdate()
+        clock.advance(by: 10)
+        if ["lostFace", "revoked"].contains(scenario) {
+            await engine.stop()
+            #expect(!session.waitingForUpdate)
+            #expect(played.withLock { $0.isEmpty })
+            return
+        }
+        try #require(await waitUntil { session.waitingForUpdate && clock.hasSleeper(after: 3) })
+        #expect(played.withLock { $0.isEmpty })
+        if scenario == "timeout" {
+            clock.advance(by: 3)
+            try #require(await waitUntil { !session.quizInstructions.isEmpty })
+        }
+        if scenario == "speech" {
+            try await speak("还有呢", response: "嗯。", session: session, collector: collector)
+        }
+        if scenario == "muteDuringAck" {
+            engine.setMuted(true)
+            try #require(await waitUntil { session.closeCount > 0 })
+        }
+        if scenario == "stopDuringAck" { await engine.stop() }
+        if scenario == "disabledAck" {
+            visible.withLock { $0 = false }
+            await engine.invalidateInvitation()
+            #if DEBUG
+            #expect(chain.batches.first?.invitationMessage == "能讲给我听吗？")
+            #expect(chain.batches.first?.result == "状态失效")
+            #endif
+        }
+        if scenario == "reentered" { presence.withLock { $0 += 1 } }
+        func sendMicrophoneSpeech() {
+            let samples = (0..<320).map { Int16(sin(2 * Double.pi * 440 * Double($0) / 16000) * 5000) }
+            for index in 0..<12 {
+                audio.emitInput(AudioChunk(samples: samples, sampleRate: 16000, hostTime: UInt64(index)))
+            }
+        }
+        if scenario == "microphone" {
+            sendMicrophoneSpeech()
+            try #require(await waitUntil { collector.events.filter { $0 == .userSpeechStarted }.count >= 2 })
+        }
+        session.finishDelayedUpdate(success: scenario != "failedAck")
+        if scenario == "preAudioLoss" {
+            let cancelled = await waitUntil { postSynthesis.withLock { ($0 ?? 0) >= 2 }
+                && session.quizInstructions.last?.contains("能讲给我听吗") == false }
+            #expect(cancelled)
+            #expect(played.withLock { $0.isEmpty })
+            #expect(audio.enqueuedItems.count == 1)
+            let before = collector.events.filter { $0 == .userSpeechStarted }.count
+            sendMicrophoneSpeech()
+            #expect(await waitUntil { collector.events.filter { $0 == .userSpeechStarted }.count > before })
+            let stopped = OSAllocatedUnfairLock(initialState: false)
+            let cleanup = Task { await engine.stop(); stopped.withLock { $0 = true } }
+            #expect(await waitUntil { stopped.withLock { $0 } })
+            cleanup.cancel()
+            return
+        }
+        if ["muteDuringAck", "stopDuringAck"].contains(scenario) {
+            await engine.stop()
+            #expect(played.withLock { $0.isEmpty })
+            return
+        }
+        if ["timeout", "speech", "failedAck", "emptyAudio", "microphone", "disabledAck", "reentered"].contains(scenario) {
+            try #require(await waitUntil { session.quizInstructions.contains { !$0.contains("能讲给我听吗") } })
+            await engine.stop()
+            #expect(played.withLock { $0.isEmpty })
+            return
+        }
+        if scenario == "barge" {
+            try #require(await waitUntil { audio.playbackWaiterCount > 0 && played.withLock { $0.count == 1 } })
+            #expect(audio.enqueuedItems.last?.interruptible == true)
+            #expect(played.withLock { $0.first?.timeIntervalSince1970 } == audio.enqueuedItems.last?.enqueuedAt)
+            let before = audio.flushCount
+            session.emit(.speechStarted)
+            try #require(await waitUntil { audio.flushCount > before && session.quizInstructions.last?.contains("能讲给我听吗") == false })
+            #expect(played.withLock { $0.count } == 1)
+            await engine.stop()
+            return
+        }
+        try #require(await waitUntil { collector.speechEndedCount == 2 && clock.hasSleeper(after: 10) })
+        #expect(session.quizInstructions.last?.contains("能讲给我听吗") == true)
+        #expect(events.withLock { $0.count } == 3)
+        if scenario == "reply" {
+            try await speak("好啊", response: "我听着呢。", session: session, collector: collector)
+            #if DEBUG
+            let id = try #require(events.withLock { log in
+                log.compactMap { event -> UUID? in
+                    if case .turnFinished(_, let turn) = event { return turn.id }
+                    return nil
+                }.last
+            })
+            #expect(preview.turn(id)?.context?.dynamic.contains("能讲给我听吗") == true)
+            #expect(preview.turn(id)?.unconfirmed == false)
+            #endif
+        } else {
+            clock.advance(by: 10)
+        }
+        try #require(await waitUntil { session.quizInstructions.last?.contains("能讲给我听吗") == false })
+        #expect(played.withLock { $0.count } == 1)
+        if scenario == "writeFailure" {
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.userTranscript("还有呢", isFinal: true))
+            session.emit(.textDelta("<user:calm><emo:gentle>继续呀。"))
+            session.emit(.responseDone)
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+            clock.advance(by: 15)
+            try #require(await waitUntil { events.withLock { $0.count == 6 } })
+        }
+        await engine.stop()
+        #expect(requests.withLock { $0.count } == 1)
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test(arguments: ["new", "recent", "cooldown", "leak", "brain", "riddle", "both",
+                      "story", "empty", "switchKind", "unmarked", "expired", "partialTitle", "fullTitle",
+                      "explicitFresh", "contextFresh", "switchJoke", "freshJoke", "freshUnmarked", "declineJoke"])
+    func TreasureInvitationHandoff(_ scenario: String) async throws {
+        let clock = TreasureTestClock()
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("fixture.store")
+        let control = scenario.hasSuffix("Title")
+        if control { _ = try await collectForCloseout(.replay80, at: url, clock: clock, includeGag: true) }
+        let db = try MemoryStore(url: url)
+        let past = clock.now - 30 * 86400
+        let key = fixedUUID(73)
+        if control {
+            _ = try seedJokeItem(in: db, id: key, assessmentStrategyVersion: bridge.strategyVersion, at: past)
+        }
+        let invalid = ["new", "recent", "cooldown", "leak"].contains(scenario)
+        let quiz = invalid || ["brain", "riddle", "both"].contains(scenario)
+        if !control && scenario != "empty" {
+            let kinds: [TreasureKind] = scenario == "both" ? [.riddle, .brainTeaser] :
+                [quiz ? (scenario == "brain" ? .brainTeaser : .riddle) : .story]
+            for (index, kind) in kinds.enumerated() {
+                let body = scenario == "leak" ? "这个谜底是梳子。" : "合成作品哨兵第\(index)条。"
+                let id = fixedUUID(UInt8(73 + index))
+                _ = try db.saveTreasure(.init(id: id, kind: kind, title: "合成作品\(index)", body: body,
+                    answer: quiz ? "梳子" : nil, recallPolicy: .automatic,
+                    sourceSessionID: fixedUUID(240), sourceTurnIDs: [id], sourceExcerpt: body,
+                    assessmentStrategyVersion: bridge.strategyVersion),
+                    expectedLibraryVersion: nil, at: scenario == "new" ? clock.now : past)
+            }
+            if ["recent", "cooldown"].contains(scenario) {
+                let used = scenario == "recent" ? past + 3600 : clock.now - 3600
+                _ = try db.recordTreasureDelivery(.init(playID: fixedUUID(82), kind: .riddle, source: .userRetell,
+                    primaryTreasureID: key, sourceRefs: [.init(treasureID: key, revision: 1)],
+                    structureKey: "riddle", contentHash: "riddle", startedAt: used, completed: true),
+                    expectedLibraryVersion: try db.treasureLibraryVersion(), at: used)
+            }
+        }
+        let asked = OSAllocatedUnfairLock(initialState: false)
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock,
+                                                    nextBucketSample: { 0 }, nextSelectionSample: { 0 })
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            requiresModelRecall: true, configurePlayback: { deps in
+                deps.gagEnabled = { control }
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.quizEnabled = { true }
+                deps.judge = { _, _ in .uncertain }
+                deps.recordQuiz = { _, _ in }
+                deps.recordingIdleInterval = 15
+                var invitation = TreasureInvitationDependencies(visible: { true }, face: { true },
+                    frequency: { .init(last: nil, day: nil, count: 0) },
+                    request: { turns, activities, quizKinds, _ in
+                        defer { asked.withLock { $0 = true } }
+                        #expect(activities.contains(.challenge) == (quiz && !invalid))
+                        let prompt = TreasureInvitation.request(turns, activities: activities, quizKinds: quizKinds)
+                        #expect(prompt.contains("谜语") == (scenario == "riddle" || scenario == "both"))
+                        #expect(prompt.contains("脑筋急转弯") == (scenario == "brain" || scenario == "both"))
+                        #expect(!prompt.contains("合成作品") && !prompt.contains("梳子"))
+                        if invalid { return nil }
+                        if scenario == "empty" { #expect(activities.contains(.story) && activities.contains(.joke)) }
+                        let type = control ? "listen" : quiz ? "challenge" : "share_story"
+                        let json = #"{"type":"\#(type)","message":"一起玩吗？"}"#
+                        return TreasureInvitation.parse(Data(json.utf8), activities: activities)
+                    }, record: { _, _ in true })
+                invitation.delay = { 10 }
+                deps.invitation = invitation
+            }, useRecordingGate: true) { session, _, collector, _ in
+            if control { try #require(await waitUntil { session.quizInstructions.last?.contains("G01") == true }) }
+            session.emit(.speechStarted)
+            session.emit(.speechEnded)
+            session.emit(.userTranscript("我有趣事", isFinal: true))
+            session.emit(.textDelta("<user:happy><emo:playful>好呀。"))
+            session.emit(.responseDone)
+            try #require(await waitUntil { clock.hasSleeper(after: 15) })
+            clock.advance(by: 15)
+            try #require(await waitUntil { asked.withLock { $0 } })
+            if invalid { return }
+            try #require(await waitUntil { clock.hasSleeper(after: 10) })
+            clock.advance(by: 10)
+            try #require(await waitUntil { collector.speechEndedCount == 2 && clock.hasSleeper(after: 10) })
+            if quiz {
+                let note = try #require(session.quizInstructions.last)
+                #expect(note.contains("<cmd:quizRiddle>") == (scenario != "brain"))
+                #expect(note.contains("<cmd:quizBrain>") == (scenario != "riddle"))
+                #expect(!note.contains("合成作品") && !note.contains("梳子"))
+                return
+            }
+            if control {
+                let full = scenario == "fullTitle"
+                try await speak(full ? "以后别讲企鹅笑话" : "以后别讲企鹅", session: session, collector: collector)
+                #expect(try db.treasureSnapshot().items.first(where: { $0.id == key })?.recallPolicy == (full ? .disabled : .automatic))
+                return
+            }
+            if scenario == "expired" {
+                clock.advance(by: 10)
+                try #require(await waitUntil { session.quizInstructions.last?.contains("一起玩吗") == false })
+            }
+            let user = switch scenario {
+            case "switchKind": "改讲个笑话"
+            case "switchJoke": "再来一个段子"
+            case "freshJoke": "讲个新的笑话"
+            case "declineJoke": "段子就算了，按你刚才说的来吧"
+            case "explicitFresh", "freshUnmarked": "好啊，讲个新的"
+            case "contextFresh": "再来一个"
+            default: "好啊"
+            }
+            let unmarked = scenario == "unmarked" || scenario == "freshUnmarked"
+            let response = unmarked ? "你好。" : "<cmd:treasure>有一天，小鸟飞走了。"
+            try await speak(user, response: response, session: session, collector: collector)
+            let deliveries = try db.treasureSnapshot().deliveries
+            if unmarked { #expect(deliveries.isEmpty) }
+            else {
+                let joke = ["switchKind", "switchJoke", "freshJoke", "expired"].contains(scenario)
+                #expect(deliveries.first?.kind == (joke ? .joke : .story))
+                if ["explicitFresh", "contextFresh", "freshJoke"].contains(scenario) {
+                    #expect(deliveries.first?.source == .fresh)
+                }
+            }
+        }
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func TreasureInvitationDoesNotReplaceHistory() {
+        for text in ["好啊，讲个新的", "再来一个"] {
+            let unmarked = DefaultTreasureIntentRecognizer.recognize(.init(
+                finalTranscript: text, invitedKind: .story, lastDeliveredKind: .joke))
+            #expect(unmarked == .recall(.ordinary(kind: .joke, forceFresh: true)))
+        }
+        let ordinary = DefaultTreasureIntentRecognizer.recognize(.init(
+            finalTranscript: "改讲个段子", hasCommandTag: true, lastDeliveredKind: .story))
+        #expect(ordinary == .recall(.ordinary(kind: .story, forceFresh: false)))
+        let repeatLast = DefaultTreasureIntentRecognizer.recognize(.init(
+            finalTranscript: "再讲一遍", hasCommandTag: true, invitedKind: .story, lastDeliveredKind: .joke))
+        #expect(repeatLast == .repeatLast)
     }
 }

@@ -353,13 +353,15 @@ struct TreasureFinalCollectionTests {
 extension TreasureFinalCollectionTests {
     private actor SplitProvider: TreasureFinalProvider {
         var calls: [(String, String, TextLLMJSONSchema?)] = []
+        let confirmation: String
         let score: String
         let share: String
         let derived: String
         let hook: @MainActor @Sendable () async throws -> Void
-        init(_ score: String = "40", share: String = "null",
+        init(_ score: String = "40", confirmation: String = #"{"confirmedGuesses":[]}"#, share: String = "null",
              derived: String = #"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#,
              hook: @escaping @MainActor @Sendable () async throws -> Void = {}) {
+            self.confirmation = confirmation
             self.score = score
             self.share = share
             self.derived = derived
@@ -387,7 +389,11 @@ extension TreasureFinalCollectionTests {
                 try await hook()
                 return Data(#"{"kind":"joke","subject":"鸡蛋"}"#.utf8)
             }
-            if calls.count == 1 || responseSchema == nil {
+            if responseSchema?.name == "treasure_guess_confirmation" {
+                try await hook()
+                return Data(confirmation.utf8)
+            }
+            if responseSchema?.name == "memory_final_discovery" || responseSchema == nil {
                 return Data(#"{"summary":"一次分享","facts":[],"obsolete":[],"treasureProbability":\#(score)}"#.utf8)
             }
             try await hook()
@@ -521,9 +527,142 @@ extension TreasureFinalCollectionTests {
             let calls = await provider.calls
             let item = try #require(db.treasureSnapshot().items.first)
             #expect(item.lookupSubject == "鸡蛋")
-            #expect(calls.count == (pass == 0 ? 3 : 2))
+            #expect(calls.count == (pass == 0 ? 4 : 3))
             if pass == 0 { #expect(calls.last?.1 == item.body) }
         }
+    }
+
+    @Test(arguments: ["overBudget", "blank", "reordered"])
+    func rejectInvalidEventOrderBeforeFiltering(_ scenario: String) async throws {
+        let full = String(repeating: "甲", count: 6000)
+        let f = try Fixture(scenario == "blank" ? ["甲", " "] : [full, "乙"] + (scenario == "reordered" ? ["丙"] : []))
+        if scenario == "reordered" {
+            f.events = [f.events[0], Fixture.event(f.turns[2], session: f.session, generation: 5),
+                        Fixture.event(f.turns[1], session: f.session, generation: 6)]
+        } else {
+            f.events = [f.events[0], f.events[1], Fixture.event(f.turns[1], session: f.session, generation: 6)]
+        }
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let snapshot = try #require(try f.store.memorySession(id: f.session))
+        let rejected = permit.prepare(snapshot, store: f.store, clock: f.clock, characterLimit: 6000) == nil
+        try #require(rejected)
+        let provider = SplitProvider()
+        #expect(try await split(f, provider) == .invalidated)
+        let calls = await provider.calls
+        #expect(calls.count == 1 && calls.first?.2 == nil)
+        #expect(try f.store.treasureSnapshot().items.isEmpty)
+    }
+
+    @Test func confirmationScopeAndOrder() async throws {
+        let f = try Fixture(["隔离", "题", "对", "改口"], replies: [1: "答案", 2: "", 3: "末尾"])
+        f.events.removeFirst()
+        let provider = SplitProvider()
+        #expect(try await split(f, provider) == .noProposal)
+        let calls = await provider.calls
+        #expect(!calls[0].0.contains("confirmedGuesses"))
+        #expect(!String(decoding: try #require(calls[0].2).schemaJSONData, as: UTF8.self).contains("confirmedGuesses"))
+        #expect(calls.compactMap { $0.2?.name } == ["memory_final_discovery", "treasure_guess_confirmation", "treasure_extract"])
+        try #require(calls.count == 3)
+        let schema = try #require(calls[1].2)
+        let root = try #require(JSONSerialization.jsonObject(with: schema.schemaJSONData) as? [String: Any])
+        #expect(schema.strict && root["additionalProperties"] as? Bool == false)
+        #expect(root["required"] as? [String] == ["confirmedGuesses"])
+        #expect(calls[1].1 == "#2 用户：题\n#2 助手：答案\n#3 用户：对\n#4 用户：改口")
+        #expect(!calls[2].1.contains("答案"))
+    }
+
+    @Test(arguments: ["{}", "null", #"{"confirmedGuesses":null}"#, #"{"confirmedGuesses":[],"extra":1}"#,
+                      #"{"confirmedGuesses":[],"confirmedGuesses":[]}"#, #"{"confirmedGuesses":[{}]}"#])
+    func invalidConfirmation(_ reply: String) async throws {
+        let f = try Fixture()
+        let provider = SplitProvider(confirmation: reply)
+        #expect(try await split(f, provider) == .evidenceMismatch)
+        #expect(await provider.calls.last?.2?.name == "treasure_guess_confirmation")
+        #expect(try f.store.treasureSnapshot().items.isEmpty)
+    }
+
+    @Test(arguments: ["empty", "gap", "cold", "legacy", "timeout", "unavailable"])
+    func confirmationBoundaries(_ scenario: String) async throws {
+        let f = try Fixture(["什么布剪不断？", "瀑布"], replies: [0: scenario == "empty" ? "  " : "猜测"])
+        if scenario == "gap" { f.events[1] = Fixture.event(f.turns[1], session: f.session, generation: 6) }
+        let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"什么布剪不断？"}],"hint":[],"answer":[{"turn":2,"quote":"瀑布"}]}]"#
+        let provider = SplitProvider(scenario == "legacy" ? #"90,"confirmedGuesses":[]"# : "90", share: share) {
+            if scenario == "timeout" { throw TextLLMError.timedOut }
+            if scenario == "unavailable" { throw TextLLMError.unavailable }
+        }
+        if scenario == "cold" {
+            let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+            bridge.setEnabled(true)
+            bridge.registerColdStart([f.session])
+            let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock)
+            #expect(await service.recoverPending(collectionBridge: bridge).committed == 1)
+        } else {
+            let expected: TreasureFinalCollection.Stage = switch scenario {
+            case "legacy": .invalidScore
+            case "timeout", "unavailable": .extractionFailed
+            default: .created
+            }
+            #expect(try await split(f, provider) == expected)
+        }
+        let calls = await provider.calls
+        let items = try f.store.treasureSnapshot().items
+        if ["empty", "gap", "cold"].contains(scenario) {
+            #expect(calls.compactMap { $0.2?.name } == ["memory_final_discovery", "treasure_extract"])
+            #expect(items.map(\.answer) == ["瀑布"])
+            if scenario == "cold" { #expect(items.first?.recallPolicy == .explicitOnly) }
+        } else {
+            #expect(calls.count == (scenario == "legacy" ? 1 : 2))
+            if scenario != "legacy" { #expect(calls.last?.2?.name == "treasure_guess_confirmation") }
+            #expect(items.isEmpty)
+        }
+    }
+
+    @Test func discoveryRetryCannotConfirm() async throws {
+        let f = try Fixture()
+        let provider = InlineProvider(firstInvalid: true, envelope: { _ in
+            #"{"summary":"整理","facts":[],"obsolete":[],"treasureProbability":95}"#
+        })
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let result = try await f.service(provider).maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        #expect(result.committed)
+        let calls = await provider.calls
+        try #require(calls.count == 2)
+        #expect(calls[0].2?.name == "memory_final_discovery" && calls[1].2 == nil)
+        #expect(try f.store.treasureSnapshot().items.isEmpty)
+    }
+
+    @Test(arguments: [#""questionTurn":1.0"#, #""questionTurn":true"#, #""questionTurn":1,"extra":0"#,
+                      #""questionTurn":1,"questionTurn":1"#, #""questionTurn":0"#])
+    func invalidConfirmationField(_ field: String) async throws {
+        let f = try Fixture(["题目", "对"], replies: [0: "彩虹"])
+        let reply = #"{"confirmedGuesses":[{\#(field),"guessTurn":1,"confirmTurn":2,"guesses":["彩虹"],"confirmation":"对","risk":"safe"}]}"#
+        let provider = SplitProvider(confirmation: reply)
+        #expect(try await split(f, provider) == .evidenceMismatch)
+        #expect(await provider.calls.count == 2)
+    }
+
+    @Test func twoConfirmedRiddles() async throws {
+        let f = try Fixture(["什么布剪不断？", "是的。", "什么桥雨后挂天上？", "对。"], replies: [0: "瀑布！", 2: "彩虹？"])
+        let reply = #"""
+        {"confirmedGuesses":[
+        {"questionTurn":1,"guessTurn":1,"confirmTurn":2,"guesses":["瀑布"],"confirmation":"是的。","risk":"safe"},
+        {"questionTurn":3,"guessTurn":3,"confirmTurn":4,"guesses":["彩虹"],"confirmation":"对。","risk":"safe"}]}
+        """#
+        let share = #"""
+        [
+        {"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"什么布剪不断？"}],"hint":[],"answer":[{"turn":2,"quote":"是的。"}]},
+        {"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":3,"quote":"什么桥雨后挂天上？"}],"hint":[],"answer":[{"turn":4,"quote":"对。"}]}
+        ]
+        """#
+        let provider = SplitProvider(confirmation: reply, share: share)
+        #expect(try await split(f, provider) == .created)
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.count == 2)
+        #expect(items.first { $0.body == "什么布剪不断？" }?.answer == "瀑布")
+        #expect(items.first { $0.body == "什么桥雨后挂天上？" }?.answer == "彩虹")
+        #expect(await provider.calls.count == 3)
     }
 
     @Test func independentMixedFinal() async throws {
@@ -535,12 +674,12 @@ extension TreasureFinalCollectionTests {
         let provider = SplitProvider(share: Self.egg)
         #expect(try await split(f, provider) == .created)
         let calls = await provider.calls
-        try #require(calls.count == 2)
+        try #require(calls.count == 3)
         #expect(calls.allSatisfy { $0.2?.strict == true })
         #expect(calls[0].0.contains("treasureProbability"))
         #expect(!calls[0].0.contains("shareToken"))
         #expect(calls[0].1.contains("已知事实哨兵") && calls[0].1.contains("是怕摔吗？"))
-        let user = calls[1].1
+        let user = calls[2].1
         let lines = try #require(JSONSerialization.jsonObject(with: Data(user.utf8)) as? [[String: Any]])
         try #require(lines.count == f.turns.count)
         for (index, line) in lines.enumerated() {
@@ -549,7 +688,8 @@ extension TreasureFinalCollectionTests {
             #expect(line["text"] as? String == f.turns[index].userText)
         }
         for sentinel in ["历史记录哨兵", "历史摘要哨兵", "已知事实哨兵", "是怕摔吗？", "一次分享"] {
-            #expect(!user.contains(sentinel) && !calls[1].0.contains(sentinel))
+            if sentinel != "是怕摔吗？" { #expect(!calls[1].1.contains(sentinel)) }
+            #expect(!user.contains(sentinel) && !calls[2].0.contains(sentinel))
         }
         #expect(f.turns.allSatisfy { user.contains($0.userText) && !user.contains($0.id.uuidString) })
         #expect(!user.contains("怕摔") && !user.contains("已知事实") && !user.contains("一次分享"))
@@ -910,9 +1050,9 @@ extension TreasureFinalCollectionTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func independentStopsPendingRequest() async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func independentStopsPendingRequest(confirming: Bool) async throws {
         for action in ["switch", "maintenance", "withdraw", "button", "deadline"] {
-            let f = try Fixture(["月亮打卡太阳请假。"])
+            let f = try Fixture(confirming ? ["月亮打卡太阳请假。", "还有呢"] : ["月亮打卡太阳请假。"])
             let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
             bridge.setEnabled(true)
             try forward(f, to: bridge)
@@ -933,6 +1073,7 @@ extension TreasureFinalCollectionTests {
             }
             defer { task.cancel(); pause.resume() }
             try await pause.requirePending()
+            #expect(await provider.calls.last?.2?.name == (confirming ? "treasure_guess_confirmation" : "treasure_extract"))
             switch action {
             case "switch": bridge.setEnabled(false)
             case "maintenance": service.cancel()
@@ -950,6 +1091,7 @@ extension TreasureFinalCollectionTests {
             #expect(try f.store.memorySession(id: f.session)?.isSummarized == true)
             pause.resume()
             #expect(try await task.value.committed)
+            #expect(await provider.calls.count == 2)
             #expect(try f.store.treasureSnapshot().items.isEmpty)
         }
     }
@@ -1128,8 +1270,8 @@ extension TreasureFinalCollectionTests {
         let calls = await provider.calls
         #expect(!calls.contains { $0.1.contains("尾部哨兵") })
         #expect(try f.store.memorySession(id: f.session)?.turns.map(\.userText) == lines)
-        try #require(calls.count == 2)
-        let sent = try #require(JSONSerialization.jsonObject(with: Data(calls[1].1.utf8)) as? [[String: Any]])
+        try #require(calls.count == (["thirteen", "exact"].contains(scenario) ? 3 : 2))
+        let sent = try #require(JSONSerialization.jsonObject(with: Data(calls[calls.count - 1].1.utf8)) as? [[String: Any]])
         #expect(sent.compactMap { $0["text"] as? String }.joined() == String(lines.joined().prefix(6000)))
         let items = try f.store.treasureSnapshot().items
         #expect(items.map(\.body) == (scenario == "single" ? [] : [first]))
@@ -1332,7 +1474,7 @@ extension TreasureFinalCollectionTests {
         let batch = try #require(preview.batches.first)
         let calls = await provider.calls
         #expect(batch.session == f.session && preview.batches.count == 1)
-        #expect(batch.steps.count == (scenario == "ok" ? 4 : scenario == "threshold" ? 1 : 2))
+        #expect(batch.steps.count == (scenario == "ok" ? 5 : scenario == "threshold" ? 1 : 3))
         try #require(batch.steps.count == calls.count)
         for (i, step) in batch.steps.enumerated() {
             #expect(step.system == calls[i].0 && step.user == calls[i].1)
@@ -1343,11 +1485,12 @@ extension TreasureFinalCollectionTests {
             #expect(batch.result.contains("低于"))
             return
         }
-        #expect(batch.steps[1].content == #"{"share":\#(share)}"#)
+        #expect(batch.steps[1].title == "猜谜确认")
+        #expect(batch.steps[2].content == #"{"share":\#(share)}"#)
         if scenario == "ok" {
-            #expect(batch.steps[2].user == lines[1] && batch.steps[3].user == lines[2])
-            #expect(batch.steps[2].content == #"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#)
-            #expect(batch.steps[3].content == #"{"subject":"鸡蛋"}"#)
+            #expect(batch.steps[3].user == lines[1] && batch.steps[4].user == lines[2])
+            #expect(batch.steps[3].content == #"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#)
+            #expect(batch.steps[4].content == #"{"subject":"鸡蛋"}"#)
             #expect(batch.result.contains("已收藏"))
         } else {
             #expect(try f.store.treasureSnapshot().items.isEmpty)
@@ -1434,11 +1577,11 @@ extension TreasureFinalCollectionTests {
     @Test func phase5fMultipleClues() async throws {
         let f = try Fixture(["什么东西越擦越小？", "常在文具盒里。", "可以改错字。", "橡皮。"])
         let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"什么东西越擦越小"}],"hint":[{"turn":3,"quote":"可以改错字"}],"answer":[{"turn":4,"quote":"橡皮"}]}]"#
-        let provider = SplitProvider(#"96,"confirmedGuesses":[]"#, share: share)
+        let provider = SplitProvider("96", share: share)
         #expect(try await split(f, provider) == .created)
         let calls = await provider.calls
-        try #require(calls.count == 2)
-        let (prompt, user, _) = calls[1]
+        try #require(calls.count == 3)
+        let (prompt, user, _) = calls[2]
         #expect(user.contains("常在文具盒里") && user.contains("可以改错字"))
         #expect(prompt.contains("hint 最多一段"))
         #expect(prompt.contains("多个线索只选一条"))
@@ -1461,13 +1604,13 @@ extension TreasureFinalCollectionTests {
         for (question, reveal, solution) in cases {
             let f = try Fixture(["出道题", question, "再想想", reveal])
             let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":2,"quote":"\#(question)"}],"hint":[],"answer":[{"turn":4,"quote":"\#(solution)"}]}]"#
-            let provider = SplitProvider(#"90,"confirmedGuesses":[]"#, share: share)
+            let provider = SplitProvider("90", share: share)
             #expect(try await split(f, provider) == .created)
             let calls = await provider.calls
-            try #require(calls.count == 2)
-            prompts.insert(calls[1].0)
-            #expect(!calls[1].0.contains(solution))
-            #expect(calls[1].1.contains(reveal))
+            try #require(calls.count == 3)
+            prompts.insert(calls[2].0)
+            #expect(!calls[2].0.contains(solution))
+            #expect(calls[2].1.contains(reveal))
             let work = try #require(f.store.treasureSnapshot().items.first)
             #expect(work.body == question && work.answer == solution)
             #expect(work.sourceTurnIDs == [f.turns[1].id, f.turns[3].id])
@@ -1491,11 +1634,11 @@ extension TreasureFinalCollectionTests {
             share += #",{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":7,"quote":"什么布剪不断？"}],"hint":[],"answer":[{"turn":8,"quote":"答对了。"}]}"#
         }
         let empty = scenario == "null" || scenario == "unfinished"
-        let provider = SplitProvider(#"100,"confirmedGuesses":\#(claims)"#, share: empty ? "null" : "[\(share)]")
+        let provider = SplitProvider("100", confirmation: #"{"confirmedGuesses":\#(claims)}"#, share: empty ? "null" : "[\(share)]")
         let stage = try await split(f, provider)
         let calls = await provider.calls
-        try #require(calls.count == 2)
-        let (prompt, user, _) = calls[1]
+        try #require(calls.count == 3)
+        let (prompt, user, _) = calls[2]
         #expect(prompt.contains("用户亲口揭晓"))
         #expect(prompt.contains("confirmedGuess") == (scenario == "mixed"))
         #expect(!prompt.contains("偷笑") && !user.contains("猜测甲") && !user.contains("瀑布"))
@@ -1538,14 +1681,14 @@ extension TreasureFinalCollectionTests {
         let claims = scenario == "overlap" ? "[\(claim),\(claim)]" : "[\(claim)]"
         let hints = scenario == "hint" ? #"[{"turn":2,"quote":"\#(hint)"}]"# : "[]"
         let share = #"[{"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"\#(first)"}],"hint":\#(hints),"answer":[{"turn":4,"quote":"聪明，猜对了。"}]}]"#
-        let provider = SplitProvider(#"100,"confirmedGuesses":\#(claims)"#, share: share)
+        let provider = SplitProvider("100", confirmation: #"{"confirmedGuesses":\#(claims)}"#, share: share)
         let stage = try await split(f, provider)
         let calls = await provider.calls
         let items = try f.store.treasureSnapshot().items
         guard ["retry", "hint", "filteredPrefix"].contains(scenario) else {
             #expect(items.isEmpty)
             if ["gap", "unapprovedQuestion", "wrongGuess", "nonAdjacent", "overlap"].contains(scenario) {
-                #expect(calls.count == 1)
+                #expect(calls.count == 2)
             }
             return
         }
@@ -1556,10 +1699,10 @@ extension TreasureFinalCollectionTests {
         let source = scenario == "hint" ? [0, 1, 2, 3] : [0, 2, 3]
         #expect(work.sourceTurnIDs == source.map { f.turns[$0 + prefix].id })
         #expect(work.sourceExcerpt == question + (scenario == "hint" ? hint : "") + "聪明，猜对了。")
-        try #require(calls.count == 2)
-        #expect(calls[0].0.contains("questionTurn"))
-        #expect(calls[1].1.contains("confirmedGuess"))
-        for answer in ["剪刀", "鞋子", "筷子"] { #expect(!calls[1].1.contains(answer)) }
+        try #require(calls.count == 3)
+        #expect(calls[1].0.contains("questionTurn"))
+        #expect(calls[2].1.contains("confirmedGuess"))
+        for answer in ["剪刀", "鞋子", "筷子"] { #expect(!calls[2].1.contains(answer)) }
     }
 
     @Test(arguments: ["ok", "brain", "missing", "wrongTurn", "unknown", "several", "unrelated", "duplicate", "withdrawn", "laterCorrection",
@@ -1578,11 +1721,11 @@ extension TreasureFinalCollectionTests {
         let claims = scenario == "missing" ? "[]" : "[\(claim)]"
         let extractionRisk = scenario == "xUnsafe" ? "unsafe" : "safe"
         let share = #"[{"kind":"\#(kind)","source":"user","complete":true,"risk":"\#(extractionRisk)","refused":false,"withdrawn":\#(scenario == "withdrawn"),"limit":"automatic","body":[\#(body)],"hint":[],"answer":[\#(answer)]}]"#
-        let provider = SplitProvider(#"85,"confirmedGuesses":\#(claims)"#, share: scenario == "missing" ? "null" : share)
+        let provider = SplitProvider("85", confirmation: #"{"confirmedGuesses":\#(claims)}"#, share: scenario == "missing" ? "null" : share)
         _ = try await split(f, provider)
         let calls = await provider.calls
         let items = try f.store.treasureSnapshot().items
-        if scenario.hasPrefix("risk") { #expect(calls.count == 1) }
+        if scenario.hasPrefix("risk") { #expect(calls.count == 2) }
         if ["ok","brain","withdrawn","laterCorrection"].contains(scenario) {
             let work = try #require(items.first)
             #expect(work.body == question)
@@ -1590,9 +1733,9 @@ extension TreasureFinalCollectionTests {
             #expect(work.recallPolicy == (scenario == "withdrawn" ? .disabled : .automatic))
             #expect(!work.sourceExcerpt.contains("彩虹"))
             #expect(work.sourceTurnIDs == [f.turns[1].id, f.turns[scenario == "laterCorrection" ? 3 : 2].id])
-            try #require(calls.count == 2)
+            try #require(calls.count == 3)
             #expect(calls[0].1.contains("我猜是彩虹"))
-            #expect(!calls[1].1.contains("彩虹") && calls[1].1.contains("confirmedGuess"))
+            #expect(!calls[2].1.contains("彩虹") && calls[2].1.contains("confirmedGuess"))
         } else {
             #expect(items.isEmpty)
         }
@@ -1745,12 +1888,12 @@ extension TreasureFinalCollectionTests {
         _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
         let calls = await provider.calls
         try #require(permit.stage == .created)
-        #expect(!calls[1].0.contains("gag"))
-        #expect(!String(decoding: try #require(calls[1].2).schemaJSONData, as: UTF8.self).contains("gag"))
-        #expect(calls.dropFirst(2).compactMap { $0.2?.name } == ["treasure_joke_v1", "kq_subject_v1", "treasure_brain_gag_v1"])
-        try #require(calls.count == 5)
-        #expect(calls[2].1 == "月亮打卡太阳请假" && calls[3].1 == "小鱼跳进海里回家了")
-        let input = try JSONSerialization.jsonObject(with: Data(calls[4].1.utf8)) as? [String: String]
+        #expect(!calls[2].0.contains("gag"))
+        #expect(!String(decoding: try #require(calls[2].2).schemaJSONData, as: UTF8.self).contains("gag"))
+        #expect(calls.dropFirst(3).compactMap { $0.2?.name } == ["treasure_joke_v1", "kq_subject_v1", "treasure_brain_gag_v1"])
+        try #require(calls.count == 6)
+        #expect(calls[3].1 == "月亮打卡太阳请假" && calls[4].1 == "小鱼跳进海里回家了")
+        let input = try JSONSerialization.jsonObject(with: Data(calls[5].1.utf8)) as? [String: String]
         #expect(input == ["question":"超过第二名是第几","answer":"第二名"])
         let items = try f.store.treasureSnapshot().items
         #expect(items.count == 5)
@@ -1835,7 +1978,7 @@ extension TreasureFinalCollectionTests {
         #expect(returned.withLock { $0 })
         pause.resume()
         #expect(try await task.value.committed)
-        #expect(await provider.calls.count == 3)
+        #expect(await provider.calls.count == 4)
         let items = try f.store.treasureSnapshot().items
         #expect(items.count == 2 && items.allSatisfy { $0.gag == nil && $0.lookupSubject == nil })
     }

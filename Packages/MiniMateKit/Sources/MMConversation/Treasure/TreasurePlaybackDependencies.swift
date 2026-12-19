@@ -41,6 +41,7 @@ public struct TreasureDeliveryRecordInput: Sendable, Equatable {
 
 /// 注入给 `RealtimeTextConversationEngine` / `OfflineConversationEngine` 的百宝箱受控播放依赖包。
 public struct TreasurePlaybackDependencies: Sendable {
+    public var invitation: TreasureInvitationDependencies?
     public var lookup: (@Sendable (UUID, String) async -> TreasureLookup?)?
     public var followUp: (@Sendable (UUID, String) async -> TreasureLookup.FollowUp?)?
     public var shelf: (@Sendable (UUID, String) async -> TreasureLookup.Shelf?)?

@@ -21,6 +21,8 @@ public final class MemoryRequestPreview: Sendable {
         public let session: UUID
         public let kind: String
         public var result = "整理中"
+        public var invitationMessage: String?
+        public var events: [String] = []
         public var steps: [Step] = []
         fileprivate var finished = false
     }
@@ -48,7 +50,8 @@ public final class MemoryRequestPreview: Sendable {
     package func begin(session: UUID, kind: String, redact: @escaping Redactor) -> Handle? {
         state.withLock { state in
             guard state.enabled else { return nil }
-            let batch = Batch(session: session, kind: kind)
+            var batch = Batch(session: session, kind: kind)
+            if kind == "invitation" { batch.result = "评估中" }
             state.batches.insert(batch, at: 0)
             if state.batches.count > 10 { state.batches.removeLast() }
             return Handle(owner: self, id: batch.id, redact: redact)
@@ -74,12 +77,26 @@ public final class MemoryRequestPreview: Sendable {
             CapturingProvider(base: base, handle: self)
         }
 
+        package func redacting(_ redact: @escaping Redactor) -> Self {
+            Self(owner: owner, id: id, redact: redact)
+        }
+
+        package func progress(_ result: String, proposal: TreasureInvitation? = nil) {
+            let message = proposal.map { redact($0.message) }
+            change { batch in
+                if let message, batch.invitationMessage == nil { batch.invitationMessage = message }
+                if batch.events.last != result { batch.events.append(result) }
+                batch.result = result
+            }
+        }
+
         package func finish(_ result: String) {
             change { batch in
+                if batch.kind == "invitation" { batch.events.append(result) }
                 batch.finished = true
                 batch.result = result
                 for i in batch.steps.indices where batch.steps[i].elapsed == nil {
-                    batch.steps[i].status = "等待已结束，未收到有效响应"
+                    batch.steps[i].status = batch.kind == "invitation" ? "已取消等待响应" : "等待已结束，未收到有效响应"
                     batch.steps[i].elapsed = Date().timeIntervalSince(batch.steps[i].started)
                 }
             }
@@ -88,6 +105,7 @@ public final class MemoryRequestPreview: Sendable {
 
     // Scoped to one provider invocation. In particular, an overlapping final, K or song request
     // cannot overwrite a global "current request" or attach its response to the wrong step.
+    @TaskLocal package static var invitation: Handle?
     @TaskLocal package static var current: Call?
 
     package struct Call: Sendable {
@@ -160,6 +178,8 @@ public final class MemoryRequestPreview: Sendable {
             let ticket = Call(batch: handle, id: UUID())
             handle.change { batch in
                 let title: String = switch schema?.name {
+                case "treasure_invitation_pilot": "主动邀请"
+                case "treasure_guess_confirmation": "猜谜确认"
                 case "treasure_extract": "百宝箱提取"
                 case "kq_subject_v1": "主体 K"
                 case "treasure_joke_v1": "笑话主体与梗点"
@@ -186,6 +206,7 @@ public final class MemoryRequestPreview: Sendable {
                 default: "请求失败"
                 }
                 ticket.change { $0.status = status; $0.elapsed = Date().timeIntervalSince($0.started) }
+                if schema?.name == "treasure_invitation_pilot" { handle.finish(status) }
                 throw error
             }
         }

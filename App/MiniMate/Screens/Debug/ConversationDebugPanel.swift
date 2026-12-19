@@ -96,6 +96,17 @@ struct ConversationDebugPanel: View {
                 Divider()
                 #if DEBUG
                 if let composition {
+                    DebugSubsectionHeader("主动邀请")
+                    Toggle("跳过邀请概率和每日上限", isOn: Binding(
+                        get: { composition.invitationBypass }, set: { composition.invitationBypass = $0 }
+                    ))
+                    Toggle("意愿生成后只等 1 秒", isOn: Binding(
+                        get: { composition.invitationShorten }, set: { composition.invitationShorten = $0 }
+                    ))
+                    LatestInvitationPreview(preview: composition.invitationRequestPreview)
+                    Text("调试开关重启后复原。仍需自然空闲 15 秒、在场、未静音和同步成功。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Divider()
                     Toggle("梗点软冷却（7 天）", isOn: Binding(
                         get: { composition.gagCooldownEnabled },
                         set: { composition.gagCooldownEnabled = $0 }
@@ -123,6 +134,7 @@ struct ConversationDebugPanel: View {
 
             #if DEBUG
             if let composition {
+                MemoryRequestPreviewSection(preview: composition.invitationRequestPreview, invitation: true)
                 MemoryRequestPreviewSection(preview: composition.memoryRequestPreview)
             }
             DebugCollapsibleSection(
