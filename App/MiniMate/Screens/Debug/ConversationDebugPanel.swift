@@ -15,6 +15,7 @@ struct ConversationDebugPanel: View {
     @State private var savedMemory: MemoryPreview?
     @State private var memoryTableCounts: MemoryTableCounts?
     @State private var memoryReadFailed = false
+    @State private var restoreFeedback: String?
     @State private var memoryFacts: [MemoryFactSnapshot] = []
     @State private var memorySummaries: [SummarySnapshot] = []
     @AppStorage("debugPanel.conversation.memoryDetails") private var isMemoryDetailListExpanded = false
@@ -961,6 +962,25 @@ struct ConversationDebugPanel: View {
         if memoryReadFailed {
             Text("读取失败").foregroundStyle(.orange)
         } else if let savedMemory {
+            if let composition, composition.isMemoryStoreAvailable {
+                Button {
+                    do {
+                        let result = try composition.restoreObsoleteFacts()
+                        restoreFeedback = "已恢复 \(result.restored) 条，因同一键跳过 \(result.skipped) 条。"
+                    } catch {
+                        restoreFeedback = "恢复失败，未保存更改。"
+                    }
+                } label: {
+                    Label("一键恢复过时的长期事实", systemImage: "arrow.uturn.backward.circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(!memoryFacts.contains(where: \.isObsolete))
+                Text("同一键保留已有有效记录，否则只恢复最近确认的一条。恢复后可用于后续对话和导出。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let restoreFeedback { Text(restoreFeedback).font(.callout) }
+            }
             DisclosureGroup(isExpanded: $isMemoryDetailListExpanded) {
                 ForEach(memoryFacts, id: \.id) { fact in
                     Text("\(fact.isObsolete ? "[过时] " : "")\(fact.key)：\(fact.content)")

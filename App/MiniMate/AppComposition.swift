@@ -313,6 +313,16 @@ final class AppComposition {
         }
     }
 
+    #if DEBUG
+    @MainActor
+    func restoreObsoleteFacts() throws -> (restored: Int, skipped: Int) {
+        guard let memoryStore else { throw MemoryManagementError.storeUnavailable }
+        let result = try memoryStore.restoreObsoleteFacts()
+        if result.restored > 0 { memoryRevision &+= 1 }
+        return result
+    }
+    #endif
+
     @MainActor
     func deleteMemoryFact(id: UUID) throws {
         guard let memoryStore else { throw MemoryManagementError.storeUnavailable }

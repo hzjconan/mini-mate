@@ -129,6 +129,66 @@ struct MemoryFactGroupingTests {
 struct MemoryManagementStoreTests {
     enum InjectedError: Error, Equatable { case saveFailed }
 
+    #if DEBUG
+    @Test func restoreObsoleteFactsPreservesMetadataAndResolvesVersions() throws {
+        let store = try MemoryStore(inMemory: true)
+        let session = UUID()
+        let early = Date(timeIntervalSince1970: 100)
+        let late = early.addingTimeInterval(60)
+        try store.start(session, at: early, vendor: "fixture", mode: "online")
+        try store.append(makeTurn(startedAt: early), to: session)
+        try store.insert(StoredSummary(id: UUID(), kind: "final", text: "摘要", firstTurn: 1,
+                                       lastTurn: 1, createdAt: late), into: session)
+        let summaries = try store.memorySummaries()
+        let turns = try store.turns(in: session).map(\.turn)
+        var expected: [MemoryFactSnapshot] = []
+        func seed(_ key: String, _ content: String, created: Date = early, confirmed: Date = late,
+                  id: UUID = UUID(), active: Bool = false, skipped: Bool = false) throws {
+            try store.insert(StoredFact(id: id, category: "profile", key: key, content: content,
+                sourceSessionID: session, createdAt: created, lastConfirmedAt: confirmed, isObsolete: !active))
+            expected.append(makeFact(id: id, category: "profile", key: key, content: content,
+                sourceSessionID: session, createdAt: created, lastConfirmedAt: confirmed, isObsolete: skipped))
+        }
+        try seed("city", "有效", confirmed: early, active: true)
+        try seed(" CITY\n", "已有有效值", skipped: true)
+        try seed("drink", "独立")
+        try seed("food", "最近确认")
+        try seed(" Food ", "较早确认", confirmed: early, skipped: true)
+        try seed("pet", "较早创建", skipped: true)
+        try seed("pet", "最近创建", created: late)
+        try seed("sport", "大 ID", id: UUID(uuidString: "00000000-0000-0000-0000-000000000002")!, skipped: true)
+        try seed("sport", "小 ID", id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
+
+        let result = try store.restoreObsoleteFacts()
+        #expect(result.restored == 4 && result.skipped == 4)
+        #expect(try store.memoryFacts() == expected.sorted { $0.id.uuidString < $1.id.uuidString })
+        #expect(try store.memorySummaries() == summaries)
+        #expect(try store.turns(in: session).map(\.turn) == turns)
+        let archive = try store.exportArchive(now: late)
+        #expect(archive.facts.map(\.key).sorted() == ["city", "drink", "food", "pet", "sport"])
+
+        store.beforeSave = { throw InjectedError.saveFailed }
+        let repeated = try store.restoreObsoleteFacts()
+        #expect(repeated.restored == 0 && repeated.skipped == 4)
+    }
+
+    @Test func restoreObsoleteFactsSkipsEmptyStoreAndRollsBackFailedBatch() throws {
+        let store = try MemoryStore(inMemory: true)
+        store.beforeSave = { throw InjectedError.saveFailed }
+        let empty = try store.restoreObsoleteFacts()
+        #expect(empty.restored == 0 && empty.skipped == 0)
+        store.beforeSave = nil
+        for key in ["city", "pet"] {
+            try store.insert(StoredFact(id: UUID(), category: "profile", key: key, content: key,
+                sourceSessionID: UUID(), createdAt: .now, lastConfirmedAt: .now, isObsolete: true))
+        }
+        let before = try store.memoryFacts()
+        store.beforeSave = { throw InjectedError.saveFailed }
+        #expect(throws: InjectedError.saveFailed) { _ = try store.restoreObsoleteFacts() }
+        #expect(try store.memoryFacts() == before)
+    }
+    #endif
+
     @Test func deleteFactAndDeleteSummaryExactSemantics() throws {
         let store = try MemoryStore(inMemory: true)
         let sessionID = UUID()

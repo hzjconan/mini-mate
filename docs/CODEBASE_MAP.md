@@ -36,6 +36,8 @@
 
 ## 2. 外部入口清单
 
+- **Debug 恢复过时事实**　对话调试面板 → 运行状态 → 对话保存 → 一键恢复过时的长期事实。`AppComposition.restoreObsoleteFacts` 调用 [MemoryStore](../Packages/MiniMateKit/Sources/MMMemory/MemoryStore.swift) 同名方法，按规范化键保留有效值或恢复最近确认的过时值。见[问题 008](issues/008-memory-facts-obsolete.md)。
+
 - **百宝箱日常接梗**　新作入库后由 [TreasureDerivation](../Packages/MiniMateKit/Sources/MMCore/Treasure/TreasureGag.swift) 定义单件提取字段，`MemoryStore.saveDerived` 按版本写回。[TreasureGagDeck](../Packages/MiniMateKit/Sources/MMConversation/Treasure/TreasureGagDeck.swift) 过滤权限与独立 7 天冷却，随机取至多 50 条。`refreshTreasureGags` 更新实时指令，`finishGag` 在完整发声后按当轮快照登记。反馈仅建议，详见[接梗契约](../specs/014-treasure-box/contracts/conversation.md#个人版日常接梗)。
 - **百宝箱重温**　[实时引擎](../Packages/MiniMateKit/Sources/MMConversation/RealtimeTextConversationEngine.swift) 的 `resolveTreasureRecall` 通过 [TreasurePlaybackDependencies](../Packages/MiniMateKit/Sources/MMConversation/Treasure/TreasurePlaybackDependencies.swift) 调用 [TreasurePolicyHost.evaluateRecall](../Packages/MiniMateKit/Sources/MMCore/Treasure/TreasureCapabilities.swift)。宿主过滤候选并复核选择结果，[TreasureRecallSampler](../Packages/MiniMateKit/Sources/MMConversation/Treasure/TreasureRecallSampler.swift) 在日常 Debug 和 Release 通过 `dailyRecall` 装配，强制试用档仅 Debug，首音登记交付，重听核对完整交付时的修订。[本机预览](../Packages/MiniMateKit/Sources/MMConversation/ConversationTurnPreview.swift)只在当前 Debug 会话提供转写、模型原文、分类指令和接梗标记，换会话只保留脱敏点播结果。规则见[对话契约](../specs/014-treasure-box/contracts/conversation.md#c2-选择与查重)。
 - **库存挑战**　[挑战流程](../Packages/MiniMateKit/Sources/MMConversation/Treasure/TreasureChallenge.swift)通过实时引擎的 `playQuiz` 和 `finishQuizPlayback` 接入本机播放。百宝箱和在线收藏均可用时，`MemoryMaintenance.judgeTreasure` 仅判当前猜测，完整揭晓后由 `MemoryStore.finishTreasureQuiz` 复核权限和版本再记结果。空闲切批可继续猜，断线退出。

@@ -187,6 +187,25 @@ public final class MemoryStore {
         sealedLimits.withLock { $0[id] = nil }
     }
 
+    #if DEBUG
+    public func restoreObsoleteFacts() throws -> (restored: Int, skipped: Int) {
+        let facts = try context.fetch(FetchDescriptor<MemoryFact>())
+        var activeKeys = Set(facts.lazy.filter { !$0.isObsolete }.map { FactMerger.normalizeExistingKey($0.key) })
+        let obsolete = facts.filter(\.isObsolete).sorted { lhs, rhs in
+            if lhs.lastConfirmedAt != rhs.lastConfirmedAt { return lhs.lastConfirmedAt > rhs.lastConfirmedAt }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+        let selected = obsolete.filter { activeKeys.insert(FactMerger.normalizeExistingKey($0.key)).inserted }
+        if !selected.isEmpty {
+            try write {
+                for fact in selected { fact.isObsolete = false }
+            }
+        }
+        return (selected.count, obsolete.count - selected.count)
+    }
+    #endif
+
     public func deleteFact(_ id: UUID) throws {
         try write {
             for fact in try context.fetch(FetchDescriptor<MemoryFact>(predicate: #Predicate { $0.id == id })) {

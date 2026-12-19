@@ -38,7 +38,7 @@
 - `[006-avatar-glb-upgrade / issue-002]` `mini-mate-avatar-lite.glb` 原生右眼睫毛偏厚且上方自带浅褐色折痕（高清 62 MB 源无此瑕疵），已归档至 `docs/issues/002-glb-lite-right-eye-baking-artifact.md`，待后续择机基于高清源减面修复；`render_glb_ab.py --use-usdrecord` 沙盒外可选参数待按需补充三视角 USD 相机 prim。
 - `[003-m2-phase10 / issue-003]` M2b 实测 `M_answer`（常态 1541.4 ms / 晚间对比 1532.5 ms，>1500 ms，800 ms 本地拖尾占 >50%）与常态 `M_feedback`（108.4 ms vs 100 ms；晚间对比 98.9 ms）略超预期，用户确认 003 里程碑放行收口并归档原始 CSV 至 `docs/issues/003-m2b-latency-threshold-overshoot.md` 待后续专项优化；另保留 2 条低优先级微调（`RealtimeTextConversationEngine.swift:1033-1039` 提前求值估算停声点、补 1 条唤醒/flush close 正向单测）。
 - `[004 US1 生产适配]` 低优先级非阻断备忘：`MemoryMaintenance.complete` 与 `BailianTextLLMProvider.completeJSON` 均使用 30 s 超时，真实 30 s 超时时外层通常略早取消内层，对外仍正确抛 `TextLLMError.timedOut`，仅 Debug 遥测可能记为 `失败(cancelled)`。
-- `[004 US4 记忆管理]` 极轻 UI 备忘：`MemoryView.swift:102-110`「已过时」胶囊可按需补 `.fixedSize()` 防极长文本挤压；`SettingsView.swift:261-265` `#Preview` 可补内存库注入。
+- 004 [问题 008](issues/008-memory-facts-obsolete.md) 普通记忆批量过时，根因未明，待复现后取证。已提供 [Debug 手动恢复](handoffs/004-debug-restore-obsolete-facts-handoff.md)，保留已有有效值，每个规范化键至多恢复一条。极轻 UI 备忘：`MemoryView.swift:102-110`「已过时」胶囊可按需补 `.fixedSize()` 防极长文本挤压；`SettingsView.swift:261-265` `#Preview` 可补内存库注入。
 - `[app-icon]` 非阻断遗留：当前 App Icon 由 `expression-sheet.jpg` 左上角单格（约 384×384）上采样至 1024×1024，视觉略软；后续若获取高分辨率源图可重裁替换。
 
 ## 2. 已实测的环境与第三方依赖陷阱
