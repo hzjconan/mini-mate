@@ -4,15 +4,8 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
-- 014 [Phase 6 个人版已交付](../specs/014-treasure-box/research.md#phase-6-个人版交付)，进入使用观察。[接梗](handoffs/014-phase6-treasure-gag-position-handoff.md#个人版验收)沿用 D 版，负反馈仅建议。[主动邀请](handoffs/014-phase6-treasure-invitation-handoff.md)保留现行提示。真机已见邀请和 `none`，[打断、回应、频控与预览清理](../specs/014-treasure-box/quickstart.md#个人版主动邀请)待补验。T034、Phase 6A [暂缓回看](../specs/014-treasure-box/spec.md#个人版暂缓项回看)，正式验收与 Phase 7 保留。
-- 014 [5E 语音列举和来源点播](handoffs/014-phase5e-treasure-shelf-handoff.md)及 [5F-1/2 库存出题和判题](handoffs/014-phase5f-treasure-challenge-handoff.md#个人版验收)个人版已验收。判题随在线收藏启用。[猜谜确认](handoffs/014-treasure-guess-confirmation-handoff.md)已从普通整理独立拆出，重猜后确认和亲口揭晓待真机复核。[Phase 5 个人版已收口](../specs/014-treasure-box/research.md#phase-5-个人版收口)。5F-3 中途换角色暂缓，不扩展胜负记录。正式 R7 待验。
-- 014 [5C 点名找回](handoffs/014-phase5c-treasure-lookup-handoff.md)及 [5D 跨轮指代](handoffs/014-phase5d-treasure-followup-handoff.md)个人版已验收。新作独立提取单主体，类型和时间沿用入库值，旧作不补传。下一轮最多承接两个已播线索。合成文本 15/18 仅为开发集结果。
-- 014 [长对话整理](handoffs/014-phase5-memory-batch-limit-handoff.md)和 [Debug 整理预览](handoffs/014-phase5-memory-request-preview-handoff.md)已验收。用户原话默认 6000 字切批，完整播放不撤销收藏。Debug 前台自动记录，点形象页「自动收藏」查看最新批次。多轮分享偶发“证据不符”，复测通过，原因未明，暂缓排查。
-- 014 [5A 普通重温](handoffs/014-phase5a-treasure-signal-handoff.md)和 [5B 空闲整理与重启补收](handoffs/014-phase5b-treasure-idle-handoff.md#真机验收)个人版已验收。空闲 15 秒只切记忆批次，语音连接及本地禁讲状态保留。冷启动补收最多仅点名。提前触发与当前会话原文预览仅 Debug。长停顿续讲与请求成本待量化。T031 完整找回、T032 挑战、T033 正式验收仍待办，R9 未放行。
-- `[014 Phase 4]` 个人 Debug 倾听与收藏已收口。[按作品停用](handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)在同一会话取消 A 后继续收藏 B，用户复测通过。[P02](issues/007-treasure-retelling-duplicates.md) 同义重讲可能生成独立副本，停用状态不会自动覆盖其他 ID。正式 Q2 和 Q4/R4 见[独立待办 T028a、T029a](../specs/014-treasure-box/tasks.md#正式验收待办)。
-
-- `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，未放行生产接入。
-- `[014 实验续接]` [首版结论](../specs/014-treasure-box/experiment-closeout.md)保留自动收藏和随机重温，独立提取仍需解决误标原创、二次发送前拦截与敏感内容误放。[T005d](handoffs/014-t005d-treasure-policy-probe-handoff.md)（22/22）、[Phase 1](handoffs/014-phase1-treasure-handoff.md)（1/1）、[Phase 2](handoffs/014-phase2-treasure-foundation-handoff.md)（T014–T019，31/31、全包 1,106/1,106）与 [Phase 3](handoffs/014-phase3-treasure-playback-handoff.md)（T020–T024，105/105、全包 1,128/1,128，含外审 7 项闭环）均已验收；个人版百宝箱与在线收藏已固定开启，真机 R0/R1/R3 采数与完整 R4 端到端待后续阶段/T029a 联合验证，后续工作见[任务清单](../specs/014-treasure-box/tasks.md)。仅复现实验时查[进度索引](../specs/014-treasure-box/experiments/experiment-progress.md)。
+- 014 [个人版 v0.1.0-alpha.3 已验收](../specs/014-treasure-box/research.md#个人版验收结论)。用户确认此前真机测试覆盖本版，当前任务已收口。接梗沿用 D 版，主动邀请沿用原提示。[T034 和 Phase 6A](../specs/014-treasure-box/spec.md#个人版暂缓项回看)及 5F-3 暂缓。R9 未放行，旧冻结失效。
+- 014 后续修复单独跟踪。[007 重复收藏](issues/007-treasure-retelling-duplicates.md)、[009 全库版本失效](issues/009-treasure-version-invalidation.md)、[010 无库存题](issues/010-treasure-empty-quiz.md)。多轮分享偶发“证据不符”，复测通过，原因未明，暂缓排查。
 
 - `[011-singing 上架前置]` 正式上架或对外分发前必办：核实小瓜音色商用授权、复核火山豆包音乐大模型生成内容商用条款、将直连 AK/SK 迁至自建后端代理、补齐 AIGC 生成内容标识。
 - `[011-singing 后续迭代]` 已记账需求：小瓜主动提议唱歌（复用 009 主动发言管线 + 提前缓存 + 每日频控 + 未演唱不入歌本）、歌曲前后呼应（赛后追问/庆祝安慰）、小瓜标志性旋律动机、农历节日支持；另 T045/T046 正式 10 次真机量化分布采样（R2/R3/R5/R8）后续按需补采。

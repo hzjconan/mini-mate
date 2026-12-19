@@ -13,6 +13,8 @@
 | [006](./006-treasure-stop-last-reference.md) | “这个笑话以后别讲了”误查收藏，刚播完的新作未禁讲 | `014-treasure-box` FR-10 / R05–R06 | R 系列真机通过 | 2026-12-15 | 两句原话均已脚本复现 |
 | [007](./007-treasure-retelling-duplicates.md) | 同一作品换个说法后可能重复收藏 | `014-treasure-box` FR-06 / P02 | 已知问题，个人版暂缓修复 | 2026-12-16 | 真机观察到三条变体 |
 | [008](./008-memory-facts-obsolete.md) | 多个类别的普通记忆同时显示「已过时」 | `004-m3-memory-offline` | 观察中，已提供 Debug 手动恢复 | 2026-12-18 | 偶发，暂未复现 |
+| [009](./009-treasure-version-invalidation.md) | 无关收藏写入可能取消待播作品 | `014-treasure-box` 重温 | 后续单独处理 | 2026-12-19 | 代码推演，未真机复现 |
+| [010](./010-treasure-empty-quiz.md) | 缺少可用库存题时无法出题 | `014-treasure-box` 猜谜 | 后续单独处理 | 2026-12-19 | 当前版本行为 |
 
 ---
 
