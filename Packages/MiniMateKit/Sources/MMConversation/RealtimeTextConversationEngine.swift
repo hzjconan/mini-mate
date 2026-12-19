@@ -397,6 +397,14 @@ public final class RealtimeTextConversationEngine: ConversationEngine, Conversat
         await actor.setMouthVoiceGateEnabled(enabled)
     }
 
+    public func refreshTreasureGags() async {
+        await actor.refreshTreasureGags()
+    }
+
+    public func revokeTreasureGags() async {
+        await actor.revokeTreasureGags()
+    }
+
     public func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {
         await actor.invalidateTreasurePlayback(treasureID: treasureID, playID: playID)
     }
@@ -510,6 +518,8 @@ private actor EngineActor {
         var quizQuestionCompleted = false
         var quizCommandConflict = false
         var quizResponseFinished = false
+        var gagScope: GagScope?
+        var precedingGag: TreasureCandidateKey?
         var lookupSession: UUID?
         var lookupCommand: AssistantCommand?
         var lookupText: String?
@@ -762,6 +772,20 @@ private actor EngineActor {
     private var treasureRouter: TreasureTurnSignalRouter
     private var treasureHistory = TreasureRecentHistory()
     private var waitingQuiz: TreasureChallenge?
+    struct GagScope: Sendable {
+        let deck: TreasureGagDeck
+        let epoch: UInt64
+        let generation: UInt64
+    }
+    private var gagScope: GagScope?
+    private var gagHistory = Set<TreasureCandidateKey>()
+    private var gagGeneration: UInt64 = 0
+    private var gagPending = false
+    private var gagUpdating = false
+    private var gagRefreshFailed = false
+    private var gagDisabledForLifecycle = false
+    private var reconnectAfterLocalControl = false
+    private var precedingGag: TreasureCandidateKey?
     private var quizConnection: UInt64?
     private var quizUpdate: Task<Bool, Never>?
     private var nextReference: (connection: UInt64, reference: TreasureReference)?
@@ -829,6 +853,8 @@ private actor EngineActor {
 
     func start(context: SessionContext) async throws {
         guard startAttemptID == nil, !isStarted, !isStopping else { return }
+        gagDisabledForLifecycle = false
+        reconnectAfterLocalControl = false
         if let offline {
             try await startAdaptive(context: context, dependencies: offline)
             return
@@ -934,6 +960,7 @@ private actor EngineActor {
     }
 
     func stop() async {
+        clearGagContext()
         waitingQuiz = nil
         quizConnection = nil
         quizUpdate?.cancel()
@@ -1758,12 +1785,12 @@ private actor EngineActor {
 
     private func updateInstructionsWithGreetingDeadline(
         session: any RealtimeTextSession,
-        instructions: String
+        instructions: Instructions
     ) async -> (any Error)? {
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
-                    try await session.updateInstructions(instructions)
+                    try await session.updateInstructions(instructions.text)
                 }
                 group.addTask { [clock] in
                     try await clock.sleep(for: .seconds(3))
@@ -1777,6 +1804,7 @@ private actor EngineActor {
                     throw error
                 }
             }
+            instructions.confirm()
             return nil
         } catch {
             return error
@@ -3831,6 +3859,10 @@ private actor EngineActor {
 
     private func startOutputLoop(session: any RealtimeTextSession, generation: UInt64) {
         outputTask?.cancel()
+        clearGagContext()
+        if treasurePlayback?.gagEnabled() == true {
+            Task { [weak self] in await self?.refreshTreasureGags() }
+        }
         let output = session.output
         outputTask = Task { [weak self] in
             guard let self else { return }
@@ -3861,6 +3893,10 @@ private actor EngineActor {
             return
         }
 
+        if let scope = gagScope, !isGagAuthorized(scope) {
+            await revokeTreasureGags()
+            return
+        }
         switch output {
         case .speechStarted:
             await handleServerSpeechStarted()
@@ -3969,10 +4005,13 @@ private actor EngineActor {
                 }
             }
             guard var runtime = runtimes[turnID] else { return }
-            #if DEBUG
-            treasurePlayback?.turnPreview?.append(delta, to: turnID)
-            #endif
             let segments = runtime.parser.feed(delta)
+            #if DEBUG
+            let gagNumber = runtime.parser.gagNumber
+            treasurePlayback?.turnPreview?.append(delta, to: turnID, gagNumber: gagNumber,
+                                                 key: runtime.gagScope?.deck.key(for: gagNumber),
+                                                 rejection: runtime.parser.gagRejection)
+            #endif
             let warningTags = runtime.parser.warnings.map(\.rawTag)
             let treasureActive = isTreasureActiveForOnlineTurn(turnID)
             let hasTreasureCommand = treasureActive && segments.contains { segment in
@@ -4003,7 +4042,7 @@ private actor EngineActor {
                     }
                     record.rawAssistantText += delta
                 }
-                record.tagWarnings = warningTags
+                record.tagWarnings = runtime.isTreasureRedactedInDebug ? [] : warningTags
                 debugRecords[turnID] = record
             }
             runtimes[turnID] = runtime
@@ -4303,7 +4342,7 @@ private actor EngineActor {
         if let warningTags = runtimes[turnID]?.parser.warnings.map(\.rawTag),
            var record = debugRecords[turnID]
         {
-            record.tagWarnings = warningTags
+            record.tagWarnings = runtimes[turnID]?.isTreasureRedactedInDebug == true ? [] : warningTags
             debugRecords[turnID] = record
         }
         if !trailingSegments.isEmpty {
@@ -4438,6 +4477,8 @@ private actor EngineActor {
             let offered = nextReference
             nextReference = nil // Any intervening turn consumes the opportunity.
             var runtime = TurnRuntime(turnID: turnID)
+            runtime.precedingGag = precedingGag
+            precedingGag = nil
             runtime.requiresControlTitle = requireControlTitleNextTurn
             requireControlTitleNextTurn = false
             runtime.userSpeechStartedAt = startedAt
@@ -4447,6 +4488,12 @@ private actor EngineActor {
             runtime.songID = songID
             runtime.songOrigin = songOrigin
             runtime.songNotice = songNotice
+            #if DEBUG
+            if !local, let preview = treasurePlayback?.turnPreview {
+                if preview.needsRestore { _ = makeCurrentInstructions(restoringPreview: true) }
+                preview.begin(turnID, limit: config.maxRecentTurns)
+            }
+            #endif
             if !local, !isScripted, cue == nil {
                 treasureTurnGeneration &+= 1
                 let gen = treasureTurnGeneration
@@ -4456,9 +4503,12 @@ private actor EngineActor {
                     || scriptedPerformanceInFlight || isSongComposingCueActive
                 runtime.listeningExclusive = isExclusive
                 runtime.listeningConnection = sessionGeneration
+                if !gagHistory.isEmpty {
+                    runtime.isTreasureRedactedInDebug = true
+                    if !isExclusive, quizConnection == nil, !gagUpdating { runtime.gagScope = gagScope }
+                }
                 let optedIn = recordingSessionID.map { treasurePlayback?.finalCollectionActive?($0) == true } ?? false
                 #if DEBUG
-                treasurePlayback?.turnPreview?.begin(turnID, limit: config.maxRecentTurns)
                 if !isExclusive, let deps = treasurePlayback, deps.isFeatureEnabled() {
                     deps.recallReport?.begin(turnID)
                 }
@@ -5119,6 +5169,15 @@ private actor EngineActor {
         var runtime = runtimes[turnID]
         let isFirstChunkOfSentence = runtime?.lastEmittedSentenceIndex != sentence.index
         if isFirstChunkOfSentence {
+            // A direct reply can borrow a gag even while instructions are changing, without
+            // a marker or a verbatim quote. Retire the previous work before the first enqueue,
+            // independently of recording, final transcripts and turn completion.
+            if !gagHistory.isEmpty, let runtime, runtime.hasDirectText,
+               runtime.treasureReservation == nil, !runtime.suppressCloudDirectResponseForTreasure,
+               !runtime.isTreasureControlTurn, runtime.lookupCommand == nil {
+                lastActiveTreasureTarget = nil
+                requireControlTitleNextTurn = true
+            }
             runtime?.lastEmittedSentenceIndex = sentence.index
             if runtime?.greetingTrigger != nil, sentence.index == 2 {
                 runtime?.greetingQuestionAudible = true
@@ -5422,7 +5481,8 @@ private actor EngineActor {
             let stillCurrent = await self.canSendGreetingContextClear(generation: generation)
             guard stillCurrent, !Task.isCancelled else { return }
             do {
-                try await currentSession.updateInstructions(instructions)
+                try await currentSession.updateInstructions(instructions.text)
+                instructions.confirm()
             } catch {
                 if Task.isCancelled { return }
                 await self.recordGreetingContextClearFailure(error)
@@ -5498,6 +5558,7 @@ private actor EngineActor {
         await completeTreasureDeliveryIfNeeded(turnID: turnID)
         if turnCoordinator.finishTurn(turnID) {
             await finishQuizPlayback(turnID: turnID)
+            await finishGag(turnID)
             // Publish only a fully audible question. An interrupted or silent
             // prompt must never make a subsequent "second one" actionable.
             if let live = runtimes[turnID], let offer = live.offeredReference,
@@ -6028,29 +6089,63 @@ private actor EngineActor {
         archiveTurnIfNeeded(turnID)
     }
 
-    private func makeCurrentInstructions() -> String {
-        guard let context else { return "" }
-        if quizConnection == sessionGeneration {
-            return context.persona.makeInstructions(extraInstructions: TreasureInstructions.waitingForGuess)
+    private struct Instructions: Sendable {
+        let text: String
+        #if DEBUG
+        var preview: ConversationTurnPreview.Update?
+        #endif
+
+        func confirm() {
+            #if DEBUG
+            preview?.confirm()
+            #endif
         }
-        let base = context.persona.makeInstructions(extraInstructions: context.extraInstructions)
-        guard let suffix = scriptedContextTracker.instructionsSuffix(), !suffix.isEmpty else { return base }
-        return base + "\n\n" + suffix
+    }
+
+    private func makeCurrentInstructions(restoringPreview: Bool = false) -> Instructions {
+        guard let context else { return Instructions(text: "") }
+        let guessing = quizConnection == sessionGeneration
+        let extra = guessing ? TreasureInstructions.waitingForGuess : context.extraInstructions
+        let deck = guessing ? nil : gagScope.flatMap { isGagAuthorized($0) ? $0.deck : nil }
+        let suffix = guessing ? nil : scriptedContextTracker.instructionsSuffix()
+        var text = context.persona.makeInstructions(extraInstructions: extra)
+        if let deck, !deck.entries.isEmpty { text += "\n\n" + deck.instructions }
+        if let suffix, !suffix.isEmpty { text += "\n\n" + suffix }
+        #if DEBUG
+        var result = Instructions(text: text)
+        guard let preview = treasurePlayback?.turnPreview else { return result }
+        let snapshot = ConversationTurnPreview.Context(
+            system: context.persona.makeInstructions(),
+            extra: extra?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            rules: deck?.entries.isEmpty == false ? TreasureGagDeck.rules : "",
+            gags: deck?.previewGags ?? [],
+            dynamic: suffix ?? ""
+        )
+        if restoringPreview { preview.restore(snapshot) }
+        else { result.preview = preview.stage(snapshot) }
+        return result
+        #else
+        return Instructions(text: text)
+        #endif
     }
 
     private func establishConnectedSession(timeout: Duration? = nil) async throws -> any RealtimeTextSession {
+        clearGagContext()
         let newSession = try sessionFactory()
         guard context != nil else {
             throw RealtimeError.unsupportedConfiguration("缺少会话上下文")
         }
         let instructions = makeCurrentInstructions()
         if offline != nil {
-            return try await dialAdaptiveSession(newSession, instructions: instructions, timeout: timeout ?? config.connectTimeout)
+            let connected = try await dialAdaptiveSession(newSession, instructions: instructions.text,
+                                                          timeout: timeout ?? config.connectTimeout)
+            instructions.confirm()
+            return connected
         }
         do {
             try await Self.connectWithTimeout(
                 session: newSession,
-                instructions: instructions,
+                instructions: instructions.text,
                 timeout: config.connectTimeout,
                 clock: clock
             )
@@ -6058,6 +6153,7 @@ private actor EngineActor {
             await newSession.close()
             throw error
         }
+        instructions.confirm()
         return newSession
     }
 
@@ -6299,17 +6395,24 @@ private actor EngineActor {
     // An ordinary stop seals the session. Losing the transport instead invalidates
     // its final permit, even if no further transcript arrives before stop.
     private func invalidateFinalOnDisconnect() {
-        leaveQuizMode(restoring: false)
-        rollingRecordingConnection = nil
-        cancelRecordingIdle()
+        abandonListeningContext()
         guard !isStopping, let id = recordingSessionID ?? idleClosedSessionID else { return }
         _ = treasurePlayback?.restrictCollection?(id, .disabled)
     }
 
-    private func disconnectListening() {
+    // A real transport loss or hold retires both the text and outstanding
+    // instruction acknowledgements. A planned rolling refresh keeps its turns.
+    private func abandonListeningContext() {
+        #if DEBUG
+        treasurePlayback?.turnPreview?.clear()
+        #endif
         leaveQuizMode(restoring: false)
         rollingRecordingConnection = nil
         cancelRecordingIdle()
+    }
+
+    private func disconnectListening() {
+        abandonListeningContext()
         guard let sessionID = recordingSessionID ?? idleClosedSessionID, let receive = treasurePlayback?.listening else { return }
         _ = receive(.init(sessionID: sessionID, connection: sessionGeneration,
             turnID: turnCoordinator.activeTurnID ?? sessionID, generation: treasureTurnGeneration,
@@ -6355,6 +6458,7 @@ private actor EngineActor {
         if isTreasureIsolated {
             treasurePlayback?.markTurnIsolated?(turnID)
         }
+        let gagKey = runtimes[turnID].flatMap { $0.gagScope?.deck.key(for: $0.parser.gagNumber) }
         let answerLatencyMs = metricsByTurn[turnID]?.mAnswer.flatMap { answer in
             answer >= 0 ? Int(exactly: (answer * 1000).rounded()) : nil
         }
@@ -6372,7 +6476,8 @@ private actor EngineActor {
             endedAt: max(clock.now, snapshot.startedAt),
             userText: snapshot.userText,
             userEmotion: snapshot.userEmotion,
-            assistantText: isTreasureIsolated ? "" : snapshot.assistantText,
+            assistantText: isTreasureIsolated || gagKey != nil
+                ? "" : snapshot.assistantText,
             assistantEmotions: isTreasureIsolated ? [] : snapshot.assistantEmotions,
             wasInterrupted: interrupted,
             answerLatencyMs: answerLatencyMs
@@ -6392,6 +6497,17 @@ private actor EngineActor {
     }
 
     private func archiveTurnIfNeeded(_ turnID: UUID) {
+        runtimes[turnID]?.gagScope = nil
+        if reconnectAfterLocalControl, turnCoordinator.activeTurnID == nil {
+            reconnectAfterLocalControl = false
+            if isStarted, !isStopping {
+                scheduleReconnectLoop(reasonError: nil, closeExistingSession: false, immediateFirstAttempt: true)
+            }
+        } else if gagRefreshFailed, turnCoordinator.activeTurnID == nil {
+            Task { [weak self] in await self?.retryGagConnectionIfIdle() }
+        } else if gagPending, turnCoordinator.activeTurnID == nil {
+            Task { [weak self] in await self?.refreshTreasureGags() }
+        }
         // 正常结束、被打断和丢弃的轮次都会到这里。只有重新空闲且有内容才会计时。
         scheduleRecordingIdle()
         if wakeReplayTurnID == turnID {
@@ -6516,7 +6632,7 @@ private extension EngineActor {
     var isOfflineTransport: Bool { offline != nil && switcher.state != .online }
 
     var canSendToCloud: Bool {
-        !isOfflineTransport && !switchingTransport && !isReconnecting && connectionState == .connected
+        !reconnectAfterLocalControl && !isOfflineTransport && !switchingTransport && !isReconnecting && connectionState == .connected
     }
 
     func isFromCurrentOnlineCapture(_ chunk: AudioChunk) -> Bool {
@@ -7725,21 +7841,146 @@ private extension EngineActor {
     }
 
     // Serialise transitions so a late restore cannot overwrite the next question.
+    private func clearGagContext() {
+        gagGeneration &+= 1
+        gagScope = nil
+        gagHistory.removeAll()
+        precedingGag = nil
+        gagPending = false
+        gagUpdating = false
+        gagRefreshFailed = false
+    }
+
+    private func retryGagConnectionIfIdle() async {
+        guard gagRefreshFailed, turnCoordinator.activeTurnID == nil else { return }
+        await revokeTreasureGags()
+    }
+
+    private func gagPermit(_ deps: TreasurePlaybackDependencies) -> Bool {
+        guard deps.gagEnabled(), deps.isFeatureEnabled() else { return false }
+        if let id = recordingSessionID { return deps.finalCollectionActive?(id) == true }
+        // Idle rotation keeps this connection, and starts a fresh recording before the next reply.
+        return idleClosedSessionID != nil
+    }
+
+    private func isGagAuthorized(_ scope: GagScope) -> Bool {
+        guard let deps = treasurePlayback else { return false }
+        return scope.generation == gagGeneration && gagPermit(deps)
+            && scope.epoch == deps.lookupEpoch()
+    }
+
+    func revokeTreasureGags() async {
+        let exposed = !gagHistory.isEmpty
+        #if DEBUG
+        if exposed { treasurePlayback?.turnPreview?.clear() }
+        #endif
+        clearGagContext()
+        guard exposed, isStarted, !isStopping, session != nil else { return }
+        // Updating instructions cannot purge past assistant messages.
+        outputTask?.cancel()
+        if let turn = turnCoordinator.activeTurnID, runtimes[turn]?.isTreasureControlTurn == true {
+            // Drop the remote context immediately. The local write and its TTS acknowledgement
+            // must finish before the reconnect loop can tear down turn artifacts.
+            reconnectAfterLocalControl = true
+            await session?.close()
+            return
+        }
+        scheduleReconnectLoop(reasonError: nil, closeExistingSession: true, immediateFirstAttempt: true)
+        await interruptActiveTurn(markPlaybackStopped: false)
+    }
+
+    func refreshTreasureGags() async {
+        guard !gagDisabledForLifecycle, let deps = treasurePlayback, isStarted, !isStopping, !isReconnecting,
+              session != nil, !isOfflineTransport, consecutiveContentFilterCount < 2 else { return }
+        guard gagPermit(deps) else { await revokeTreasureGags(); return }
+        let epoch = deps.lookupEpoch()
+        let connection = sessionGeneration
+        let generation = gagGeneration
+        let snapshot = try? await deps.readSnapshot()
+        guard generation == gagGeneration, connection == sessionGeneration, !isStopping else { return }
+        guard let snapshot, gagPermit(deps), epoch == deps.lookupEpoch() else {
+            await revokeTreasureGags()
+            return
+        }
+        var items: [TreasureItemSnapshot] = []
+        for item in snapshot.items where item.gag != nil {
+            if await deps.controlCoordinator?.isSuppressed(treasureID: item.id) != true { items.append(item) }
+        }
+        guard generation == gagGeneration, connection == sessionGeneration, !isStopping else { return }
+        guard gagPermit(deps), epoch == deps.lookupEpoch(),
+              snapshot.libraryVersion == deps.currentLibraryVersion() else { await revokeTreasureGags(); return }
+        let strategy = deps.capabilities.strategyVersion
+        let authorized = Set(items.compactMap { item -> TreasureCandidateKey? in
+            guard item.isEligibleForAutomaticRecall(currentStrategyVersion: strategy) else { return nil }
+            return .init(id: item.id, revision: item.revision)
+        })
+        guard gagHistory.isSubset(of: authorized) else { await revokeTreasureGags(); return }
+        guard turnCoordinator.activeTurnID == nil, quizConnection == nil, !gagUpdating else {
+            gagPending = true
+            return
+        }
+        gagPending = false
+        var random = SystemRandomNumberGenerator()
+        #if DEBUG
+        let deck = TreasureGagDeck(items: items, strategy: strategy, now: clock.now,
+                                   cooldownEnabled: deps.turnPreview?.gagCooldownEnabled ?? true, using: &random)
+        #else
+        let deck = TreasureGagDeck(items: items, strategy: strategy, now: clock.now, using: &random)
+        #endif
+        guard !deck.entries.isEmpty || gagScope != nil else { return }
+        gagUpdating = true
+        gagGeneration &+= 1
+        let scope = GagScope(deck: deck, epoch: epoch, generation: gagGeneration)
+        gagScope = scope
+        gagHistory.formUnion(deck.entries.map(\.key))
+        let ok = await updateQuizInstructions().value
+        guard scope.generation == gagGeneration else { return }
+        gagUpdating = false
+        guard isGagAuthorized(scope) else { await revokeTreasureGags(); return }
+        guard ok else {
+            // An optional update failure must not truncate an ordinary reply in flight.
+            gagDisabledForLifecycle = true
+            gagRefreshFailed = true
+            await retryGagConnectionIfIdle()
+            return
+        }
+        if gagPending { await refreshTreasureGags() }
+    }
+
+    private func finishGag(_ turnID: UUID) async {
+        guard let live = runtimes[turnID], let scope = live.gagScope, isGagAuthorized(scope),
+              live.listeningConnection == sessionGeneration, live.hasPlayedAudio, live.hasDirectText,
+              !live.isTreasureControlTurn, !live.isTreasureIsolatedTurn, !live.listeningExclusive,
+              !live.suppressedByHold, live.treasureReservation == nil, live.lookupCommand == nil,
+              !live.hadIncompleteTreasureSentence, !isStopping, !isMuted, gazeDecision != .paused,
+              let recording = recordingTurns[turnID], recording.hasFinalTranscript,
+              let id = recordingSessionID, treasurePlayback?.finalCollectionActive?(id) == true else { return }
+        guard ambiguousListeningConnection != sessionGeneration else { return }
+        if let key = live.precedingGag, let policy = live.parser.gagFeedback {
+            let feedback = treasurePlayback?.gagFeedback
+            Task { await feedback?(id, policy, key, scope.epoch) }
+            return
+        }
+        guard let key = scope.deck.key(for: live.parser.gagNumber) else { return }
+        precedingGag = key
+        await treasurePlayback?.recordGag?(key, scope.epoch, clock.now)
+    }
+
     private func updateQuizInstructions(restoring: Bool = false) -> Task<Bool, Never> {
         let previous = quizUpdate
         let connection = sessionGeneration
-        let instructions = makeCurrentInstructions()
         let task = Task { [weak self] in
             _ = await previous?.value
             guard let self else { return false }
-            return await self.sendQuizInstructions(instructions, connection: connection, restoring: restoring)
+            return await self.sendQuizInstructions(connection: connection, restoring: restoring)
         }
         quizUpdate = task
         return task
     }
 
-    private func sendQuizInstructions(_ instructions: String, connection: UInt64, restoring: Bool) async -> Bool {
+    private func sendQuizInstructions(connection: UInt64, restoring: Bool) async -> Bool {
         guard !Task.isCancelled, connection == sessionGeneration, let session else { return false }
+        let instructions = makeCurrentInstructions()
         if await updateInstructionsWithGreetingDeadline(session: session, instructions: instructions) == nil {
             return true
         }
@@ -8162,7 +8403,9 @@ private extension EngineActor {
         Task { await activeSession?.cancelResponse() }
 
         let target = lastActiveTreasureTarget
-        let afterMention = runtimes[turnID]?.requiresControlTitle == true && target == nil && intent != .doNotRemember
+        let quotedTitle = runtimes[turnID]?.gagScope != nil && recordingTurns[turnID]?.userText.contains("《") == true
+        let afterMention = (quotedTitle || (runtimes[turnID]?.requiresControlTitle == true && target == nil))
+            && intent != .doNotRemember
         let command: TreasureControlCommand?
         if afterMention {
             // A choice or pronoun authorizes neither an edit of the offered
@@ -8334,6 +8577,8 @@ private extension EngineActor {
     }
 
     private func isTreasureReservationStillValid(turnID: UUID) -> Bool {
+        if let scope = runtimes[turnID]?.gagScope, runtimes[turnID]?.isTreasureControlTurn != true,
+           !isGagAuthorized(scope) { return false }
         // Mentions and clarification replies have no delivery reservation. Their
         // authorization still expires with the same batch as an explicit replay.
         if let runtime = runtimes[turnID], runtime.lookupCommand != nil,
@@ -8487,6 +8732,9 @@ private extension EngineActor {
     }
 
     func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {
+        if playID == nil, treasureID == nil || gagHistory.contains(where: { $0.id == treasureID }) {
+            await revokeTreasureGags()
+        }
         treasureHistory.invalidate(treasureID: treasureID, playID: playID)
         if let quiz = waitingQuiz, treasureID == quiz.key.id || (treasureID == nil && playID == nil) {
             leaveQuizMode()

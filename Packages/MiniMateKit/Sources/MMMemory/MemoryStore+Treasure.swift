@@ -324,7 +324,7 @@ extension MemoryStore {
         }
     }
 
-    func saveFinalTreasures(_ writes: [TreasureFinalCollection.Write], at now: Date) throws -> (created: [TreasureItemSnapshot], disabled: Bool) {
+    func saveFinalTreasures(_ writes: [TreasureFinalCollection.Write], at now: Date) throws -> (created: [TreasureItemSnapshot], disabled: Bool, version: Int64) {
         guard let first = writes.first else { throw TreasureStoreError.missingSourceAssociation }
         let original = try treasureLibraryVersion()
         guard permitsCollectionAdvance(from: first.draft.expectedLibraryVersion, to: original) else {
@@ -358,24 +358,35 @@ extension MemoryStore {
         if created.count == writes.count {
             confirmCollectionSafeWrite(from: original, to: original + Int64(writes.count))
         }
-        return (created, disabled)
+        onFinalTreasureChange?(created.count != writes.count)
+        return (created, disabled, original + Int64(writes.count))
     }
 
-    func canIndex(_ item: TreasureItemSnapshot) -> Bool {
-        guard !item.kind.requiresAnswer, item.recallPolicy != .disabled, item.hasValidSourceEvidence,
+    private func matchesSource(_ record: TreasureRecord, _ item: TreasureItemSnapshot) -> Bool {
+        record.id == item.id && record.revision == item.revision && record.kindRaw == item.kind.rawValue &&
+            record.originRaw == item.origin.rawValue && record.sourceVersion == item.sourceVersion &&
+            record.sourceSessionID == item.sourceSessionID && record.sourceTurnIDs == item.sourceTurnIDs &&
+            record.sourceExcerpt == item.sourceExcerpt && record.assessmentStrategyVersion == item.assessmentStrategyVersion &&
+            record.recallPolicyRaw == item.recallPolicy.rawValue && record.body == item.body && record.answer == item.answer
+    }
+
+    func canDerive(_ item: TreasureItemSnapshot) -> Bool {
+        guard item.kind != .riddle, item.recallPolicy != .disabled, item.hasValidSourceEvidence,
               let record = try? findTreasure(item.id) else { return false }
-        return record.lookupSubject == nil && record.revision == item.revision &&
-            record.recallPolicyRaw != RecallPolicy.disabled.rawValue &&
-            record.kindRaw == item.kind.rawValue && record.body == item.body
+        return record.lookupSubject == nil && record.gag == nil && matchesSource(record, item)
     }
 
-    // Derived metadata does not change the authoritative revision, date or playback permission.
-    func indexSubject(_ subject: String, for item: TreasureItemSnapshot,
-                      valid: @escaping @MainActor () -> Bool) throws {
-        guard valid(), canIndex(item), let record = try findTreasure(item.id) else { return }
+    func saveDerived(_ fields: TreasureDerivation.Fields, for item: TreasureItemSnapshot,
+                     valid: @escaping @MainActor () -> Bool) throws -> Bool {
+        guard valid(), canDerive(item), let record = try findTreasure(item.id) else { return false }
         try write(validateBeforeSave: {
-            guard valid() else { throw CancellationError() }
-        }) { record.lookupSubject = subject }
+            guard valid(), self.matchesSource(record, item) else { throw CancellationError() }
+        }) {
+            record.lookupSubject = fields.subject
+            record.gag = fields.gag
+        }
+        onFinalTreasureChange?(fields.gag != nil)
+        return true
     }
 
     private func applyFinalTreasure(_ write: TreasureFinalCollection.Write, expected: Int64,
@@ -527,6 +538,8 @@ extension MemoryStore {
                 try removeTreasureEvents { $0.treasureID == existing.id }
                 existing.revision += 1
                 existing.lookupSubject = nil
+                existing.gag = nil
+                existing.lastGagUsedAt = nil
                 existing.updatedAt = now
                 if authorization != nil {
                     existing.sourceTurnIDs += request.sourceTurnIDs
@@ -644,6 +657,16 @@ extension MemoryStore {
         // The final batch owns one outer transaction for all proposals and references.
         if final != nil { try apply() } else { try write(apply) }
         return outcome!
+    }
+
+    public func recordGagUse(_ key: TreasureCandidateKey, strategy: String, at now: Date) throws {
+        try write {
+            guard let record = try findTreasure(key.id), record.revision == key.revision,
+                  record.snapshot.eligibleGag(strategy: strategy) != nil,
+                  record.lastGagUsedAt.map({ $0 < now }) ?? true else { return }
+            // Soft metadata only. Do not invalidate playback, lookup, or collection tickets.
+            record.lastGagUsedAt = now
+        }
     }
 
     func quizItem(_ ticket: TreasureQuizTicket, bridge: TreasureFinalBridge,

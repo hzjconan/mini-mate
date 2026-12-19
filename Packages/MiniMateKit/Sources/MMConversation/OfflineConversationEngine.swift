@@ -237,6 +237,9 @@ public final class OfflineConversationEngine: ConversationEngine, ConversationEn
     public func performSongNotice(_ notice: SongNotice) async -> SongPlaybackResult {
         await engine.performSongNotice(notice)
     }
+    public func refreshTreasureGags() async { await engine.refreshTreasureGags() }
+    public func revokeTreasureGags() async { await engine.revokeTreasureGags() }
+
     public func invalidateTreasurePlayback(treasureID: UUID?, playID: UUID?) async {
         await engine.invalidateTreasurePlayback(treasureID: treasureID, playID: playID)
     }

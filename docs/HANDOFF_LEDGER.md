@@ -4,11 +4,11 @@
 
 ## 1. 未清零遗留待办（非阻断项 / 已知限制）
 
+- 014 [T035-P 个人版日常接梗](handoffs/014-phase6-treasure-gag-position-handoff.md#个人版验收)已收口。D 版真机反馈有所改善，允许漏接，不以标记统计自然接梗率。[单件派生](handoffs/014-phase6-treasure-derived-handoff.md)不回扫旧作。负反馈只建议，准确性未单独验证。正式 T035、R8 保留，主动邀请另议。
 - 014 [5E 语音列举和来源点播](handoffs/014-phase5e-treasure-shelf-handoff.md)及 [5F-1/2 库存出题和判题](handoffs/014-phase5f-treasure-challenge-handoff.md#个人版验收)个人版已验收。判题随在线收藏启用。用户出题时可亲口揭晓或明确确认小瓜的最终猜测。[Phase 5 个人版已收口](../specs/014-treasure-box/research.md#phase-5-个人版收口)。5F-3 中途换角色暂缓，不扩展胜负记录。正式 R7 待验。
 - 014 [5C 点名找回](handoffs/014-phase5c-treasure-lookup-handoff.md)及 [5D 跨轮指代](handoffs/014-phase5d-treasure-followup-handoff.md)个人版已验收。新作独立提取单主体，类型和时间沿用入库值，旧作不补传。下一轮最多承接两个已播线索。合成文本 15/18 仅为开发集结果。
 - 014 [长对话整理](handoffs/014-phase5-memory-batch-limit-handoff.md)和 [Debug 整理预览](handoffs/014-phase5-memory-request-preview-handoff.md)已验收。用户原话默认 6000 字切批，完整播放不撤销收藏。Debug 前台自动记录，点形象页「自动收藏」查看最新批次。多轮分享偶发“证据不符”，复测通过，原因未明，暂缓排查。
 - 014 [5A 普通重温](handoffs/014-phase5a-treasure-signal-handoff.md)和 [5B 空闲整理与重启补收](handoffs/014-phase5b-treasure-idle-handoff.md#真机验收)个人版已验收。空闲 15 秒只切记忆批次，语音连接及本地禁讲状态保留。冷启动补收最多仅点名。提前触发与当前会话原文预览仅 Debug。长停顿续讲与请求成本待量化。T031 完整找回、T032 挑战、T033 正式验收仍待办，R9 未放行。
-
 - `[014 Phase 4]` 个人 Debug 倾听与收藏已收口。[按作品停用](handoffs/014-phase4d-work-disable-handoff.md#真机验收结论)在同一会话取消 A 后继续收藏 B，用户复测通过。[P02](issues/007-treasure-retelling-duplicates.md) 同义重讲可能生成独立副本，停用状态不会自动覆盖其他 ID。正式 Q2 和 Q4/R4 见[独立待办 T028a、T029a](../specs/014-treasure-box/tasks.md#正式验收待办)。
 
 - `[014-treasure-box]` Phase 0 已验收，Phase 0B 已完成本地探索与计分复核。R9-v2 将库外 offer、clarify 均计为误召回，独立 EOff 在未冻结时自行校准。旧冻结失效，需重新校准、冻结并用全新家族做四档双轮验证，T005c 真机暂缓，未放行生产接入。

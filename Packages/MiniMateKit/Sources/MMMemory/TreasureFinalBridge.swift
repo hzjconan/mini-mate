@@ -198,6 +198,7 @@ public final class TreasureFinalBridge: Sendable {
 
     /// The logical recording batch can rotate during a single conversation.
     /// Explicit revocation and service replacement must invalidate prior references.
+    public var allowsGags: Bool { state.withLock { $0.enabled } }
     public var lookupEpoch: UInt64 { state.withLock { $0.lookupEpoch } }
 
     public func isActive(session: UUID) -> Bool {

@@ -63,6 +63,7 @@ guesses 只摘取助手原文中唯一答案本身，不带引导词和标点。
     分享前的限制针对接下来所指作品，分享后的限制针对刚分享的所指作品。旧作控制不影响新作品。不要把限制沿用到其他作品，也不要因此漏提其他作品。
     别记、取消收藏、撤回的合格作品仍须返回，limit 为 disabled，按原意标明 refused 或 withdrawn。
     明确要求仅点名或不适合随机重温时为 explicitOnly。用户没有限制且通用内容适合重温时为 automatic。
+    明确不喜欢该作品的梗时设为 explicitOnly，明确停用为 disabled。含糊反馈不改权限。
     每件合格作品给出一个对象。source 必须是 user。判断 complete、risk、refused、withdrawn、limit。没有合格作品时 share 为 null。
     所有控制语、旧答案和助手内容都不能作为作品正文。
     body、hint、answer 都是引用数组。每段用 turn 表示用户原编号，quote 是该轮唯一可定位的连续原话。
@@ -209,19 +210,26 @@ guesses 只摘取助手原文中唯一答案本身，不带引导词和标点。
     }
 }
 
-/// One-shot channel shared by the bridge, maintenance owner and deadline. A provider
-/// that ignores cancellation can retain only its request and a closed continuation.
+/// One cancellation lifetime spans original extraction and every sequential derivation.
+/// Each send has an isolated reply stream, so late provider output cannot reach a sibling.
 package final class TreasureExtractionSignal: Sendable {
     package init() {}
-    private let channel = AsyncThrowingStream<Data, any Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
-
-    private let cancelled = OSAllocatedUnfairLock(initialState: false)
-    var isCancelled: Bool { cancelled.withLock { $0 } }
+    private typealias Reply = AsyncThrowingStream<Data, any Error>
+    private struct State {
+        var cancelled = false
+        var active: Reply.Continuation?
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    var isCancelled: Bool { state.withLock { $0.cancelled } }
 
     func cancel() {
-        cancelled.withLock { $0 = true }
-        // Resuming a waiter may itself run cancellation handlers. Never hold the flag lock here.
-        channel.continuation.finish(throwing: CancellationError())
+        let active = state.withLock { s in
+            s.cancelled = true
+            defer { s.active = nil }
+            return s.active
+        }
+        // Finishing a stream can resume its consumer. Always release the lock first.
+        active?.finish(throwing: CancellationError())
     }
 
     @MainActor private final class Gate {
@@ -238,13 +246,19 @@ package final class TreasureExtractionSignal: Sendable {
             guard valid() else { return nil }
             return .seconds(max(0, deadline.timeIntervalSince(clock.now)))
         }
+        let channel = Reply.makeStream(bufferingPolicy: .bufferingOldest(1))
         let reply = channel.continuation
-        let work = Task { [weak gate, cancelled] in
+        try state.withLock { s in
+            guard !s.cancelled, s.active == nil else { throw CancellationError() }
+            s.active = reply
+        }
+        defer { state.withLock { $0.active = nil } }
+        let work = Task { [weak gate, state] in
             do {
                 guard !Task.isCancelled, let timeout = gate?.remaining() else { throw CancellationError() }
                 guard timeout > .zero else { throw TextLLMError.timedOut }
                 // The unstructured sender does not inherit cancellation from the original waiter.
-                guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+                guard !state.withLock({ $0.cancelled }) else { throw CancellationError() }
                 let data = try await provider.completeJSON(system: system, user: user,
                     responseSchema: schema, timeout: timeout)
                 reply.yield(data)

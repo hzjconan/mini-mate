@@ -121,6 +121,8 @@ public struct TreasureChallengeResult: Codable, Sendable, Equatable {
 }
 
 public struct TreasureItemSnapshot: Identifiable, Sendable, Equatable {
+    public let gag: String?
+    public let lastGagUsedAt: Date?
     public let lookupSubject: String?
     public let id: UUID
     public let revision: Int
@@ -180,8 +182,10 @@ public struct TreasureItemSnapshot: Identifiable, Sendable, Equatable {
         mutualJoyfulInteractionCount: Int,
         lastInteractionAt: Date?,
         lastChallengeResult: TreasureChallengeResult?,
-        lookupSubject: String? = nil
+        lookupSubject: String? = nil, gag: String? = nil, lastGagUsedAt: Date? = nil
     ) {
+        self.gag = gag
+        self.lastGagUsedAt = lastGagUsedAt
         self.lookupSubject = lookupSubject
         self.id = id
         self.revision = revision
@@ -467,7 +471,7 @@ public struct TreasureSettingsSnapshot: Sendable, Equatable {
     public var isEnabled: Bool
     public var allowsOnlineCollection: Bool
 
-    public init(isEnabled: Bool = false, allowsOnlineCollection: Bool = true) {
+    public init(isEnabled: Bool = true, allowsOnlineCollection: Bool = true) {
         self.isEnabled = isEnabled
         self.allowsOnlineCollection = allowsOnlineCollection
     }
@@ -475,6 +479,4 @@ public struct TreasureSettingsSnapshot: Sendable, Equatable {
 
 public protocol TreasureSettingsStore: Sendable {
     func load() -> TreasureSettingsSnapshot
-    func setEnabled(_ enabled: Bool)
-    func setOnlineCollectionAllowed(_ allowed: Bool)
 }

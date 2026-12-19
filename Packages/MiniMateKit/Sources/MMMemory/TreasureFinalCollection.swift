@@ -32,8 +32,8 @@ package final class TreasureFinalCollection {
     var preview: MemoryRequestPreview.Handle?
     private(set) var hasFinished = false
     var evidenceIssue: String?
-    private var validSubjects = 0
-    private var attemptedIndexes = 0
+    private var savedDerivations = 0
+    private var attemptedDerivations = 0
 
     private var previewResult: String {
         switch stage {
@@ -42,7 +42,7 @@ package final class TreasureFinalCollection {
         case .extractionFailed: "已整理，提取失败"
         case .noProposal: "已整理，无收藏提案"
         case .evidenceMismatch: "证据不符 · " + (evidenceIssue ?? "候选未通过完整性或来源复核")
-        case .created: attemptedIndexes == 0 ? "已收藏" : "已收藏 · 有效主体响应 \(validSubjects)/\(attemptedIndexes)"
+        case .created: attemptedDerivations == 0 ? "已收藏" : "已收藏 · 已写入派生信息 \(savedDerivations)/\(attemptedDerivations)"
         case .duplicate: "已有作品"
         case .rejected: "无有效提案"
         case .writeFailed: "收藏保存失败"
@@ -233,12 +233,23 @@ package final class TreasureFinalCollection {
     // JSONSerialization and JSONDecoder may resolve conflicting keys differently.
     // Every object member contributes one colon outside strings before key folding.
     func uniqueKeys(_ data: Data, object: [String: Any]) -> Bool {
-        var quoted = false, escaped = false, members = 0
+        var quoted = false, escaped = false, afterComma = false, members = 0
         for byte in data {
-            if escaped { escaped = false }
-            else if quoted && byte == 92 { escaped = true }
-            else if byte == 34 { quoted.toggle() }
-            else if !quoted && byte == 58 { members += 1 }
+            if quoted {
+                if escaped { escaped = false }
+                else if byte == 92 { escaped = true }
+                else if byte == 34 { quoted = false }
+                continue
+            }
+            // Foundation tolerates trailing commas. Only structural commas count here.
+            switch byte {
+            case 9, 10, 13, 32: continue
+            case 34: quoted = true
+            case 58: members += 1
+            case 93, 125: if afterComma { return false }
+            default: break
+            }
+            afterComma = byte == 44
         }
         func count(_ value: Any) -> Int {
             if let fields = value as? [String: Any] {
@@ -389,26 +400,38 @@ package final class TreasureFinalCollection {
             matchedDisabled = outcome.disabled
             stage = outcome.created.isEmpty ? .duplicate : .created
             guard enableLookup, case .independent = strategy else { return }
-            let version = try store.treasureLibraryVersion()
+            let version = outcome.version
             for item in outcome.created {
-                let permitted: @MainActor @Sendable () -> Bool = {
-                    recheck(version) && store.canIndex(item)
+                let end = min(deadline, clock.now.addingTimeInterval(5))
+                let validCommit: @MainActor @Sendable () -> Bool = {
+                    clock.now < end && (try? store.treasureLibraryVersion()) == version && recheck(version)
                 }
-                guard permitted() else { continue }
+                let permitted: @MainActor @Sendable () -> Bool = {
+                    validCommit() && store.canDerive(item)
+                }
+                guard item.sourceSessionID == session, item.assessmentStrategyVersion == stamp.strategyVersion,
+                      permitted(), let request = TreasureDerivation(item) else { continue }
                 #if DEBUG
-                attemptedIndexes += 1
+                attemptedDerivations += 1
                 #endif
-                // Each request owns a separate bounded reply channel. An unavailable index
-                // must never roll back a committed work or trigger an automatic retry.
-                guard let data = try? await TreasureExtractionSignal().request(
-                    user: item.body, provider: provider, clock: clock, system: TreasureLookup.subjectPrompt,
-                    schema: TreasureLookup.subjectSchema, deadline: min(deadline, clock.now.addingTimeInterval(5)),
-                    valid: permitted), permitted(),
-                    let subject = TreasureLookup.subject(data) else { continue }
-                try? store.indexSubject(subject, for: item) { recheck(version) }
-                #if DEBUG
-                validSubjects += 1
-                #endif
+                // Each work owns its own request, cutoff and transaction. Failure never
+                // reopens the committed original or retries a partially valid reply.
+                do {
+                    let data = try await extraction.request(
+                        user: request.input, provider: provider, clock: clock, system: request.prompt,
+                        schema: request.schema, deadline: end, valid: permitted)
+                    guard permitted(), String(data: data, encoding: .utf8) != nil,
+                          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          uniqueKeys(data, object: object),
+                          let fields = TreasureDerivation.Fields(object, item: item),
+                          try store.saveDerived(fields, for: item, valid: validCommit) else { continue }
+                    #if DEBUG
+                    savedDerivations += 1
+                    #endif
+                } catch {
+                    if Task.isCancelled || extraction.isCancelled { break }
+                    continue
+                }
             }
         } catch {
             stage = valid() ? .writeFailed : .invalidated

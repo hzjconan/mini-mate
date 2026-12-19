@@ -33,10 +33,20 @@ public struct TagParseWarning: Sendable, Equatable {
 /// 流式标签解析器（contracts/tag-protocol.md T-1–T-10）。
 public struct TagParser: Sendable {
     public static let maxTagLength = 24
-    private static let knownTagKinds: Set<String> = ["user", "emo", "act", "cmd"]
+    private static let knownTagKinds: Set<String> = ["user", "emo", "act", "cmd", "gag", "gagFeedback"]
 
     public private(set) var warnings: [TagParseWarning] = []
 
+    #if DEBUG
+    public enum GagRejection: Sendable, Equatable {
+        case invalidFormat
+        case conflict
+    }
+    private(set) var gagRejection: GagRejection?
+    #endif
+    private(set) var gagNumber: Int?
+    private(set) var gagFeedback: RecallPolicy?
+    private var sawGag = false
     private var tagBuffer: String = ""
     private var pendingMalformedRawTag: String? = nil
     private var pendingMalformedKind: String? = nil
@@ -102,6 +112,40 @@ public struct TagParser: Sendable {
                 } else {
                     warnings.append(TagParseWarning(rawTag: rawTag, reason: .unknownAction(value)))
                 }
+            case "gagFeedback":
+                #if DEBUG
+                if gagNumber != nil || gagRejection != nil { gagRejection = .conflict }
+                #endif
+                if !sawGag, !hasSeenNonWhitespaceText, hasEmittedUserEmotion {
+                    gagFeedback = switch rawTag {
+                    case "<gagFeedback:dislike>": .explicitOnly
+                    case "<gagFeedback:disable>": .disabled
+                    default: nil
+                    }
+                } else { gagFeedback = nil }
+                sawGag = true
+                gagNumber = nil
+            case "gag":
+                gagFeedback = nil
+                defer { sawGag = true }
+                guard value.first == "G", value.count == 3, let number = Int(value.dropFirst()),
+                      (1...50).contains(number), rawTag == String(format: "<gag:G%02d>", number) else {
+                    #if DEBUG
+                    gagRejection = sawGag ? .conflict : .invalidFormat
+                    #endif
+                    gagNumber = nil
+                    return
+                }
+                // A usage marker describes the whole reply, even when it follows spoken text.
+                // Feedback retains its own stricter position check above.
+                guard !sawGag else {
+                    #if DEBUG
+                    gagRejection = .conflict
+                    #endif
+                    gagNumber = nil
+                    return
+                }
+                gagNumber = number
             case "cmd":
                 if let command = AssistantCommand(rawValue: value) {
                     flushTextAccumulator()
@@ -237,6 +281,12 @@ public struct TagParser: Sendable {
 
     /// 重置状态以复用解析器（清空缓存、标记位与 `warnings`）。
     public mutating func reset() {
+        #if DEBUG
+        gagRejection = nil
+        #endif
+        gagNumber = nil
+        gagFeedback = nil
+        sawGag = false
         warnings.removeAll(keepingCapacity: false)
         tagBuffer.removeAll(keepingCapacity: false)
         pendingMalformedRawTag = nil

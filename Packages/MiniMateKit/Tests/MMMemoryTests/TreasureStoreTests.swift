@@ -574,23 +574,15 @@ struct TreasureStoreTests {
         #expect(try store.treasureLibraryVersion() == versionBeforeAllClear + 1)
     }
 
-    // 10. TreasureSettingsStore 持久化与内存替身
-    @Test func settingsStoreDefaultsToDisabledAndPersistsAcrossInstances() {
-        let suite = "minimate.treasure.test.\(UUID().uuidString)"
-        let store1 = UserDefaultsTreasureSettingsStore(suiteName: suite)
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-
-        #expect(store1.load().isEnabled == false)
-        store1.setEnabled(true)
-        #expect(store1.load().isEnabled == true)
-
-        let store2 = UserDefaultsTreasureSettingsStore(suiteName: suite)
-        #expect(store2.load().isEnabled == true)
-        store2.setEnabled(false)
-        #expect(store1.load().isEnabled == false)
-
+    // 10. 日常设置与隔离替身
+    @Test func settingsStoreDefaultsToEnabled() {
+        let daily = DailyTreasureSettingsStore()
+        #expect(daily.load().isEnabled)
+        #expect(daily.load().allowsOnlineCollection)
         let inMemory = InMemoryTreasureSettingsStore()
-        #expect(inMemory.load().isEnabled == false)
+        #expect(inMemory.load().isEnabled)
+        inMemory.setEnabled(false)
+        #expect(!inMemory.load().isEnabled)
         inMemory.setEnabled(true)
         #expect(inMemory.load().isEnabled == true)
     }

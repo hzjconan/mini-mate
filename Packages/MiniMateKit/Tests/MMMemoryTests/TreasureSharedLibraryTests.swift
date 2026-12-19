@@ -6,24 +6,16 @@ import Testing
 
 @MainActor
 struct TreasureSharedLibraryTests {
-    @Test func phase5aCollectionChoicePersistsIndependentlyOfMasterSwitch() throws {
+    @Test func dailyTreasureIgnoresLegacyChoices() throws {
         let suite = "tests.treasure.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let first = UserDefaultsTreasureSettingsStore(suiteName: suite)
-        #expect(!first.load().isEnabled)
-        #expect(first.load().allowsOnlineCollection)
-        first.setEnabled(true)
-        #expect(first.load().allowsOnlineCollection)
-        first.setOnlineCollectionAllowed(false)
-        let restarted = UserDefaultsTreasureSettingsStore(suiteName: suite)
-        #expect(restarted.load().isEnabled)
-        #expect(!restarted.load().allowsOnlineCollection)
-        restarted.setEnabled(false)
-        restarted.setEnabled(true)
-        #expect(!restarted.load().allowsOnlineCollection)
-        restarted.setOnlineCollectionAllowed(true)
-        #expect(UserDefaultsTreasureSettingsStore(suiteName: suite).load().allowsOnlineCollection)
+        let keys = ["minimate.treasure.isEnabled", "minimate.treasure.allowsOnlineCollection"]
+        for key in keys { defaults.set(false, forKey: key) }
+        let settings = DailyTreasureSettingsStore().load()
+        #expect(settings.isEnabled)
+        #expect(settings.allowsOnlineCollection)
+        for key in keys { #expect(defaults.object(forKey: key) as? Bool == false) }
     }
 
     @Test func phase5aCollectionReadinessAndRevocation() {
@@ -33,6 +25,8 @@ struct TreasureSharedLibraryTests {
         func apply(available: Bool = true, ready: Bool = true) -> Bool {
             bridge.applySettings(store.load(), storeAvailable: available, providerReady: ready)
         }
+        #expect(apply())
+        store.setEnabled(false)
         #expect(!apply())
         store.setEnabled(true)
         #expect(!apply(available: false))

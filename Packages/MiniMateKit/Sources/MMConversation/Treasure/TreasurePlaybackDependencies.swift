@@ -44,6 +44,9 @@ public struct TreasurePlaybackDependencies: Sendable {
     public var lookup: (@Sendable (UUID, String) async -> TreasureLookup?)?
     public var followUp: (@Sendable (UUID, String) async -> TreasureLookup.FollowUp?)?
     public var shelf: (@Sendable (UUID, String) async -> TreasureLookup.Shelf?)?
+    public var gagEnabled: @Sendable () -> Bool = { false }
+    public var recordGag: (@Sendable (TreasureCandidateKey, UInt64, Date) async -> Void)?
+    public var gagFeedback: (@Sendable (UUID, RecallPolicy, TreasureCandidateKey, UInt64) async -> Void)?
     public var lookupEpoch: @Sendable () -> UInt64 = { 0 }
     public var quizEnabled: @Sendable () -> Bool = { false }
     public var judge: (@Sendable (TreasureQuizTicket, String) async -> TreasureQuizVerdict?)?

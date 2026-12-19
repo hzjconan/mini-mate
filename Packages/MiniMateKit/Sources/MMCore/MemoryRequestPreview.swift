@@ -162,6 +162,8 @@ public final class MemoryRequestPreview: Sendable {
                 let title: String = switch schema?.name {
                 case "treasure_extract": "百宝箱提取"
                 case "kq_subject_v1": "主体 K"
+                case "treasure_joke_v1": "笑话主体与梗点"
+                case "treasure_brain_gag_v1": "脑筋急转弯梗点"
                 default: batch.steps.isEmpty ? "普通记忆" : "普通记忆重试"
                 }
                 let step = Step(id: ticket.id, title: title, system: prompt, user: input, schema: format)

@@ -124,7 +124,7 @@ public struct TreasureLookup: Sendable {
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
-    private static func name(_ raw: Any?) -> String? {
+    static func name(_ raw: Any?) -> String? {
         guard let text = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping, (1...16).contains(text.unicodeScalars.count),
               text.unicodeScalars.allSatisfy({ $0.properties.isIdeographic }) else { return nil }

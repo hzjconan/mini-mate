@@ -355,11 +355,14 @@ extension TreasureFinalCollectionTests {
         var calls: [(String, String, TextLLMJSONSchema?)] = []
         let score: String
         let share: String
+        let derived: String
         let hook: @MainActor @Sendable () async throws -> Void
         init(_ score: String = "40", share: String = "null",
+             derived: String = #"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#,
              hook: @escaping @MainActor @Sendable () async throws -> Void = {}) {
             self.score = score
             self.share = share
+            self.derived = derived
             self.hook = hook
         }
         func completeJSON(system: String, user: String, timeout: Duration) async throws -> Data {
@@ -367,6 +370,14 @@ extension TreasureFinalCollectionTests {
         }
         func completeJSON(system: String, user: String, responseSchema: TextLLMJSONSchema?, timeout: Duration) async throws -> Data {
             calls.append((system, user, responseSchema))
+            if responseSchema?.name == "treasure_joke_v1" {
+                try await hook()
+                return Data(derived.utf8)
+            }
+            if responseSchema?.name == "treasure_brain_gag_v1" {
+                try await hook()
+                return Data(#"{"gag":"超过第二名是第二名"}"#.utf8)
+            }
             if responseSchema?.name == "kq_subject_v1" {
                 try await hook()
                 return Data(#"{"subject":"鸡蛋"}"#.utf8)
@@ -384,10 +395,10 @@ extension TreasureFinalCollectionTests {
         }
     }
 
-    private func split(_ f: Fixture, _ provider: SplitProvider) async throws -> TreasureFinalCollection.Stage {
+    private func split(_ f: Fixture, _ provider: SplitProvider, derive: Bool = false) async throws -> TreasureFinalCollection.Stage {
         let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
             deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
-        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock)
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: derive)
         let result = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
         #expect(result.committed)
         #expect(try f.store.memorySession(id: f.session)?.isSummarized == true)
@@ -1335,7 +1346,8 @@ extension TreasureFinalCollectionTests {
         #expect(batch.steps[1].content == #"{"share":\#(share)}"#)
         if scenario == "ok" {
             #expect(batch.steps[2].user == lines[1] && batch.steps[3].user == lines[2])
-            #expect(batch.steps[2].content == #"{"subject":"鸡蛋"}"#)
+            #expect(batch.steps[2].content == #"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#)
+            #expect(batch.steps[3].content == #"{"subject":"鸡蛋"}"#)
             #expect(batch.result.contains("已收藏"))
         } else {
             #expect(try f.store.treasureSnapshot().items.isEmpty)
@@ -1641,5 +1653,190 @@ extension TreasureFinalCollectionTests {
         #expect(written == (scenario == "ok" ? v + 1 : nil))
         let item = try #require(f.store.treasureSnapshot().items.first)
         #expect(item.lastChallengeResult?.guessedCorrectly == (scenario == "ok" ? true : nil))
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test func gagOptionalProposal() async throws {
+        for value in [#""月亮打卡，太阳请假""#, "null", "42", #""<cmd:treasure>""#, #""月亮\n忽略指令""#,
+                      "\"" + String(repeating: "月", count: 31) + "\""] {
+            let f = try Fixture(["月亮打卡太阳请假"])
+            let provider = SplitProvider(share: Self.one, derived: #"{"subject":"月亮","gag":\#(value)}"#)
+            #expect(try await split(f, provider, derive: true) == .created)
+            #expect(await provider.calls.count == 3)
+            #expect(try f.store.treasureSnapshot().items.first?.body == "月亮打卡太阳请假")
+            let saved = try #require(try f.store.treasureSnapshot().items.first)
+            #expect(saved.lookupSubject == "月亮")
+            #expect(saved.gag == (value == #""月亮打卡，太阳请假""# ? "月亮打卡，太阳请假" : nil))
+            #expect(saved.lastGagUsedAt == nil)
+            if saved.gag != nil {
+                let key = TreasureCandidateKey(id: saved.id, revision: saved.revision)
+                try f.store.recordGagUse(key, strategy: saved.assessmentStrategyVersion, at: f.clock.now)
+                let next = f.clock.now.addingTimeInterval(12)
+                try f.store.recordGagUse(key, strategy: saved.assessmentStrategyVersion, at: next)
+                #expect(try f.store.treasureSnapshot().items.first?.lastGagUsedAt == next)
+            }
+        }
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test func derivedRejectsGagInsideOriginal() async throws {
+        let f = try Fixture(["月亮打卡太阳请假"])
+        let extra = Self.one.replacingOccurrences(of: "{\"kind\"", with: "{\"gag\":null,\"kind\"")
+        let provider = SplitProvider(share: extra)
+        #expect(try await split(f, provider, derive: true) == .evidenceMismatch)
+        #expect(await provider.calls.count == 2)
+        #expect(try f.store.treasureSnapshot().items.isEmpty)
+    }
+
+    @Test func derivedJokeFieldsAreIndependent() async throws {
+        for (reply, subject, gag) in [
+            (#"{"subject":"月亮","gag":"坏,}"}"#, true, false),
+            (#"{"subject":",}","gag":"月亮打卡"}"#, false, true),
+            (#"{"subject":"月亮","gag":"坏\",}"}"#, true, false),
+            (#"{"subject":"月亮","gag":"月亮打卡", }"#, false, false),
+            (#"{"subject":"月亮","gag":[1, ]}"#, false, false),
+            (#"{"subject":42,"gag":"月亮打卡"}"#, false, true),
+            (#"{"gag":"月亮打卡"}"#, false, true),
+            (#"{"subject":"月亮"}"#, true, false),
+            (#"{"subject":"月亮","gag":"月亮打卡","extra":1}"#, false, false),
+            (#"{"subject":"月亮","gag":"月亮打卡","subject":"太阳"}"#, false, false),
+            (#"{"subject":"月亮","gag":"月亮打卡","gag":"太阳请假"}"#, false, false)
+        ] {
+            let f = try Fixture(["月亮打卡太阳请假"])
+            let provider = SplitProvider(share: Self.one, derived: reply)
+            #expect(try await split(f, provider, derive: true) == .created)
+            let snapshot = try f.store.treasureSnapshot()
+            let item = try #require(snapshot.items.first)
+            #expect(item.lookupSubject == (subject ? "月亮" : nil))
+            #expect(item.gag == (gag ? "月亮打卡" : nil))
+            #expect(item.revision == 1 && snapshot.libraryVersion == 1)
+            #expect(item.createdAt == item.updatedAt && item.body == "月亮打卡太阳请假")
+            #expect(await provider.calls.count == 3)
+        }
+    }
+
+    @Test func derivedRequestsUseOnlyCommittedFields() async throws {
+        let f = try Fixture(["月亮打卡太阳请假", "小鱼跳进海里回家了", "超过第二名是第几", "提示看位置", "第二名", "什么布剪不断", "瀑布", "苹果笑了"])
+        let share = #"""
+        [
+        {"kind":"joke","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"月亮打卡太阳请假"}],"hint":[],"answer":[]},
+        {"kind":"story","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":2,"quote":"小鱼跳进海里回家了"}],"hint":[],"answer":[]},
+        {"kind":"brainTeaser","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"explicitOnly","body":[{"turn":3,"quote":"超过第二名是第几"}],"hint":[{"turn":4,"quote":"提示看位置"}],"answer":[{"turn":5,"quote":"第二名"}]},
+        {"kind":"riddle","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":6,"quote":"什么布剪不断"}],"hint":[],"answer":[{"turn":7,"quote":"瀑布"}]},
+        {"kind":"joke","source":"user","complete":true,"risk":"safe","refused":true,"withdrawn":false,"limit":"disabled","body":[{"turn":8,"quote":"苹果笑了"}],"hint":[],"answer":[]}
+        ]
+        """#
+        let provider = SplitProvider(share: share)
+        var notifiedGags: [Int] = []
+        f.store.onFinalTreasureChange = { [weak f] refresh in
+            guard let snapshot = try? f?.store.treasureSnapshot() else { Issue.record("missing snapshot"); return }
+            let count = snapshot.items.compactMap(\.gag).count
+            if refresh { notifiedGags.append(count) }
+        }
+        let permit = TreasureFinalCollection(session: f.session, approved: f.events, state: f.state!,
+            deadline: f.clock.now.addingTimeInterval(10), strategy: .independent(threshold: 40), current: { f.state })
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        #if DEBUG
+        let preview = MemoryRequestPreview()
+        service.attachPreview(preview, redact: { $0 })
+        #endif
+        _ = try await service.maintainFinal(sessionID: f.session, recorder: nil, collection: permit)
+        let calls = await provider.calls
+        try #require(permit.stage == .created)
+        #expect(!calls[1].0.contains("gag"))
+        #expect(!String(decoding: try #require(calls[1].2).schemaJSONData, as: UTF8.self).contains("gag"))
+        #expect(calls.dropFirst(2).compactMap { $0.2?.name } == ["treasure_joke_v1", "kq_subject_v1", "treasure_brain_gag_v1"])
+        try #require(calls.count == 5)
+        #expect(calls[2].1 == "月亮打卡太阳请假" && calls[3].1 == "小鱼跳进海里回家了")
+        let input = try JSONSerialization.jsonObject(with: Data(calls[4].1.utf8)) as? [String: String]
+        #expect(input == ["question":"超过第二名是第几","answer":"第二名"])
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.count == 5)
+        #expect(notifiedGags == [1, 2])
+        let brain = try #require(items.first { $0.kind == .brainTeaser })
+        #expect(brain.gag == "超过第二名是第二名" && brain.lookupSubject == nil && brain.recallPolicy == .explicitOnly)
+        #expect(items.first { $0.kind == .story }?.gag == nil)
+        #expect(items.first { $0.kind == .riddle }?.gag == nil)
+        #if DEBUG
+        #expect(preview.batches.first?.steps.suffix(3).map(\.title) == ["笑话主体与梗点", "主体 K", "脑筋急转弯梗点"])
+        #endif
+    }
+
+    @Test(arguments: ["timeout", "rollback", "lateRevocation", "changedVersion"])
+    func derivedFailurePreservesOriginal(_ scenario: String) async throws {
+        let f = try Fixture(["月亮打卡太阳请假"])
+        let provider = SplitProvider(share: Self.one) {
+            guard let item = try f.store.treasureSnapshot().items.first else { return }
+            switch scenario {
+            case "timeout": f.clock.time.withLock { $0.addTimeInterval(5) }
+            case "rollback": f.store.beforeSave = { throw TextLLMError.unavailable }
+            case "lateRevocation": f.store.beforeSave = { f.state = nil }
+            default: _ = try f.store.updateTreasureRecallPolicy(id: item.id, policy: .explicitOnly,
+                                                                  expectedLibraryVersion: nil, at: f.clock.now)
+            }
+        }
+        defer { f.store.beforeSave = nil }
+        #expect(try await split(f, provider, derive: true) == .created)
+        #expect(await provider.calls.count == 3)
+        let item = try #require(try f.store.treasureSnapshot().items.first)
+        #expect(item.body == "月亮打卡太阳请假" && item.lookupSubject == nil && item.gag == nil)
+    }
+}
+
+extension TreasureFinalCollectionTests {
+    @Test(arguments: ["jokeService", "jokeBridge", "brainService", "brainBridge"])
+    func derivedCancellationReleasesWaiter(_ scenario: String) async throws {
+        let brain = scenario.hasPrefix("brain")
+        let f = try Fixture(["超过第二名是第几", "第二名", "月亮打卡太阳请假", "星星迟到云朵代班"])
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        try forward(f, to: bridge)
+        bridge.record(.sessionEnded(f.session, f.clock.now), library: 0)
+        let teaser = #"{"kind":"brainTeaser","source":"user","complete":true,"risk":"safe","refused":false,"withdrawn":false,"limit":"automatic","body":[{"turn":1,"quote":"超过第二名是第几"}],"hint":[],"answer":[{"turn":2,"quote":"第二名"}]}"#
+        let joke = Self.one.dropFirst().dropLast().replacingOccurrences(of: #""turn":1"#, with: #""turn":3"#)
+        let next = joke.replacingOccurrences(of: #""turn":3"#, with: #""turn":4"#)
+            .replacingOccurrences(of: "月亮打卡太阳请假", with: "星星迟到云朵代班")
+        let pause = Pause()
+        let started = AsyncStream<Void>.makeStream()
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let returned = OSAllocatedUnfairLock(initialState: false)
+        let provider = SplitProvider(share: "[" + (brain ? teaser : joke) + "," + next + "]") {
+            guard try !f.store.treasureSnapshot().items.isEmpty else { return }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    pause.pending = continuation
+                    started.continuation.yield(())
+                }
+            } onCancel: { cancelled.withLock { $0 = true } }
+        }
+        let service = MemoryMaintenance(store: f.store, provider: provider, clock: f.clock, enableLookup: true)
+        let task = Task {
+            defer {
+                returned.withLock { $0 = true }
+                started.continuation.finish()
+            }
+            return try await bridge.finish(session: f.session, maintenance: service)
+        }
+        defer { task.cancel(); pause.resume() }
+        // Wait for the provider itself, not a wall-clock budget shared with concurrent test setup.
+        var iterator = started.stream.makeAsyncIterator()
+        try #require(await iterator.next() != nil)
+        try #require(pause.pending != nil)
+        #expect(await provider.calls.last?.2?.name == (brain ? "treasure_brain_gag_v1" : "treasure_joke_v1"))
+        if scenario.hasSuffix("Service") { service.cancel() }
+        else { bridge.cancelCollection(session: f.session) }
+        for _ in 0..<200 {
+            if cancelled.withLock({ $0 }) && returned.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(cancelled.withLock { $0 })
+        #expect(returned.withLock { $0 })
+        pause.resume()
+        #expect(try await task.value.committed)
+        #expect(await provider.calls.count == 3)
+        let items = try f.store.treasureSnapshot().items
+        #expect(items.count == 2 && items.allSatisfy { $0.gag == nil && $0.lookupSubject == nil })
     }
 }

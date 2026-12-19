@@ -64,15 +64,7 @@ struct TreasureBoxView: View {
         List {
             if let bridge = composition.finalBridge {
                 Section("自动收藏") {
-                    Toggle("允许在线整理时收藏", isOn: Binding(
-                        get: { composition.treasureSettings.allowsOnlineCollection },
-                        set: { composition.setOnlineCollectionAllowed($0) }
-                    ))
-                    if !composition.isTreasureBoxEnabled {
-                        Text("百宝箱已关闭，暂不收藏。")
-                    } else if !composition.treasureSettings.allowsOnlineCollection {
-                        Text("在线收藏已关闭。")
-                    } else if !canUseStore || !composition.finalCollectionReady {
+                    if !canUseStore || !composition.finalCollectionReady {
                         Text(!canUseStore ? "记忆存储不可用" : "记忆整理未就绪")
                     } else {
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -80,19 +72,17 @@ struct TreasureBoxView: View {
                         }
                     }
                     LabeledContent("有效经历关联", value: String(eventCount))
-                    Text("开启百宝箱和在线收藏后，为了按名称找回故事和笑话，每件新收藏的正文、每次找回的问句都可能额外发给同一记忆模型一次，可能产生费用。已有收藏不会补发，可按类型或收藏时间查找。")
+                    Text("新收藏的笑话和脑筋急转弯可能提炼出梗点。小瓜会把可自动使用的梗点发给实时模型，用于日常聊天。可在作品详情改为仅点名时讲或停用。")
+                        .font(.footnote)
+                    Text("新作品入库后，每件最多额外请求同一记忆模型一次。笑话发正文提取主体和梗点，故事发正文只提主体，脑筋急转弯发题面和谜底只提梗点，谜语不发。点名找回时每次可能另发问句一次，可能产生费用。已有收藏不补发。")
                         .font(.footnote)
                     #if DEBUG
-                    Text("空闲 15 秒后自动整理。Debug 也可点设置齿轮提前触发。每批可能将获准的用户原话（含闲聊）再发给同一记忆模型一次，可能产生额外费用。「别记这个」「取消收藏」等指令也会交给同一模型判断，所指的合格作品保存为停用。重启时未完成整理的对话也可能补收，先前未保存的口头限制无法恢复，补收作品最多仅点名时讲。关闭在线收藏或总开关可停止后续收藏请求，已发请求无法收回。普通记忆和摘要备份不受影响。")
+                    Text("空闲 15 秒后自动整理。Debug 也可点设置齿轮提前触发。每批可能将获准的用户原话（含闲聊）再发给同一记忆模型一次，可能产生额外费用。「别记这个」「取消收藏」等指令也会交给同一模型判断，所指的合格作品保存为停用。重启时未完成整理的对话也可能补收，先前未保存的口头限制无法恢复，补收作品最多仅点名时讲。普通记忆和摘要备份不受影响。")
                         .font(.footnote)
                     #else
                     Text("空闲 15 秒后自动整理，重启时也会整理未完成的对话。每批可能将你的原话再发给同一记忆模型一次，可能产生额外费用。重启后无法恢复未保存的口头限制，补收的作品仅点名时讲。")
                         .font(.footnote)
                     #endif
-                }
-                Section("猜谜挑战") {
-                    Text("需开启百宝箱和在线收藏。返回小瓜页面后，可以说「用我教过的谜语考考我」或「出个脑筋急转弯」。每次猜测会将题面、谜底和你这轮说的话额外发给同一记忆模型判题，可能产生费用。关闭百宝箱或在线收藏可停止后续判题，已发请求无法收回。")
-                        .font(.footnote)
                 }
                 #if DEBUG
                 Section {
@@ -129,19 +119,6 @@ struct TreasureBoxView: View {
                 Text("当前未开放自动收藏。")
             }
             Section {
-                Toggle(
-                    "启用小瓜的百宝箱",
-                    isOn: Binding(
-                        get: { composition.isTreasureBoxEnabled },
-                        set: { composition.setTreasureBoxEnabled($0) }
-                    )
-                )
-                if !composition.isTreasureBoxEnabled {
-                    Text("已停止专项处理与自动重温，已有收藏仍可在此查看、恢复或删除。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 if canUseStore, let snapshot {
                     Toggle(
                         "允许小瓜主动邀请",
@@ -416,6 +393,22 @@ private struct TreasureDetailView: View {
                 LabeledContent("策略版本", value: item.assessmentStrategyVersion.isEmpty ? "待复评" : item.assessmentStrategyVersion)
             }
 
+            Section("梗点") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("作品 ID（梗点 ID）").font(.caption).foregroundStyle(.secondary)
+                    Text(item.id.uuidString).font(.footnote.monospaced()).textSelection(.enabled)
+                }
+                if let gag = item.gag {
+                    if item.kind.requiresAnswer {
+                        DisclosureGroup("查看梗点（含谜底）") { Text(gag) }
+                    } else {
+                        Text(gag)
+                    }
+                } else {
+                    Text("这件作品没有提炼出的梗点。").foregroundStyle(.secondary)
+                }
+            }
+
             #if DEBUG
             Section("检索线索 K") {
                 if item.kind.requiresAnswer {
@@ -467,6 +460,14 @@ private struct TreasureDetailView: View {
                         restoreItem()
                     }
                 } else {
+                    if item.recallPolicy == .automatic, let hint = composition.suggestedGagLimit,
+                       hint.key.id == item.id, hint.key.revision == item.revision {
+                        Text(hint.policy == .disabled
+                             ? "要停用这个梗和原作吗？可在下方选择停用，当前设置尚未改变。"
+                             : "不喜欢这个梗？可在下方选择「仅点名时讲」，当前设置尚未改变。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     Picker(
                         "重温范围",
                         selection: Binding(

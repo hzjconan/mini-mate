@@ -218,11 +218,10 @@ struct MemoryView: View {
     }
 
     private var treasureSummarySubtitle: String {
-        let status = composition.isTreasureBoxEnabled ? "已开启" : "已关闭"
         if let count = snapshot?.treasureCounts.treasures {
-            return "\(status) · \(count) 条收藏"
+            return "\(count) 条收藏"
         }
-        return status
+        return "查看和管理收藏"
     }
 
     private func factRow(_ fact: MemoryFactSnapshot) -> some View {

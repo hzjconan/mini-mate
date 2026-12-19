@@ -732,18 +732,12 @@ extension TreasureIsolationTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let first = directory.appending(path: "first.store")
         let second = directory.appending(path: "second.store")
-        let a = UUID().uuidString
-        let b = UUID().uuidString
-        defer {
-            UserDefaults(suiteName: a)?.removePersistentDomain(forName: a)
-            UserDefaults(suiteName: b)?.removePersistentDomain(forName: b)
-        }
-        let firstSettings = UserDefaultsTreasureSettingsStore(suiteName: a)
-        let secondSettings = UserDefaultsTreasureSettingsStore(suiteName: b)
-        #expect(!secondSettings.load().isEnabled)
+        let firstSettings = InMemoryTreasureSettingsStore()
+        let secondSettings = InMemoryTreasureSettingsStore()
+        firstSettings.setEnabled(false)
         secondSettings.setEnabled(true)
         #expect(!firstSettings.load().isEnabled)
-        #expect(UserDefaultsTreasureSettingsStore(suiteName: b).load().isEnabled)
+        #expect(secondSettings.load().isEnabled)
         for (i, url) in [first, second].enumerated() {
             let store = try MemoryStore(url: url)
             let id = fixedUUID(900 + i)

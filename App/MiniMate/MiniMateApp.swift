@@ -20,6 +20,7 @@ struct MiniMateApp: App {
                 .environment(composition)
                 #if DEBUG
                 .onChange(of: phase, initial: true) { _, phase in
+                    composition.setTurnPreviewActive(phase == .active)
                     if phase == .background { composition.memoryRequestPreview.setEnabled(false) }
                     if phase == .active { composition.memoryRequestPreview.setEnabled(true) }
                 }

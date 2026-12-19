@@ -93,8 +93,22 @@ struct ConversationDebugPanel: View {
                 latencyMetricsRows
 
                 Divider()
+                #if DEBUG
+                if let composition {
+                    Toggle("梗点软冷却（7 天）", isOn: Binding(
+                        get: { composition.gagCooldownEnabled },
+                        set: { composition.gagCooldownEnabled = $0 }
+                    ))
+                    Text("关闭后仍记录用梗时间，只跳过梗点的冷却筛选。空闲时更新，重启后恢复开启。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                #endif
                 DebugSubsectionHeader("最近对话轮次（最新在前）")
+                #if DEBUG
+                recentTurnsRows.disclosureGroupStyle(TurnDisclosureStyle())
+                #else
                 recentTurnsRows
+                #endif
                 #if DEBUG
                 if let previous = composition?.treasureRecallReport?.previousLines, !previous.isEmpty {
                     Divider()
@@ -697,6 +711,51 @@ struct ConversationDebugPanel: View {
     }
 
     #if DEBUG
+    /// Each header owns just its button. Expanded text and child headers are sibling views.
+    private struct TurnDisclosureStyle: DisclosureGroupStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    configuration.isExpanded.toggle()
+                } label: {
+                    HStack(spacing: 8) {
+                        configuration.label
+                            .font(.subheadline.weight(.medium))
+                            .multilineTextAlignment(.leading)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 6)
+                        Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .textSelection(.disabled)
+                .accessibilityValue(configuration.isExpanded ? "已展开" : "已折叠")
+                .accessibilityHint(configuration.isExpanded ? "轻点两下收起" : "轻点两下展开")
+
+                if configuration.isExpanded {
+                    configuration.content
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func gagMarkerText(_ marker: ConversationTurnPreview.GagMarker) -> String {
+        switch marker {
+        case .none: "未收到接梗标记"
+        case .rejected(.conflict): "标记重复或冲突，未登记冷却。"
+        case .rejected(.invalidFormat): "标记格式不合规，未登记冷却。"
+        case .matched(let number): String(format: "<gag:G%02d> · 匹配本轮梗点清单", number)
+        case .unresolved(let number): String(format: "<gag:G%02d> · 无法归属本轮清单", number)
+        }
+    }
+
     private func preview(for turn: TurnDebugRecord) -> ConversationTurnPreview.Presentation? {
         guard let composition, composition.finalBridge != nil else { return nil }
         return ConversationTurnPreview.presentation(
@@ -706,13 +765,60 @@ struct ConversationDebugPanel: View {
     }
 
     @ViewBuilder
+    private func instructionsPreview(_ turn: ConversationTurnPreview.Turn) -> some View {
+        DisclosureGroup("实时模型上下文") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("轮次开始时最近确认成功的完整指令，不含服务端历史。")
+                    .foregroundStyle(.secondary)
+                if turn.unconfirmed {
+                    Text("有更新未确认，以下保留上一次已确认内容。").foregroundStyle(.orange)
+                }
+                if let context = turn.context {
+                    DisclosureGroup("系统提示词") { Text(context.system) }
+                    let extra = TreasureInstructions.previewSections(context.extra)
+                    DisclosureGroup("附加记忆") { Text(extra.memory.isEmpty ? "未附加" : extra.memory) }
+                    DisclosureGroup("唱歌指令") { Text(extra.song.isEmpty ? "未附加" : extra.song) }
+                    DisclosureGroup("百宝箱指令") { Text(extra.treasure.isEmpty ? "未附加" : extra.treasure) }
+                    DisclosureGroup("接梗规则") { Text(context.rules.isEmpty ? "未注入" : context.rules) }
+                    DisclosureGroup("梗点清单（\(context.gags.count)）") {
+                        if context.gags.isEmpty {
+                            Text("未注入")
+                        } else {
+                            Text("作品 ID 仅供本机对照，不发送给模型。").foregroundStyle(.secondary)
+                            ForEach(context.gags, id: \.id) { gag in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(gag.number)  \(gag.cue)")
+                                    Text(gag.id.uuidString).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    DisclosureGroup("问候与唱歌动态上下文") { Text(context.dynamic.isEmpty ? "未附加" : context.dynamic) }
+                } else {
+                    Text("本轮没有可查看的已确认指令。").foregroundStyle(.secondary)
+                }
+            }
+            .font(.footnote.monospaced())
+            .lineLimit(nil)
+            .textSelection(.enabled)
+            .disclosureGroupStyle(TurnDisclosureStyle())
+        }
+        .disclosureGroupStyle(TurnDisclosureStyle())
+    }
+
+    @ViewBuilder
     private func turnTextRows(_ turn: TurnDebugRecord, preview: ConversationTurnPreview.Presentation?) -> some View {
         if let local = preview?.local {
             Group {
                 detailRow(local.isFinal ? "用户转写" : "用户转写（临时）", local.transcript, fallback: "—")
-                detailRow("模型原文", local.modelOutput, fallback: "—")
+                detailRow("模型原文", local.modelOutput, fallback: "尚未收到文字分片")
+                detailRow("接梗标记", gagMarkerText(local.gagMarker))
+                Text("标记由模型返回，不能单凭它判断是否接了梗。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .privacySensitive()
+            instructionsPreview(local).privacySensitive()
             detailRow("cmd 标签", local.commands.map(\.rawValue).joined(separator: ", "), fallback: "—")
             detailRow("点播标记", local.commands.first(where: \.isTreasure).map { "已收到 <cmd:\($0.rawValue)>" } ?? "未收到")
         } else if preview != nil {

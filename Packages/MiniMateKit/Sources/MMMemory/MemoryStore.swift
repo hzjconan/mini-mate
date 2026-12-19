@@ -59,6 +59,8 @@ public final class MemoryStore {
 
     private let container: ModelContainer
     let context: ModelContext
+    /// Notify after each commit. Recheck live gags on possible tightening or newly available cues.
+    public var onFinalTreasureChange: (@MainActor (_ refreshGags: Bool) -> Void)?
     // Deterministic failure injection for transaction and read-path tests.
     var beforeSave: (() throws -> Void)?
     var beforePreview: (() throws -> Void)?

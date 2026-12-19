@@ -95,6 +95,7 @@ private final class TreasureScriptedSession: RealtimeTextSession, @unchecked Sen
     }
 
     var cancelResponseCount: Int { state.withLock { $0.cancelResponseCount } }
+    var connectCount: Int { state.withLock { $0.connectCount } }
     var closeCount: Int { state.withLock { $0.closeCount } }
 
     func connect(instructions: String) async throws {
@@ -104,8 +105,20 @@ private final class TreasureScriptedSession: RealtimeTextSession, @unchecked Sen
     func send(_ audio: AudioChunk) async throws {}
     func finishUserTurn() async throws {}
     var quizInstructions: [String] { state.withLock { $0.quizInstructions } }
+    private let blockUpdate = OSAllocatedUnfairLock(initialState: false)
+    private let delayed = OSAllocatedUnfairLock<CheckedContinuation<Bool, Never>?>(initialState: nil)
+    var waitingForUpdate: Bool { delayed.withLock { $0 != nil } }
+    func delayUpdate() { blockUpdate.withLock { $0 = true } }
+    func finishDelayedUpdate(success: Bool = false) {
+        let waiter = delayed.withLock { state in defer { state = nil }; return state }
+        waiter?.resume(returning: success)
+    }
     func rejectNextRestore() { state.withLock { $0.failNextRestore = true } }
     func updateInstructions(_ instructions: String) async throws {
+        if blockUpdate.withLock({ state in defer { state = false }; return state }) {
+            let success = await withCheckedContinuation { continuation in delayed.withLock { $0 = continuation } }
+            guard success else { throw RealtimeError.notConnected }
+        }
         try state.withLock {
             if $0.failNextRestore && !instructions.contains("<cmd:quizGuess>") {
                 $0.failNextRestore = false
@@ -1818,6 +1831,8 @@ struct TreasurePlaybackEngineTests {
         observeRecorded: (@Sendable (RecordedTurn) -> Void)? = nil,
         useRecordingGate: Bool = false,
         recorder: TurnRecorder? = nil,
+        keepPermitOnDisconnect: Bool = false,
+        reconnect: (@Sendable () -> TreasureScriptedSession)? = nil,
         run: (TreasureScriptedSession, RecordingTTSProvider, EventCollector, RealtimeTextConversationEngine) async throws -> Void
     ) async throws {
         let isEnabled = OSAllocatedUnfairLock(initialState: true)
@@ -1895,16 +1910,20 @@ struct TreasurePlaybackEngineTests {
             finalCollectionActive: { finalBridge?.isActive(session: $0) == true },
             requiresModelRecall: requiresModelRecall,
             expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
-            restrictCollection: { finalBridge?.restrict(session: $0, limit: $1) == true },
+            restrictCollection: { !keepPermitOnDisconnect && finalBridge?.restrict(session: $0, limit: $1) == true },
             markTurnIsolated: { turn in
                 if useRecordingGate { isolated.withLock { _ = $0.insert(turn) } }
             }
         )
         configurePlayback(&deps)
         let session = TreasureScriptedSession()
+        let firstDial = OSAllocatedUnfairLock(initialState: true)
         let engine = RealtimeTextConversationEngine(
             audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
-            sessionFactory: { session },
+            sessionFactory: {
+                let first = firstDial.withLock { state in defer { state = false }; return state }
+                return first ? session : (reconnect?() ?? session)
+            },
             ttsProvider: tts,
             clock: clock,
             onRecordingEvent: recording,
@@ -2794,7 +2813,7 @@ struct TreasurePlaybackEngineTests {
         session.emit(.userTranscript(user, isFinal: true))
         session.emit(.textDelta("<emo:playful>" + response))
         session.emit(.responseDone)
-        try #require(await waitUntil { collector.speechEndedCount == before + 1 })
+        try #require(await waitUntil { collector.speechEndedCount == before + 1 }, "turn \(before + 1)")
     }
 
     @Test("禁讲列表用实际播出的铺垫区分作品，不保存开场白和包袱")
@@ -4981,7 +5000,7 @@ extension TreasurePlaybackEngineTests {
         await engine.stop()
     }
 
-    @Test(arguments: ["unmute", "interrupt", "rolling", "rollingFailure", "reconnect", "photo"])
+    @Test(arguments: ["unmute", "interrupt", "rolling", "rollingFailure", "reconnect", "photo", "rollingPreview"])
     func phase5bRearmsWhenQuietReturns(_ scenario: String) async throws {
         let db = try MemoryStore(inMemory: true), clock = TreasureTestClock()
         let stream = TreasureScriptedSession(), next = TreasureScriptedSession()
@@ -4990,6 +5009,13 @@ extension TreasurePlaybackEngineTests {
         var deps = makeMemoryBridge(store: db, clock: clock, isEnabled: .init(initialState: true),
             versionCache: .init(initialState: 0), capabilities: .disabledBaseline(clock: clock))
         deps.recordingIdleInterval = 15
+        #if DEBUG
+        let preview = ConversationTurnPreview()
+        if scenario == "rollingPreview" {
+            deps.turnPreview = preview
+            deps.recordingCharacterLimit = { 6000 }
+        }
+        #endif
         let refreshed = OSAllocatedUnfairLock(initialState: false)
         let engine = RealtimeTextConversationEngine(
             audioIO: FakeAudioIO(simulatedPlaybackDelay: .zero, clock: clock),
@@ -5035,6 +5061,13 @@ extension TreasurePlaybackEngineTests {
         case "reconnect": await engine.reconnectNow()
         default: try #require(await waitUntil { refreshed.withLock { $0 } })
         }
+        #if DEBUG
+        if scenario == "rollingPreview" {
+            try #require(await waitUntil { next.connectCount > 0 })
+            let prior = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            #expect(preview.turn(prior)?.context?.system == makeTestPersona().makeInstructions())
+        }
+        #endif
         let armed = await waitUntil { clock.hasSleeper(after: 15) }
         #expect(armed)
         clock.advance(by: 15)
@@ -5277,6 +5310,8 @@ extension TreasurePlaybackEngineTests {
             #expect(protected.userTranscript.isEmpty && protected.rawAssistantText.isEmpty)
             #expect(protected.assistantText.isEmpty && protected.commandTags.isEmpty)
             let local = preview.turn(protected.id)
+            #expect(local?.context?.system == makeTestPersona().makeInstructions())
+            #expect(local?.context?.gags.isEmpty == true)
             #expect(local?.transcript == question)
             #expect(local?.isFinal == true)
             #expect(local?.modelOutput == reply)
@@ -5298,6 +5333,26 @@ extension TreasurePlaybackEngineTests {
         #expect(later.previousLines.count == 2)
         for secret in [question, "合成回答", "普通合成输入", "<cmd:treasure>"] {
             #expect(!later.previousLines.joined().contains(secret))
+        }
+    }
+
+    @Test func previewConfirmationAfterBackground() async throws {
+        let clock = TreasureTestClock()
+        let db = try MemoryStore(inMemory: true)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        let preview = ConversationTurnPreview()
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            configurePlayback: { $0.turnPreview = preview }) { session, _, collector, engine in
+            try await speak("早上好", response: "好。", session: session, collector: collector)
+            let previousID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            preview.setActive(false)
+            #expect(preview.isEmpty)
+            preview.setActive(true)
+            try await speak("回到前台", response: "好。", session: session, collector: collector)
+            let resumedID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            #expect(preview.turn(resumedID)?.context?.system == makeTestPersona().makeInstructions())
+            #expect(preview.turn(previousID) == nil)
         }
     }
 
@@ -5798,7 +5853,11 @@ extension TreasurePlaybackEngineTests {
         let scenario: CloseoutCase
         private(set) var requests: [String] = []
 
-        init(_ scenario: CloseoutCase) { self.scenario = scenario }
+        let includeGag: Bool
+        init(_ scenario: CloseoutCase, includeGag: Bool = false) {
+            self.scenario = scenario
+            self.includeGag = includeGag
+        }
 
         func completeJSON(system: String, user: String, timeout: Duration) async throws -> Data {
             Issue.record("Expected a structured request")
@@ -5822,8 +5881,9 @@ extension TreasurePlaybackEngineTests {
                 }
                 let disabled = scenario == .disabled
                 return Data(#"{"share":[{"source":"user","kind":"joke","complete":true,"risk":"safe","refused":\#(disabled),"withdrawn":false,"limit":"\#(scenario.policy.rawValue)","body":[{"turn":1,"quote":"为什么鸡蛋不能听笑话"},{"turn":2,"quote":"因为会笑裂"}],"hint":[],"answer":[]}]}"#.utf8)
-            case "kq_subject_v1":
+            case "treasure_joke_v1":
                 #expect(user == "为什么鸡蛋不能听笑话？因为会笑裂。")
+                if includeGag { return Data(#"{"subject":"鸡蛋","gag":"鸡蛋听笑话会笑裂"}"#.utf8) }
                 return Data(#"{"subject":"鸡蛋"}"#.utf8)
             case "kq_query_v1":
                 #expect(user == "再讲一遍那个鸡蛋的笑话")
@@ -5840,12 +5900,12 @@ extension TreasurePlaybackEngineTests {
     }
 
     private func collectForCloseout(_ scenario: CloseoutCase, at url: URL,
-                                    clock: TreasureTestClock) async throws -> TreasureItemSnapshot {
+                                    clock: TreasureTestClock, includeGag: Bool = false) async throws -> TreasureItemSnapshot {
         let db = try MemoryStore(url: url)
         #expect(try db.treasureSnapshot().items.isEmpty)
         let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
         bridge.setEnabled(true)
-        let provider = CloseoutProvider(scenario)
+        let provider = CloseoutProvider(scenario, includeGag: includeGag)
         let service = MemoryMaintenance(store: db, provider: provider, clock: clock, enableLookup: true)
         var finals: [Task<MaintenanceResult, any Error>] = []
         let recorder = TurnRecorder(store: db, vendor: "fixture", onCommittedEvent: { event in
@@ -5858,8 +5918,16 @@ extension TreasurePlaybackEngineTests {
             : ["我给你讲个笑话，为什么鸡蛋不能听笑话？", "因为会笑裂。"]
         let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock)
         try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
-            requiresModelRecall: true, configurePlayback: { $0.recordingIdleInterval = 15 },
-            useRecordingGate: true, recorder: recorder) { session, _, collector, _ in
+            requiresModelRecall: true, configurePlayback: { deps in
+                deps.recordingIdleInterval = 15
+                deps.gagEnabled = { includeGag && bridge.allowsGags }
+                deps.lookupEpoch = { bridge.lookupEpoch }
+            }, useRecordingGate: true, recorder: recorder) { session, _, collector, engine in
+            var refreshes: [Task<Void, Never>] = []
+            db.onFinalTreasureChange = { refresh in
+                if refresh { refreshes.append(Task { await engine.refreshTreasureGags() }) }
+            }
+            defer { db.onFinalTreasureChange = nil }
             try await speak(lines[0], response: "我想想。", session: session, collector: collector)
             try await speak(lines[1], response: "原来如此。", session: session, collector: collector)
             // A permission-only turn cannot be used as a punchline.
@@ -5872,6 +5940,11 @@ extension TreasurePlaybackEngineTests {
             let job = try #require(finals.first)
             let result = try await job.value
             #expect(result.committed)
+            #expect(refreshes.count == (includeGag ? 1 : 0))
+            for refresh in refreshes { await refresh.value }
+            if includeGag {
+                #expect(session.quizInstructions.last?.contains("G01 鸡蛋听笑话会笑裂") == true)
+            }
         }
         try await recorder.flush()
         #expect(finals.count == 1)
@@ -5885,7 +5958,7 @@ extension TreasurePlaybackEngineTests {
         #expect(work.recallPolicy == scenario.policy)
         #expect(work.createdAt == clock.now)
         let shouldIndex = scenario != .challenge && scenario != .disabled
-        let expected = ["memory_final_discovery", "treasure_extract"] + (shouldIndex ? ["kq_subject_v1"] : [])
+        let expected = ["memory_final_discovery", "treasure_extract"] + (shouldIndex ? ["treasure_joke_v1"] : [])
         #expect(await provider.requests == expected)
         #expect(work.lookupSubject == (shouldIndex ? "鸡蛋" : nil))
         return work
@@ -5953,5 +6026,330 @@ extension TreasurePlaybackEngineTests {
             #expect(deliveries[0].source == (replay ? .userRetell : .fresh))
             #expect(deliveries[0].primaryTreasureID == (replay ? original.id : nil))
         }
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test func gagLiveReply() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "gag-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "library.store")
+        let clock = TreasureTestClock()
+        let original = try await collectForCloseout(.replay80, at: url, clock: clock, includeGag: true)
+        #if DEBUG
+        let preview = ConversationTurnPreview()
+        #endif
+        let feedback = OSAllocatedUnfairLock(initialState: [TreasureCandidateKey]())
+        let recorded = OSAllocatedUnfairLock(initialState: [String]())
+        let db = try MemoryStore(url: url)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            requiresModelRecall: true, configurePlayback: { deps in
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.gagEnabled = { bridge.allowsGags }
+                #if DEBUG
+                deps.turnPreview = preview
+                #endif
+                deps.gagFeedback = { _, policy, key, _ in
+                    #expect(policy == .explicitOnly)
+                    feedback.withLock { $0.append(key) }
+                }
+                deps.recordGag = { key, _, time in
+                    do { try await db.recordGagUse(key, strategy: bridge.strategyVersion, at: time) }
+                    catch { Issue.record(error) }
+                }
+            }, observeRecorded: { turn in recorded.withLock { $0.append(turn.assistantText) } }) { session, tts, collector, engine in
+            try #require(await waitUntil { session.quizInstructions.last?.contains("G01 鸡蛋听笑话会笑裂") == true })
+            #expect(session.quizInstructions.last?.contains(original.body) == false)
+            let key = TreasureCandidateKey(id: original.id, revision: original.revision)
+            let examples: [(tag: String, speech: String, tagged: Bool)] = [
+                ("<gag:G02>", "今天好。", false),
+                ("<gag:G01><gag:G01>", "今天晴天。", false),
+                ("<gag:bad>", "今天风大。", false),
+                ("<gag:G01><gag:G02>", "今天天气好。", false),
+                ("", "鸡蛋听笑话会笑裂。", false),
+                ("<gag:G02>", "鸡蛋听笑话会笑裂。", false),
+                ("", "你好。<gag:G01>", true),
+                ("<emo:playful>", "鸡蛋怕磕碰，更怕听到太好笑的笑话。<gag:G01>", true),
+                ("", "说到这里，<gag:G01>再说一句。", true),
+                ("<gag:G01><user:calm>", "早安。", true),
+                ("<gag:G01>", "鸡蛋听了会笑裂。", true),
+                ("<gag:G01>", "别给鸡蛋讲笑话，小心它裂开。", true),
+                ("<gag:G01>", "鸡蛋听笑话会笑裂。", true)
+            ]
+            var expectedFeedback: [TreasureCandidateKey] = []
+            for (index, example) in examples.enumerated() {
+                clock.advance(by: 1)
+                let start = tts.synthesizedSentences.count
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("今天真好玩", isFinal: true))
+                let prefix = example.tag.hasSuffix("<user:calm>") ? "" : "<user:calm>"
+                let raw = prefix + example.tag + example.speech
+                let split = raw.hasSuffix("<gag:G01>") ? raw.count - 3 : 13
+                for chunk in [String(raw.prefix(split)), String(raw.dropFirst(split))] {
+                    session.emit(.textDelta(chunk))
+                }
+                session.emit(.responseDone)
+                try #require(await waitUntil { collector.speechEndedCount == index * 2 + 1 })
+                let item = try #require(try db.treasureSnapshot().items.first)
+                #expect(item.lastUsedAt == nil)
+                #expect(item.lastGagUsedAt == (example.tagged ? clock.now : nil))
+                let spoken = example.speech.replacingOccurrences(of: "<gag:G01>", with: "")
+                #expect(tts.synthesizedSentences.dropFirst(start).joined() == spoken)
+                #expect(recorded.withLock { $0.last } == (example.tagged ? "" : spoken))
+                #if DEBUG
+                let diagnostics = await engine.currentDiagnostics()
+                let record = try #require(diagnostics.recentTurns.first)
+                #expect(record.rawAssistantText.isEmpty && record.assistantText.isEmpty)
+                #expect(!diagnostics.latencyRecorder.csv().contains(spoken))
+                let local = try #require(preview.turn(record.id))
+                #expect(local.commands.isEmpty)
+                #expect(local.modelOutput == raw)
+                if example.tagged {
+                    #expect(local.gagMarker == .matched(1))
+                } else if example.tag == "<gag:G02>" {
+                    #expect(local.gagMarker == .unresolved(2))
+                } else if example.tag == "<gag:bad>" {
+                    #expect(local.gagMarker == .rejected(.invalidFormat))
+                } else if example.tag.hasPrefix("<gag:G01><gag:") {
+                    #expect(local.gagMarker == .rejected(.conflict))
+                } else {
+                    #expect(local.gagMarker == .none)
+                }
+                #endif
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("我不喜欢刚才那个梗", isFinal: true))
+                session.emit(.textDelta("<user:calm><gagFeedback:dislike>我知道啦。"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { collector.speechEndedCount == index * 2 + 2 })
+                if example.tagged { expectedFeedback.append(key) }
+                #expect(await waitUntil { feedback.withLock { $0 } == expectedFeedback })
+            }
+            #expect(try db.treasureSnapshot().items.first?.recallPolicy == .automatic)
+            #if DEBUG
+            let originalID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            let confirmed = try #require(preview.turn(originalID)?.context)
+            #expect(confirmed.system == makeTestPersona().makeInstructions())
+            #expect(confirmed.gags.first?.id == original.id)
+            #expect(confirmed.gags.first?.number == "G01")
+            #expect(confirmed.gags.first?.cue == original.gag)
+            #expect(session.quizInstructions.last?.contains(original.id.uuidString) == false)
+            #expect(preview.gagCooldownEnabled)
+            await engine.refreshTreasureGags()
+            try await speak("今天", response: "好。", session: session, collector: collector)
+            let cooledID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            #expect(preview.turn(cooledID)?.context?.gags.isEmpty == true)
+            preview.gagCooldownEnabled = false
+            session.delayUpdate()
+            let update = Task { await engine.refreshTreasureGags() }
+            defer { session.finishDelayedUpdate() }
+            try #require(await waitUntil { session.waitingForUpdate })
+            try await speak("明天", response: "嗯。", session: session, collector: collector)
+            let pendingID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            session.finishDelayedUpdate(success: true)
+            await update.value
+            #expect(preview.turn(pendingID)?.context?.gags.isEmpty == true)
+            #expect(preview.turn(pendingID)?.unconfirmed == true)
+            try await speak("后天", response: "好。", session: session, collector: collector)
+            let enabledID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+            #expect(preview.turn(enabledID)?.context?.gags.first?.id == original.id)
+            #expect(preview.turn(enabledID)?.unconfirmed == false)
+            #expect(preview.turn(cooledID)?.context?.gags.isEmpty == true)
+            preview.gagCooldownEnabled = true
+            await engine.refreshTreasureGags()
+            #expect(session.quizInstructions.last?.contains("G01 鸡蛋") == false)
+            #expect(try db.treasureSnapshot().items.first?.lastGagUsedAt == clock.now)
+            #endif
+            bridge.setEnabled(false)
+            await engine.invalidateTreasurePlayback(treasureID: nil, playID: nil)
+            #expect(await waitUntil { session.closeCount > 0 })
+            #if DEBUG
+            #expect(preview.isEmpty)
+            #endif
+        }
+        #if DEBUG
+        #expect(preview.isEmpty)
+        #endif
+    }
+}
+
+extension TreasurePlaybackEngineTests {
+    @Test(arguments: ["failure", "revoked", "untagged", "late", "control", "ambiguous", "inflight",
+                      "rewrite", "rewriteLate", "updating", "interrupted", "missingFinal", "explicitTitle",
+                      "mutePreview", "lostPreview"])
+    func gagBoundaries(_ scenario: String) async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "gag-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appending(path: "library.store")
+        let clock = TreasureTestClock()
+        let original = try await collectForCloseout(.replay80, at: url, clock: clock, includeGag: true)
+        let db = try MemoryStore(url: url)
+        let bridge = TreasureFinalBridge(strategy: .independent(threshold: 40))
+        bridge.setEnabled(true)
+        let old = try seedJokeItem(in: db, id: fixedUUID(73), assessmentStrategyVersion: bridge.strategyVersion,
+                                   at: clock.now.addingTimeInterval(-20 * 86400))
+        let caps = TreasureCapabilities.dailyRecall(strategyVersion: bridge.strategyVersion, clock: clock,
+                                                    nextBucketSample: { 80 }, nextSelectionSample: { 0 })
+        let second = TreasureScriptedSession()
+        #if DEBUG
+        let preview = ConversationTurnPreview()
+        #endif
+        let feedback = OSAllocatedUnfairLock(initialState: 0)
+        try await withPlaybackControls(store: db, clock: clock, capabilities: caps, finalBridge: bridge,
+            requiresModelRecall: true, configurePlayback: { deps in
+                #if DEBUG
+                deps.turnPreview = preview
+                #endif
+                deps.lookupEpoch = { bridge.lookupEpoch }
+                deps.gagEnabled = { bridge.allowsGags }
+                deps.gagFeedback = { _, _, _, _ in feedback.withLock { $0 += 1 } }
+            }, useRecordingGate: true, keepPermitOnDisconnect: scenario == "failure", reconnect: { second }) { session, tts, collector, engine in
+            try #require(await waitUntil { session.quizInstructions.last?.contains("G01 鸡蛋听笑话会笑裂") == true })
+            try #require(bridge.cancellableSession != nil)
+            switch scenario {
+            case "mutePreview", "lostPreview":
+                #if DEBUG
+                try await speak("旧轮次", response: "你好。", session: session, collector: collector)
+                let prior = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+                let context = try #require(preview.turn(prior)?.context)
+                #expect(context.gags.first?.id == original.id)
+                let late = try #require(preview.stage(context))
+                if scenario == "mutePreview" {
+                    engine.setMuted(true)
+                    try #require(await waitUntil { session.closeCount > 0 })
+                } else {
+                    await session.close()
+                    try #require(await waitUntil { clock.hasSleeper(after: 0.5) })
+                }
+                #expect(preview.turn(prior) == nil)
+                late.confirm()
+                let probe = UUID()
+                preview.begin(probe, limit: 10)
+                #expect(preview.turn(probe)?.context == nil)
+                if scenario == "mutePreview" { engine.setMuted(false) }
+                else { clock.advance(by: 1) }
+                try #require(await waitUntil { second.connectCount > 0 })
+                try await speak("新轮次", response: "好。", session: second, collector: collector)
+                let next = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+                #expect(preview.turn(prior) == nil)
+                #expect(preview.turn(next)?.context?.gags.isEmpty == true)
+                #expect(preview.turn(next)?.context?.system == makeTestPersona().makeInstructions())
+                #endif
+            case "inflight":
+                session.delayUpdate()
+                let update = Task { await engine.refreshTreasureGags() }
+                defer { session.finishDelayedUpdate() }
+                try #require(await waitUntil { session.waitingForUpdate })
+                session.emit(.speechStarted)
+                session.emit(.speechEnded)
+                session.emit(.userTranscript("天气好吗", isFinal: true))
+                try #require(await waitUntil { collector.events.contains(.userTranscript("天气好吗", isFinal: true)) })
+                session.finishDelayedUpdate()
+                await update.value
+                session.emit(.textDelta("<user:calm>晴天。"))
+                session.emit(.responseDone)
+                try #require(await waitUntil { session.closeCount > 0 })
+                #expect(tts.synthesizedSentences == ["晴天。"])
+            case "failure", "revoked":
+                if scenario == "failure" {
+                    session.rejectNextRestore()
+                    await engine.refreshTreasureGags()
+                } else {
+                    await session.close()
+                }
+                try #require(await waitUntil { session.closeCount > 0 })
+                if scenario == "revoked" {
+                    try #require(await waitUntil { clock.hasSleeper(after: 0.5) })
+                    clock.advance(by: 1)
+                }
+                try #require(await waitUntil { second.connectCount > 0 })
+                try await speak("早上好", response: "你好。", session: second, collector: collector)
+                await engine.refreshTreasureGags()
+                let injectedCount = second.quizInstructions.count
+                #expect(injectedCount == 0)
+                #expect(tts.synthesizedSentences == ["你好。"])
+            case "control":
+                try await speak("《\(original.title)》以后别讲了", session: session, collector: collector)
+                #expect(try db.treasureSnapshot().items.first(where: { $0.id == original.id })?.recallPolicy == .disabled)
+                #expect(tts.synthesizedSentences == ["好，以后不再讲这条了。"])
+            case "ambiguous":
+                for i in 1...3 {
+                    session.emit(.speechStarted)
+                    session.emit(.speechEnded)
+                    if i != 1 { session.emit(.userTranscript("天气很好", isFinal: true)) }
+                    let body = ["好。", "<gag:G01>鸡蛋听笑话会笑裂。", "<gagFeedback:disable>好的。"][i - 1]
+                    session.emit(.textDelta("<user:calm>" + body))
+                    session.emit(.responseDone)
+                    try #require(await waitUntil { collector.speechEndedCount == i })
+                }
+                #expect(feedback.withLock { $0 } == 0)
+            default:
+                try await speak("来个笑话", response: "<cmd:treasure>新笑话。", session: session, collector: collector)
+                #expect(try db.treasureSnapshot().deliveries.first?.primaryTreasureID == old.id)
+                #if DEBUG
+                let turnID = try #require(await engine.currentDiagnostics().recentTurns.first?.id)
+                let cloud = try #require(preview.turn(turnID))
+                #expect(cloud.modelOutput == "<emo:playful><cmd:treasure>新笑话。")
+                #expect(!cloud.modelOutput.contains(old.body))
+                #expect(cloud.commands == [.treasure] && cloud.gagMarker == .none)
+                #endif
+                let tag = ["late", "rewriteLate"].contains(scenario) ? "<gag:G01>" : ""
+                let body = ["untagged", "late", "updating"].contains(scenario) ? "鸡蛋听笑话会笑裂。" : "鸡蛋听了会笑裂。"
+                if scenario == "updating" {
+                    session.delayUpdate()
+                    let update = Task { await engine.refreshTreasureGags() }
+                    defer { session.finishDelayedUpdate() }
+                    try #require(await waitUntil { session.waitingForUpdate })
+                    try await speak("真有趣", response: body, session: session, collector: collector)
+                    session.finishDelayedUpdate(success: true)
+                    await update.value
+                } else if scenario == "interrupted" || scenario == "missingFinal" {
+                    session.emit(.speechStarted)
+                    session.emit(.speechEnded)
+                    if scenario == "interrupted" { session.emit(.userTranscript("真有趣", isFinal: true)) }
+                    session.emit(.textDelta("<user:calm>" + body + "后半句。"))
+                    if scenario == "interrupted" {
+                        try #require(await waitUntil { collector.events.filter { $0 == .assistantSpeechStarted }.count >= 2 })
+                        engine.interrupt()
+                    } else {
+                        session.emit(.responseDone)
+                    }
+                    try #require(await waitUntil { collector.speechEndedCount == 2 })
+                } else {
+                    try await speak("真有趣", response: body + tag, session: session, collector: collector)
+                }
+                if scenario == "explicitTitle" {
+                    try await speak("《企鹅笑话》以后别讲了", session: session, collector: collector)
+                    #expect(try db.treasureSnapshot().items.first(where: { $0.id == old.id })?.recallPolicy == .disabled)
+                } else {
+                    try await speak("以后别讲这个笑话", session: session, collector: collector)
+                    #expect(try db.treasureSnapshot().items.count == 2)
+                    #expect(try db.treasureSnapshot().items.allSatisfy { $0.recallPolicy == .automatic })
+                }
+            }
+        }
+    }
+
+    @Test func gagFailedScopeWriteSuppresses() async throws {
+        let db = try MemoryStore(inMemory: true)
+        let item = try seedJokeItem(in: db, id: fixedUUID(77), at: Date())
+        let control = TreasureControlBridgeGuard(isEnabled: true)
+        let coordinator = TreasureControlCoordinator(hooks: .init(
+            readSnapshot: { try await MainActor.run { try db.treasureSnapshot() } },
+            revokeCreatedItem: { _, _, _ in },
+            setRecallPolicy: { _, _, _, _ in throw TextLLMError.unavailable },
+            disableFreshDelivery: { _, _, _, _ in throw TextLLMError.unavailable },
+            cancelPendingCollection: { _, _ in }, invalidateActivePlaybackAndContext: { _, _ in }
+        ), bridgeGuard: control)
+        let id = UUID()
+        await coordinator.startSession(id, expectedEpoch: control.startSession(id))
+        _ = await coordinator.handle(.explicitOnly(cue: nil, explicitTargetID: item.id))
+        #expect(await coordinator.isSuppressed(treasureID: item.id))
     }
 }

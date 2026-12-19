@@ -37,6 +37,27 @@ public enum TreasureInstructions {
     不玩了、切换话题或权限指令 <cmd:quizExit>。含糊时用 <cmd:quizRetry>，不得擅自揭晓。
     """
 
+    #if DEBUG
+    /// Strip only exact, known sections in reverse assembly order. Keep unfamiliar text intact.
+    public static func previewSections(_ extra: String) -> (memory: String, song: String, treasure: String) {
+        var memory = extra
+        func pop(_ rule: String) -> Bool {
+            if memory == rule {
+                memory = ""
+                return true
+            }
+            let suffix = "\n\n" + rule
+            guard memory.hasSuffix(suffix) else { return false }
+            memory.removeLast(suffix.count)
+            return true
+        }
+        let known = [text, dailyPlayback, listening, lookup, challengeStart, waitingForGuess]
+        let treasure = known.reversed().filter { pop($0) }.reversed().joined(separator: "\n\n")
+        let song = pop(SongInstructions.text) ? SongInstructions.text : ""
+        return (memory, song, treasure)
+    }
+    #endif
+
     public static func appending(to base: String?, enabled: Bool, daily: Bool, isolated: Bool,
                                  lookupEnabled: Bool = false, challengeEnabled: Bool = false) -> String? {
         guard enabled else { return base }

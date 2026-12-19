@@ -711,7 +711,12 @@ public actor TreasureControlCoordinator {
                 guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
                     return .staleDiscarded
                 }
-                return .failed(message: "更新使用范围失败，请稍后再试。", localSuppressionActive: false)
+                suppressedTreasureIDs.insert(target.id)
+                await hooks.invalidateActivePlaybackAndContext(target.id, nil)
+                guard isStillCurrent(sessionID: sessionID, opGeneration: opGeneration, bridgeToken: bridgeToken) else {
+                    return .staleDiscarded
+                }
+                return .failed(message: "更新使用范围失败，本次对话里我不会再讲这条了。", localSuppressionActive: true)
             }
         }
     }

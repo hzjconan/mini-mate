@@ -78,6 +78,20 @@ final class AppComposition {
     var treasureRecallTrial: TreasureRecallTrial = .normal
     private(set) var treasureRecallReport: TreasureRecallReport?
     private(set) var turnPreview: ConversationTurnPreview?
+    var gagCooldownEnabled = true {
+        didSet {
+            guard oldValue != gagCooldownEnabled else { return }
+            turnPreview?.gagCooldownEnabled = gagCooldownEnabled
+            for engine in activeTreasureEngines.compactMap(\.value) {
+                Task { await engine.refreshTreasureGags() }
+            }
+        }
+    }
+    private var previewActive = true
+    func setTurnPreviewActive(_ active: Bool) {
+        previewActive = active
+        turnPreview?.setActive(active)
+    }
 
     private func clearTurnPreviewAndRecallReport() {
         turnPreview?.clear()
@@ -184,6 +198,8 @@ final class AppComposition {
     private var failedMemoryWriters: Set<UUID> = []
     private(set) var memoryRevision: UInt64 = 0
     private(set) var treasureRevision: UInt64 = 0
+    // A model suggestion is not a permission change. Only the existing user controls can apply it.
+    private(set) var suggestedGagLimit: (key: TreasureCandidateKey, policy: RecallPolicy)?
     var isTreasureBoxEnabled: Bool { treasureSettings.isEnabled }
     private(set) var memoryProviderSummary = "未配置"
     private(set) var memoryMaintenanceStatus = "未配置记忆模型（仅记录对话）"
@@ -228,7 +244,7 @@ final class AppComposition {
         weak var value: TreasureRecordingGate?
     }
     private struct WeakConversationEngine {
-        weak var value: (any ConversationEngine & AnyObject)?
+        weak var value: OfflineConversationEngine?
     }
     @MainActor
     private final class WeakCompositionRef {
@@ -303,6 +319,7 @@ final class AppComposition {
         try memoryStore.deleteFact(id)
         #if DEBUG
         memoryRequestPreview.clear()
+        turnPreview?.clear()
         #endif
         memoryRevision &+= 1
     }
@@ -313,16 +330,9 @@ final class AppComposition {
         try memoryStore.deleteSummary(id)
         #if DEBUG
         memoryRequestPreview.clear()
+        turnPreview?.clear()
         #endif
         memoryRevision &+= 1
-    }
-
-    @MainActor
-    func setOnlineCollectionAllowed(_ allowed: Bool) {
-        guard finalBridge != nil, treasureSettings.allowsOnlineCollection != allowed else { return }
-        treasureSettingsStore.setOnlineCollectionAllowed(allowed)
-        treasureSettings.allowsOnlineCollection = allowed
-        applyFinalCollectionSettings()
     }
 
     private func applyFinalCollectionSettings() {
@@ -336,25 +346,6 @@ final class AppComposition {
     @MainActor
     func treasureEventCount() throws -> Int {
         try memoryStore?.treasureEventCount() ?? 0
-    }
-
-    @MainActor
-    func setTreasureBoxEnabled(_ enabled: Bool) {
-        guard isTreasureBoxEnabled != enabled else { return }
-        treasureSettingsStore.setEnabled(enabled)
-        treasureSettings.isEnabled = enabled
-        let epoch = treasureControlGuard.setEnabled(enabled)
-        applyFinalCollectionSettings()
-        if !enabled {
-            #if DEBUG
-            clearTurnPreviewAndRecallReport()
-            #endif
-            if finalBridge == nil { invalidateActiveTreasureGates(reason: "treasure_disabled") }
-            invalidateActiveTreasurePlayback(treasureID: nil, playID: nil)
-            let coordinator = treasureControlCoordinator
-            Task { await coordinator.invalidateAll(expectedEpoch: epoch) }
-        }
-        treasureRevision &+= 1
     }
 
     @MainActor
@@ -475,9 +466,14 @@ final class AppComposition {
     @MainActor
     private func invalidateActiveTreasureGates(reason: String) {
         #if DEBUG
+        turnPreview?.clear()
         memoryRequestPreview.clear()
         #endif
         finalBridge?.invalidate()
+        suggestedGagLimit = nil
+        for engine in activeTreasureEngines.compactMap(\.value) {
+            Task { await engine.revokeTreasureGags() }
+        }
         for collection in activeCollections { collection.value?.invalidateAll() }
         for entry in activeTreasureGates {
             entry.value?.invalidateAll(reason: reason)
@@ -487,6 +483,9 @@ final class AppComposition {
 
     @MainActor
     private func invalidateActiveTreasurePlayback(treasureID: UUID?, playID: UUID?) {
+        #if DEBUG
+        turnPreview?.clear()
+        #endif
         activeTreasureEngines.removeAll { $0.value == nil }
         let liveEngines = activeTreasureEngines.compactMap(\.value)
         for engine in liveEngines {
@@ -498,6 +497,7 @@ final class AppComposition {
     private func cancelPendingTreasureCollection(for sessionID: UUID, batchID: UUID?) {
         #if DEBUG
         memoryRequestPreview.clear()
+        turnPreview?.clear()
         #endif
         finalBridge?.restrict(session: sessionID, limit: .disabled)
         if let batchID {
@@ -655,7 +655,7 @@ final class AppComposition {
         providerRegistry: ProviderRegistry = .makeDefault(),
         memoryStore: MemoryStore? = nil,
         presetCacheStore: PresetCacheStore? = nil,
-        treasureSettingsStore: any TreasureSettingsStore = UserDefaultsTreasureSettingsStore(),
+        treasureSettingsStore: any TreasureSettingsStore = DailyTreasureSettingsStore(),
         treasureCapabilities: TreasureCapabilities? = nil,
         isolatedCollectionTimeout: Duration? = nil,
         offerFinalCollection: Bool = false
@@ -760,6 +760,15 @@ final class AppComposition {
             clock: clock
         )
         compositionRef.value = self
+        self.memoryStore?.onFinalTreasureChange = { [weak self] refreshGags in
+            guard let self else { return }
+            self.syncTreasureLibraryVersionCache()
+            self.treasureRevision &+= 1
+            guard refreshGags else { return }
+            for engine in self.activeTreasureEngines.compactMap(\.value) {
+                Task { await engine.refreshTreasureGags() }
+            }
+        }
         reloadMemoryProvider()
         syncTreasureLibraryVersionCache()
         // 只取冷启动修复后已存在的待整理记录，普通前台恢复不能扩大此次范围。
@@ -1544,6 +1553,9 @@ final class AppComposition {
                 TreasureCapabilities.dailyRecall(strategyVersion: $0.strategyVersion, clock: clock)
             }
             #endif
+            #if DEBUG
+            let preview = dailyRecall.map { _ in ConversationTurnPreview() }
+            #endif
             var playback = TreasurePlaybackDependencies(
                 isFeatureEnabled: { settingsStore.load().isEnabled },
                 currentLibraryVersion: { versionCache.withLock { $0 } },
@@ -1597,7 +1609,10 @@ final class AppComposition {
                 expectPermission: { finalBridge?.expectPermission(session: $0, turn: $1, text: $2) == true },
                 restrictCollection: { session, limit in
                     #if DEBUG
-                    if limit == .disabled { requestPreview.clear() }
+                    if limit == .disabled {
+                        requestPreview.clear()
+                        preview?.clear()
+                    }
                     #endif
                     return finalBridge?.restrict(session: session, limit: limit) == true
                 },
@@ -1607,6 +1622,28 @@ final class AppComposition {
             )
             if let finalBridge, isolatedCollectionTimeout == nil {
                 playback.lookupEpoch = { finalBridge.lookupEpoch }
+                let gagEnabled: @Sendable () -> Bool = {
+                    let flags = settingsStore.load()
+                    return flags.isEnabled && flags.allowsOnlineCollection && finalBridge.allowsGags
+                }
+                playback.gagEnabled = gagEnabled
+                playback.recordGag = { key, epoch, date in
+                    await MainActor.run {
+                        guard gagEnabled(), epoch == finalBridge.lookupEpoch else { return }
+                        try? store.recordGagUse(key, strategy: finalBridge.strategyVersion, at: date)
+                    }
+                }
+                playback.gagFeedback = { [weak self] id, policy, key, epoch in
+                    await MainActor.run {
+                        guard let self, policy != .automatic, gagEnabled(), epoch == finalBridge.lookupEpoch,
+                              finalBridge.isActive(session: id), let snapshot = try? store.treasureSnapshot(),
+                              let item = snapshot.items.first(where: { $0.id == key.id && $0.revision == key.revision }),
+                              item.gag != nil, item.lastGagUsedAt != nil,
+                              item.isEligibleForAutomaticRecall(currentStrategyVersion: finalBridge.strategyVersion)
+                        else { return }
+                        self.suggestedGagLimit = (key, policy)
+                    }
+                }
                 playback.quizEnabled = {
                     let flags = settingsStore.load()
                     return flags.isEnabled && flags.allowsOnlineCollection
@@ -1654,12 +1691,13 @@ final class AppComposition {
                 #endif
             }
             #if DEBUG
-            if dailyRecall != nil {
+            if let preview {
                 let report = TreasureRecallReport(mode: treasureRecallTrial, previous: treasureRecallReport)
                 playback.recallReport = report
                 treasureRecallReport = report
                 turnPreview?.clear()
-                let preview = ConversationTurnPreview()
+                preview.gagCooldownEnabled = gagCooldownEnabled
+                preview.setActive(previewActive)
                 playback.turnPreview = preview
                 turnPreview = preview
             }

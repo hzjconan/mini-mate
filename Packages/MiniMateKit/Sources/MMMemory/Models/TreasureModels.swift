@@ -17,6 +17,8 @@ final class TreasureLibraryState {
 
 @Model
 final class TreasureRecord {
+    var gag: String?
+    var lastGagUsedAt: Date?
     var lookupSubject: String?
     @Attribute(.unique) var id: UUID
     var revision: Int
@@ -168,7 +170,9 @@ final class TreasureRecord {
             mutualJoyfulInteractionCount: mutualJoyfulInteractionCount,
             lastInteractionAt: lastInteractionAt,
             lastChallengeResult: challengeResult,
-            lookupSubject: lookupSubject
+            lookupSubject: lookupSubject,
+            gag: kindRaw == kind.rawValue && originRaw == origin.rawValue ? gag : nil,
+            lastGagUsedAt: lastGagUsedAt
         )
     }
 }
